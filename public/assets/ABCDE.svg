@@ -1,0 +1,18 @@
+<svg width="64" height="64" viewBox="0 0 64 64" fill="none" xmlns="http://www.w3.org/2000/svg">
+<g clip-path="url(#clip0_2322_458)">
+<path d="M15.0929 62.4615L21.6689 45.2775L24.7289 45.2775L31.2929 62.4615L27.7769 62.4615L23.8409 51.2415L23.2049 49.2015L23.1329 49.2015L22.4969 51.2415L18.5249 62.4615L15.0929 62.4615ZM18.1529 58.6575L19.0529 56.1855L26.9249 56.1855L27.8609 58.6575L18.1529 58.6575Z" fill="black"/>
+<path d="M51.1385 62.4615L51.1385 45.2775L61.6265 45.2775L61.6265 48.2775L54.3065 48.2775L54.3065 59.4615L61.7585 59.4615L61.7585 62.4615L51.1385 62.4615ZM52.9145 55.2255L52.9145 52.5255L61.2305 52.5255L61.2305 55.2255L52.9145 55.2255Z" fill="black"/>
+<path d="M39.4923 5L56.2308 31.5846" stroke-width="3" stroke="black"/>
+<path d="M7 5.98462L23.7385 32.5692" stroke-width="3" stroke="black"/>
+<path d="M40.4769 6.96923L23.7384 33.5538" stroke-width="3" stroke="black"/>
+<circle cx="7.30037" cy="6.30037" r="5" fill="black"/>
+<circle cx="24.3004" cy="32.3004" r="5" fill="black"/>
+<circle cx="41.3004" cy="6.30037" r="5" fill="black"/>
+<circle cx="56.3004" cy="32.3004" r="5" fill="black"/>
+</g>
+<defs>
+<clipPath id="clip0_2322_458">
+<rect width="64" height="64" fill="white"/>
+</clipPath>
+</defs>
+</svg>

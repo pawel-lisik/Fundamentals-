@@ -15,4 +15,9 @@ contextBridge.exposeInMainWorld('electronAPI', {
     getDividends: (ticker: string) => ipcRenderer.invoke('getDividends', ticker),
     getFinvizData: (ticker: string) => ipcRenderer.invoke('get-finviz-data', ticker),
     getNormalizedIncome: (ticker: string) => ipcRenderer.invoke('get-normalized-income', ticker),
+    taChart: (params: { symbol: string; interval?: string; range?: string }) => ipcRenderer.invoke('ta-chart', params),
+    taQuote: (symbol: string) => ipcRenderer.invoke('ta-quote', symbol),
+    taSearch: (query: string) => ipcRenderer.invoke('ta-search', query),
+
 });
+

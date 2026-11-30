@@ -282,9 +282,52 @@ const METRICS_MAP: Record<string, MetricDef[]> = {
 };
 
 // Zmienne stanu (State)
-let currentMainTab: 'overview' | 'statements' | 'indicators' | 'dividends' | 'macro' | 'earnings' = 'overview';
+let currentMainTab: 'overview' | 'statements' | 'indicators' | 'dividends' | 'macro' | 'earnings' | 'ta' = 'overview';
 let currentTab: 'income' | 'balance' | 'cashflow' = 'income'; // Podzakładka aktywna tylko w statements
 let currentPeriod: 'annual' | 'quarterly' = 'annual';
+
+let lastSecLoadedTicker: string | null = null;
+let pendingSecTicker: string | null = null;
+
+function postToTa(payload: any) {
+    const frame = document.getElementById('ta-frame') as HTMLIFrameElement | null;
+    frame?.contentWindow?.postMessage(payload, '*');
+}
+
+function sendTickerToTa(ticker: string) {
+    if (!ticker) return;
+    postToTa({ type: 'TA_LOAD_TICKER', ticker: ticker.toUpperCase() });
+}
+
+window.addEventListener('message', async (e) => {
+    const msg = e.data;
+    if (!msg || typeof msg !== 'object') return;
+
+    if (msg.type === 'TA_TOGGLE_SIDEBAR') {
+        document.body.classList.toggle('sidebar-hidden');
+        return;
+    }
+
+    if (msg.type === 'TA_IPC_REQ') {
+        const { reqId, channel, payload } = msg;
+        const api = (window as any).electronAPI;
+        try {
+            let data: any;
+            if (channel === 'ta-chart') data = await api.taChart(payload);
+            else if (channel === 'ta-quote') data = await api.taQuote(payload);
+            else if (channel === 'ta-search') data = await api.taSearch(payload);
+            else throw new Error(`Nieznany kanał TA: ${channel}`);
+
+            (e.source as WindowProxy | null)?.postMessage({ type: 'TA_IPC_RES', reqId, data }, '*');
+        } catch (err: any) {
+            (e.source as WindowProxy | null)?.postMessage(
+                { type: 'TA_IPC_RES', reqId, error: err?.message || 'Błąd komunikacji IPC' },
+                '*'
+            );
+        }
+    }
+});
+
 
 let isDupontViewActive = false;
 
@@ -447,13 +490,29 @@ document.addEventListener('DOMContentLoaded', () => {
     // 1. Główne zakładki (Statements, Indicators, Dividends)
 
     // 1. Główne zakładki (Statements, Indicators, Dividends, Macro, Earnings)
+    // 1. Główne zakładki (Statements, Indicators, Dividends, Macro, Earnings, TA)
     document.querySelectorAll('.main-tab-btn').forEach(btn => {
         btn.addEventListener('click', (e) => {
             document.querySelectorAll('.main-tab-btn').forEach(b => b.classList.remove('active'));
             const target = e.currentTarget as HTMLButtonElement;
             target.classList.add('active');
-            currentMainTab = target.dataset.maintab as 'overview' | 'statements' | 'indicators' | 'dividends' | 'macro' | 'earnings';
-            
+            currentMainTab = target.dataset.maintab as typeof currentMainTab;
+
+            const mainContent = document.getElementById('main-content');
+            const taContainer = document.getElementById('ta-container');
+
+            // Przełączenie na/z zakładki Technical (TA)
+            if (currentMainTab === 'ta') {
+                if (mainContent) mainContent.style.display = 'none';
+                if (taContainer) taContainer.style.display = 'block';
+                postToTa({ type: 'TA_VISIBLE', ticker: currentLoadedTicker });
+                return;
+            } else {
+                if (mainContent) mainContent.style.display = 'block';
+                if (taContainer) taContainer.style.display = 'none';
+                postToTa({ type: 'TA_HIDDEN' });
+            }
+
             // KONTROLA WIDOCZNOŚCI
             const statementsInfoLabel = document.getElementById('statements-info-label');
             const macroContainer = document.getElementById('macro-container');
@@ -481,28 +540,42 @@ document.addEventListener('DOMContentLoaded', () => {
             // 2. Warunkowe aktywowanie wybranego widoku
             if (currentMainTab === 'macro') {
                 if (macroContainer) macroContainer.style.display = 'block';
-                loadMacroTab(); 
-            } else if (currentMainTab === 'earnings') {
-                if (earningsContainer) earningsContainer.style.display = 'block';
-                renderEarnings(); 
-            } else {
-                // WSPÓLNA GAŁĄŹ DLA WIDOKÓW SPÓŁKI: overview, statements, indicators, dividends
-                if (currentMainTab === 'statements') {
-                    if (statementsInfoLabel) statementsInfoLabel.style.display = 'block'; // lub 'flex'
-                }
+                loadMacroTab();
+                return;
+            }
 
+            if (currentMainTab === 'earnings') {
+                if (earningsContainer) earningsContainer.style.display = 'block';
+            } else {
+                if (currentMainTab === 'statements' && statementsInfoLabel) {
+                    statementsInfoLabel.style.display = 'block';
+                }
                 if (currentMainTab === 'indicators' || currentMainTab === 'statements' || currentMainTab === 'dividends') {
                     if (periodToggle) periodToggle.style.display = 'block';
                 }
-
                 if (subTabsContainer) {
                     subTabsContainer.style.display = currentMainTab === 'statements' ? 'flex' : 'none';
                 }
+            }
 
-                if (rawSecData) renderData(); 
+            // Jeśli na zakładce TA wybrano nową spółkę, doładuj jej dane fundamentalne dopiero teraz
+            if (pendingSecTicker && pendingSecTicker !== lastSecLoadedTicker) {
+                const tickerToLoad = pendingSecTicker;
+                pendingSecTicker = null;
+                loadSecData(tickerToLoad).then(() => {
+                    if (currentMainTab === 'earnings') renderEarnings();
+                });
+                return;
+            }
+
+            if (currentMainTab === 'earnings') {
+                renderEarnings();
+            } else if (rawSecData) {
+                renderData();
             }
         });
     });
+
 
     // 2. Podzakładki (Income, Balance, Cashflow)
     document.querySelectorAll('.tab-btn').forEach(btn => {
@@ -542,9 +615,19 @@ document.addEventListener('DOMContentLoaded', () => {
         if (ticker) {
             tickerInput.value = ''; // Czyszczenie po wyszukaniu
             tickerInput.blur();     // Odznaczenie pola
+
+            if (currentMainTab === 'ta') {
+                currentLoadedTicker = ticker;
+                pendingSecTicker = ticker;
+                updateWatchlistButtonState();
+                sendTickerToTa(ticker);
+                return;
+            }
+
             loadSecData(ticker);
         }
     };
+
 
     // Wyszukiwanie po wciśnięciu ENTER
     tickerInput?.addEventListener('keypress', (e) => {
@@ -929,20 +1012,29 @@ async function renderWatchlist() {
         item.addEventListener('click', (e) => {
             const currentTarget = e.currentTarget as HTMLElement;
             const targetTicker = currentTarget.dataset.ticker;
-            
+
             const targetNameElement = currentTarget.querySelector('.wl-name');
             const targetName = targetNameElement?.textContent || targetTicker || '';
 
             if (targetTicker) {
-                loadSecData(targetTicker);
-                
                 const title = document.getElementById('company-title');
                 if (title) {
                     title.textContent = targetName;
                 }
+
+                if (currentMainTab === 'ta') {
+                    currentLoadedTicker = targetTicker.toUpperCase();
+                    pendingSecTicker = currentLoadedTicker;
+                    updateWatchlistButtonState();
+                    sendTickerToTa(currentLoadedTicker);
+                    return;
+                }
+
+                loadSecData(targetTicker);
             }
         });
     });
+
 }
 
 // Globalne wystawienie funkcji, aby atrybut oncontextmenu (prawy klik) działał poprawnie
@@ -960,6 +1052,10 @@ async function loadSecData(ticker: string) {
     if (!ticker) return;
 
     currentLoadedTicker = ticker.toUpperCase();
+    lastSecLoadedTicker = currentLoadedTicker;
+pendingSecTicker = null;
+sendTickerToTa(currentLoadedTicker);
+
     updateWatchlistButtonState();
 
     document.getElementById('loading')!.style.display = 'block';

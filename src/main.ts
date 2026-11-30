@@ -1,6 +1,7 @@
 import { app, BrowserWindow, ipcMain } from 'electron';
 import * as path from 'path';
 import { fetchAndSyncVisaEps } from './fallbackScraper';
+import { registerTaHandlers } from './taHandlers';
 import * as cheerio from 'cheerio';
 import * as https from 'https';
 
@@ -9,7 +10,7 @@ import * as https from 'https';
 const yfModule = require('yahoo-finance2');
 const YahooFinanceClass = yfModule.default || yfModule;
 const yahooFinance = new YahooFinanceClass();
-
+registerTaHandlers(yahooFinance);
 
 
 

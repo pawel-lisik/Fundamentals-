@@ -1,0 +1,10 @@
+<svg width="64" height="64" viewBox="0 0 64 64" fill="none" xmlns="http://www.w3.org/2000/svg">
+<path d="M7.5 13L7.5 51" stroke-width="3" stroke="black"/>
+<path d="M56.5 13V51" stroke-width="3" stroke="black"/>
+<line x1="8" y1="50.5" x2="56" y2="50.5" stroke-width="3" stroke="black"/>
+<line x1="8" y1="12.5" x2="56" y2="12.5" stroke-width="3" stroke="black"/>
+<circle cx="7.5" cy="50.5" r="5" fill="black"/>
+<circle cx="56.5" cy="50.5" r="5" fill="black"/>
+<circle cx="7.5" cy="12.5" r="5" fill="black"/>
+<circle cx="56.5" cy="12.5" r="5" fill="black"/>
+</svg>
