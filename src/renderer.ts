@@ -139,7 +139,13 @@ const METRICS_MAP: Record<string, MetricDef[]> = {
             ], 
             style: 'sub', 
             format: 'shares' 
-        }
+        },
+        { label: 'space7', tags: [], style: 'empty' },
+        { label: 'Normalized Income', tags: [], style: 'total' },
+        { label: 'Normalized Income (TTM)', tags: [], style: 'total' },
+
+
+
     ],
     balance: [
         { label: 'Assets', tags: [], style: 'header' },
@@ -265,6 +271,7 @@ const METRICS_MAP: Record<string, MetricDef[]> = {
 
     indicators: [
         { label: 'P/E Ratio', tags: [], style: 'normal', format: 'missing_price' },
+        { label: 'Normalized P/E Ratio', tags: [], style: 'normal', format: 'missing_price' },
         { label: 'P/BV Ratio', tags: [], style: 'normal', format: 'missing_price' }
     ],
     dividends: [
@@ -316,10 +323,64 @@ let activeGrowthChart = 'Revenue Growth';
     renderData();
 };
 
+type YahooSeriesItem = { date: string; value: number };
+
+let rawNormalizedIncomeData: {
+    annualValues: number[];
+    quarterlyValues: number[];
+    ttm: number | null;
+} | null = null;
+
+
+
+
+
 let rawDividendsData: any[] | null = null;
 
 const currentYear = new Date().getFullYear();
 const YEARS_TO_FETCH = 20;
+
+function getLatestNormalizedTtmEps(): { eps: number; startTime: number } | null {
+    if (!rawNormalizedIncomeData?.ttm || !rawSecData) return null;
+
+    const qCols = getQuarterlyColumns();
+    const incomeQ = processSecData(METRICS_MAP.income, qCols);
+    
+    const revRow = incomeQ.find(r => r.label === 'Revenue');
+    const netIncRow = incomeQ.find(r => r.label === 'Net Income');
+    const dilutedSharesRow = incomeQ.find(r => r.label === 'Shares (Diluted)');
+    const basicSharesRow = incomeQ.find(r => r.label === 'Shares (Basic)');
+    const dilutedEpsRow = incomeQ.find(r => r.label === 'Diluted');
+
+    // Szukamy najnowszego kwartału, dla którego raport ma już dane
+    const latestCol = qCols.find(col => revRow?.values[col] != null || netIncRow?.values[col] != null);
+    if (!latestCol) return null;
+
+    // 1. Pobieramy liczbę akcji rozwodnionych (już po korekcie splitFactors w processSecData)
+    let shares = dilutedSharesRow?.values[latestCol] ?? basicSharesRow?.values[latestCol] ?? null;
+
+    // Fallback: jeśli brak bezpośredniego tagu akcji, wyliczamy z Net Income / Diluted EPS
+    if (!shares) {
+        const netInc = netIncRow?.values[latestCol];
+        const eps = dilutedEpsRow?.values[latestCol];
+        if (netInc != null && eps != null && eps !== 0) {
+            shares = Math.abs(netInc / eps);
+        }
+    }
+
+    if (!shares || shares <= 0) return null;
+
+    // Określamy początek okna ostatnich 3 miesięcy (od końca ostatniego kwartału lub 90 dni wstecz)
+    const fallbackStart = Date.now() - (92 * 86400000);
+    const periodEnd = periodEndDates[latestCol];
+    const startTime = periodEnd ? Math.max(periodEnd, fallbackStart) : fallbackStart;
+
+    return {
+        eps: rawNormalizedIncomeData.ttm / shares,
+        startTime
+    };
+}
+
 
 // Funkcja aktualizująca stan przycisku dodawania do obserwowanych
 // Funkcja aktualizująca stan przycisku dodawania do obserwowanych
@@ -919,7 +980,7 @@ async function loadSecData(ticker: string) {
 
     try {
         // POBIERANIE RÓWNOLEGŁE (Dodane getSplits)
-        const [secRes, priceRes, quoteRes, newsRes, similarRes, earningsRes, splitsRes, fallbackRes, dividendsRes] = await Promise.all([
+        const [secRes, priceRes, quoteRes, newsRes, similarRes, earningsRes, splitsRes, fallbackRes, dividendsRes, normIncomeRes] = await Promise.all([
             (window as any).electronAPI.fetchSecData(ticker),
             (window as any).electronAPI.getHistoricalPrices(ticker),
             (window as any).electronAPI.getYahooQuote(ticker),
@@ -930,6 +991,9 @@ async function loadSecData(ticker: string) {
             (window as any).electronAPI.getSplits ? (window as any).electronAPI.getSplits(ticker) : Promise.resolve([]),
             (window as any).electronAPI.getFallbackEps(ticker),
             (window as any).electronAPI.getDividends ? (window as any).electronAPI.getDividends(ticker) : Promise.resolve([]),
+            (window as any).electronAPI.getNormalizedIncome ? (window as any).electronAPI.getNormalizedIncome(ticker) : Promise.resolve({ annualValues: [], quarterlyValues: [], ttm: null }),
+
+            
         ]);
         
         rawSecData = secRes;
@@ -938,9 +1002,15 @@ async function loadSecData(ticker: string) {
         currentNews = newsRes;
         similarCompaniesData = similarRes;
         currentEarningsData = earningsRes;
-        rawSplitsData = splitsRes || []; // <-- Zapis splitów
+        rawSplitsData = splitsRes || [];
         fallbackEpsData = fallbackRes;
         rawDividendsData = dividendsRes || [];
+        rawNormalizedIncomeData = normIncomeRes || { annualValues: [], quarterlyValues: [], ttm: null };
+
+
+
+
+
 
         if (currentQuoteInfo && currentQuoteInfo.sector) {
             sectorPriceData = await (window as any).electronAPI.getSectorHistoricalPrices(currentQuoteInfo.sector);
@@ -1673,7 +1743,8 @@ function renderData() {
         if (chartWrapper) chartWrapper.style.display = 'none'; 
 
         // 1. P/E i P/BV z processSecData
-        const valuationRows = tableData.filter(r => ['P/E Ratio', 'P/BV Ratio'].includes(r.label));
+                const valuationRows = tableData.filter(r => ['P/E Ratio', 'Normalized P/E Ratio', 'P/BV Ratio'].includes(r.label));
+
         
         // 2. Wszystkie pozostałe wskaźniki z wyodrębnionej funkcji calculateIndicators
         const calcInd = calculateIndicators(columns);
@@ -1966,6 +2037,7 @@ function renderData() {
             const dateLabels: string[] = [];
             const quarterlyDict: { time: number, value: number }[] = [];
             const qCols = getQuarterlyColumns();
+            let chartMinTime: number | null = null;
             
             if (activeValuationChart === 'P/E Ratio') {
                 const qIncomeData = processSecData(METRICS_MAP.income, qCols);
@@ -1997,6 +2069,13 @@ function renderData() {
                         }
                     }
                 }
+            } else if (activeValuationChart === 'Normalized P/E Ratio') {
+                const normData = getLatestNormalizedTtmEps();
+                if (normData && normData.eps > 0) {
+                    chartMinTime = normData.startTime;
+                    quarterlyDict.push({ time: normData.startTime, value: normData.eps });
+                }
+            
             } else if (activeValuationChart === 'P/BV Ratio') {
                 const qBalanceData = processSecData(METRICS_MAP.balance, qCols);
                 const qIncomeData = processSecData(METRICS_MAP.income, qCols);
@@ -2040,6 +2119,10 @@ function renderData() {
                     if (!quote.date) continue;
                     const dateObj = new Date(quote.date);
                     const quoteTime = dateObj.getTime();
+
+                    // Jeśli wybrano Normalized P/E Ratio, pokazujemy tylko ostatnie 3 miesiące
+                    if (chartMinTime !== null && quoteTime < chartMinTime) continue;
+
                     const price = quote.close ?? quote.adjClose;
 
                     while (valIdx < quarterlyDict.length && quarterlyDict[valIdx].time <= quoteTime) {
@@ -2576,7 +2659,7 @@ function processSecData(metricsDef: MetricDef[], columns: string[], forceQuarter
             
             // 1. Złożone wskaźniki (Wymagające krzyżowych wyliczeń)
             // 1. Wskaźniki wyceny rynkowej i dywidend (pozostałe Indicators liczy funkcja calculateIndicators)
-            if (def.label === 'P/E Ratio' || def.label === 'P/BV Ratio' || def.label === 'Dividend Yield' || def.label === 'Payout Ratio') {
+            if (def.label === 'P/E Ratio' || def.label === 'Normalized P/E Ratio' || def.label === 'P/BV Ratio' || def.label === 'Dividend Yield' || def.label === 'Payout Ratio') {
                 const calc: any = {
                     netIncome: extractValue(['NetIncomeLoss', 'ProfitLoss'], col),
                     ttmNetIncome: getTTMValue(['NetIncomeLoss', 'ProfitLoss'], i),
@@ -2645,6 +2728,26 @@ function processSecData(metricsDef: MetricDef[], columns: string[], forceQuarter
                 // Implementacja wskaźników
                 if (def.label === 'P/E Ratio') {
                     values[col] = (calc.price && calc.ttmEps) ? calc.price / calc.ttmEps : null;
+                } else if (def.label === 'Normalized P/E Ratio') {
+                    // Wyświetlamy wyłącznie dla najnowszej aktywnej kolumny (okres TTM / ostatnie 3 mies.)
+                    const latestActiveCol = columns.find(c => {
+                        const rev = extractValue(['Revenues', 'RevenueFromContractWithCustomerExcludingAssessedTax', 'NetIncomeLoss'], c);
+                        return rev !== null;
+                    });
+
+                    if (col === latestActiveCol) {
+                        const normData = getLatestNormalizedTtmEps();
+                        const latestPrice = rawPriceData && rawPriceData.length > 0
+                            ? (rawPriceData[rawPriceData.length - 1].close ?? rawPriceData[rawPriceData.length - 1].adjClose)
+                            : calc.price;
+
+                        values[col] = (latestPrice && normData && normData.eps > 0)
+                            ? Number(latestPrice) / normData.eps
+                            : null;
+                    } else {
+                        values[col] = null;
+                    }
+
                 } else if (def.label === 'P/BV Ratio') {
                     if (calc.price && calc.equity && calc.netIncome && calc.eps && calc.eps !== 0) {
                         const sharesOutstanding = calc.netIncome / calc.eps;
@@ -2686,6 +2789,7 @@ function processSecData(metricsDef: MetricDef[], columns: string[], forceQuarter
                 values[col] = rawVal !== null ? rawVal * splitFactor : null;
             }
             // 3. Ręczne wyliczenie EBITDA / EBIT (Oparte o EBT i korektę finansową)
+            // 3. Ręczne wyliczenie EBITDA / EBIT (Oparte o EBT i korektę finansową)
             else if (def.label === 'EBITDA' || def.label === 'Operating income (EBIT)') {
                 let effectiveEbit = extractValue(['OperatingIncomeLoss'], col);
                 
@@ -2694,11 +2798,17 @@ function processSecData(metricsDef: MetricDef[], columns: string[], forceQuarter
                     // EBIT = Income Before Tax (EBT) + Interest Expense - Other Nonoperating Income/Expense
                     const ebtTags = METRICS_MAP.income.find(m => m.label === 'Earnings Before Taxes')?.tags || [];
                     const ebt = extractValue(ebtTags, col);
-                    const interest = extractValue(['InterestExpense', 'InterestExpenseDebt', 'InterestExpenseNet'], col) || 0;
+                    
+                    // SPRAWDZENIE SEKTORA (Dla banków odsetki to koszt operacyjny, nie finansowy)
+                    const isFinancial = currentQuoteInfo && currentQuoteInfo.sector === 'Financial Services';
+                    
+                    const interest = isFinancial 
+                        ? 0 // Wyłączamy korektę odsetkową dla banków
+                        : (extractValue(['InterestExpense', 'InterestExpenseDebt', 'InterestExpenseNet'], col) || 0);
+                        
                     const otherNonOp = extractValue(['OtherNonoperatingIncomeExpense'], col) || 0;
                     
                     if (ebt !== null) {
-                        // Dodajemy koszty odsetkowe z powrotem do EBT i usuwamy szum operacyjno-finansowy
                         effectiveEbit = (ebt + interest) - otherNonOp;
                     } else {
                         // Awaryjny fallback ostateczny (Gross Profit - Total Opex)
@@ -2872,6 +2982,40 @@ function processSecData(metricsDef: MetricDef[], columns: string[], forceQuarter
             else if (def.label === 'Research and development') {
                     values[col] = getResearchAndDevelopment(col);
                 }
+            else if (def.label === 'Normalized Income') {
+                if (!rawNormalizedIncomeData) {
+                    values[col] = null;
+                } else {
+                    const vals = isQuarterlyMode
+                        ? rawNormalizedIncomeData.quarterlyValues
+                        : rawNormalizedIncomeData.annualValues;
+
+                    // Znajdujemy indeks najnowszego okresu, dla którego spółka ma już dane w tabeli (np. 2025 lub 2026 Q3)
+                    const latestActiveIdx = columns.findIndex(c => {
+                        const rev = extractValue(['Revenues', 'RevenueFromContractWithCustomerExcludingAssessedTax', 'NetIncomeLoss'], c);
+                        return rev !== null;
+                    });
+
+                    if (latestActiveIdx !== -1 && vals.length > 0 && i >= latestActiveIdx) {
+                        const offsetFromLatest = i - latestActiveIdx; // 0 = najnowszy okres, 1 = poprzedni, itd.
+                        const yahooIdx = (vals.length - 1) - offsetFromLatest;
+                        values[col] = yahooIdx >= 0 ? vals[yahooIdx] : null;
+                    } else {
+                        values[col] = null;
+                    }
+                }
+            }
+            else if (def.label === 'Normalized Income (TTM)') {
+                const latestActiveCol = columns.find(c => {
+                    const rev = extractValue(['Revenues', 'RevenueFromContractWithCustomerExcludingAssessedTax', 'NetIncomeLoss'], c);
+                    return rev !== null;
+                });
+
+                values[col] = (col === latestActiveCol && rawNormalizedIncomeData)
+                    ? rawNormalizedIncomeData.ttm
+                    : null;
+            }
+
             // 7. Standardowe zyski i przychody bazowe
             else {
                 values[col] = extractValue(def.tags, col);
@@ -3040,9 +3184,10 @@ function renderChart(tableData: any[], columns: string[]) {
     }
 
     // Zmiana szerokości w zależności od ilości danych na wykresie
+    // Zmiana szerokości w zależności od ilości danych na wykresie
     if (currentMainTab === 'statements' || currentMainTab === 'dividends') {
-        // Wymuszamy 10 widocznych słupków naraz dla OBU trybów (Annual i Quarterly)
-        const visibleItemsCount = 10;
+        // Dla dywidend pokazujemy 30 słupków na ekranie, dla sprawozdań pozostawiamy 10
+        const visibleItemsCount = currentMainTab === 'dividends' ? 30 : 10;
         const widthPercent = Math.max(100, (columns.length / visibleItemsCount) * 100);
         
         innerContainer.style.width = `${widthPercent}%`;
@@ -3052,6 +3197,7 @@ function renderChart(tableData: any[], columns: string[]) {
         innerContainer.style.width = '100%';
         scrollArea.style.overflowX = 'hidden';
     }
+
 
     if (chartInstance) {
         chartInstance.destroy();
@@ -4452,6 +4598,8 @@ function getFormulaTooltip(label: string): string {
         'Interest Coverage': { num: 'EBITDA', den: 'Interest Expense' },
 
         'P/E Ratio': { num: 'Price', den: 'EPS' },
+        'Normalized P/E Ratio': { num: 'Price', den: 'Normalized EPS (TTM)' },
+
         'P/BV Ratio': { num: 'Price', den: 'Book Value per Share' },
         'Dividend Yield': { num: 'Dividend per Share', den: 'Price' },
         'Payout Ratio': { num: 'Dividends Paid', den: 'Net Income' },

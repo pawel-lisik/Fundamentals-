@@ -2,6 +2,8 @@ import { app, BrowserWindow, ipcMain } from 'electron';
 import * as path from 'path';
 import { fetchAndSyncVisaEps } from './fallbackScraper';
 import * as cheerio from 'cheerio';
+import * as https from 'https';
+
 
 // --- INICJALIZACJA YAHOO FINANCE 2 (POPRAWIONA) ---
 const yfModule = require('yahoo-finance2');
@@ -604,3 +606,178 @@ ipcMain.handle('get-finviz-data', async (event, ticker: string) => {
         return { error: error.message || 'Nieznany błąd Finviz' };
     }
 });
+
+
+ipcMain.handle('get-normalized-income', async (event, ticker: string) => {
+    const emptyResult = {
+        annualValues: [] as number[],
+        quarterlyValues: [] as number[],
+        ttm: null as number | null
+    };
+
+    const cleanTicker = ticker.toUpperCase();
+    let hiddenWin: BrowserWindow | null = null;
+
+    const parseYahooVal = (str: string): number | null => {
+        if (!str || str === '--' || str === '-') return null;
+        const clean = str.replace(/,/g, '').trim();
+        const match = clean.match(/^(-?[0-9]+(?:\.[0-9]+)?)([BMKT]?)$/i);
+        if (!match) return null;
+
+        const val = parseFloat(match[1]);
+        const suf = match[2].toUpperCase();
+        if (suf === 'T') return val * 1e12;
+        if (suf === 'B') return val * 1e9;
+        if (suf === 'M') return val * 1e6;
+        if (suf === 'K') return val * 1e3;
+        return val * 1e3;
+    };
+
+    try {
+        hiddenWin = new BrowserWindow({
+            show: false,
+            width: 1440,
+            height: 3500, // Duża wysokość zapobiega ucinaniu dolnych wierszy (Supplemental) przez wirtualny scroll
+            webPreferences: {
+                offscreen: true,
+                contextIsolation: true,
+                nodeIntegration: false
+            }
+        });
+
+        hiddenWin.webContents.setAudioMuted(true);
+
+        hiddenWin.webContents.session.webRequest.onBeforeRequest(
+            { urls: ['*://*/*'] },
+            (details, callback) => {
+                if (['image', 'media', 'font'].includes(details.resourceType)) {
+                    return callback({ cancel: true });
+                }
+                callback({ cancel: false });
+            }
+        );
+
+        await hiddenWin.loadURL(`https://finance.yahoo.com/quote/${cleanTicker}/financials/`, {
+            userAgent: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36'
+        });
+
+        // 1. Obsługa ekranu zgody RODO (consent.yahoo.com)
+        if (hiddenWin.webContents.getURL().includes('consent.yahoo.com')) {
+            await hiddenWin.webContents.executeJavaScript(`
+                (() => {
+                    const btn = Array.from(document.querySelectorAll('button'))
+                        .find(b => /accept|agree|akceptuj|zgadzam/i.test(b.textContent || '') || b.name === 'agree');
+                    if (btn) btn.click();
+                })();
+            `).catch(() => {});
+
+            await new Promise<void>((resolve) => {
+                const timer = setTimeout(resolve, 6000);
+                hiddenWin?.webContents.once('did-finish-load', () => {
+                    clearTimeout(timer);
+                    resolve();
+                });
+            });
+        }
+
+        // 2. Odczyt Annual i Quarterly z wymuszeniem rozwinięcia sekcji i przewinięcia
+        const scraped: any = await hiddenWin.webContents.executeJavaScript(`
+            (async () => {
+                const sleep = (ms) => new Promise(r => setTimeout(r, ms));
+                const hasDigit = (str) => /[0-9]/.test(str);
+
+                const expandAndScroll = () => {
+                    window.scrollTo(0, document.body.scrollHeight);
+                    // Klikamy "Expand All" jeśli jest dostępny, lub bezpośrednio "Income Statement, Supplemental"
+                    const allNodes = Array.from(document.querySelectorAll('button, span, div'));
+                    const expandAll = allNodes.find(el => (el.textContent || '').trim() === 'Expand All');
+                    if (expandAll) {
+                        expandAll.click();
+                    } else {
+                        const supp = allNodes.find(el => el.children.length === 0 && (el.textContent || '').trim() === 'Income Statement, Supplemental');
+                        if (supp) supp.click();
+                    }
+                };
+
+                const getRowText = async (previousText = null) => {
+                    for (let i = 0; i < 24; i++) {
+                        expandAndScroll();
+
+                        const labelEl = Array.from(document.querySelectorAll('*'))
+                            .find(el => el.children.length === 0 && (el.textContent || '').trim() === 'Normalized Income');
+
+                        if (labelEl) {
+                            let parent = labelEl.parentElement;
+                            for (let lvl = 0; lvl < 6 && parent; lvl++) {
+                                const txt = (parent.innerText || '').trim();
+                                if (txt.length > 'Normalized Income'.length + 3 && hasDigit(txt)) {
+                                    // W trybie Quarterly czekamy aż tekst faktycznie zmieni się względem Annual
+                                    if (!previousText || txt !== previousText) {
+                                        return txt;
+                                    }
+                                }
+                                parent = parent.parentElement;
+                            }
+                        }
+                        await sleep(500);
+                    }
+                    return null;
+                };
+
+                const annualRowText = await getRowText();
+
+                // Przełączamy na Quarterly i czekamy aż liczby się odświeżą
+                let quarterlyRowText = null;
+                const qBtn = Array.from(document.querySelectorAll('button, [role="tab"], span'))
+                    .find(el => el.children.length === 0 && (el.textContent || '').trim() === 'Quarterly');
+                if (qBtn) {
+                    qBtn.click();
+                    await sleep(800);
+                    quarterlyRowText = await getRowText(annualRowText);
+                }
+
+                return { annualRowText, quarterlyRowText };
+            })();
+        `);
+
+        const extractNumbers = (rowText: string | null): number[] => {
+            if (!rowText) return [];
+            return rowText
+                .split(/[\n\t]+/)
+                .map((s: string) => s.trim())
+                .filter((s: string) => s && s !== 'Normalized Income' && /^-?[0-9,.]+[BMKT]?$/i.test(s))
+                .map((s: string) => parseYahooVal(s))
+                .filter((n: number | null): n is number => n !== null);
+        };
+
+        const annualNums = extractNumbers(scraped?.annualRowText);
+        const quarterlyNums = extractNumbers(scraped?.quarterlyRowText);
+
+        const ttm = annualNums.length > 0 ? annualNums[annualNums.length - 1] : null;
+        const annualValues = annualNums.length > 1 ? annualNums.slice(0, -1) : [];
+        const quarterlyValues = quarterlyNums.length > 1 ? quarterlyNums.slice(0, -1) : quarterlyNums;
+
+        const result = { annualValues, quarterlyValues, ttm };
+        console.log(`[Yahoo Normalized Income] ${cleanTicker}:`, result);
+        return result;
+    } catch (error) {
+        console.error(`Błąd pobierania Normalized Income dla ${ticker}:`, error);
+        return emptyResult;
+    } finally {
+        if (hiddenWin && !hiddenWin.isDestroyed()) {
+            hiddenWin.destroy();
+        }
+    }
+});
+
+
+
+
+
+
+
+
+
+
+
+
