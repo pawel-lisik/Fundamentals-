@@ -650,3 +650,21 @@ body {
     min-height: 180px;
     position: relative;
 }
+
+
+
+#hide-watchlist-btn {
+    background: none;
+    border: none;
+    padding: 0;
+    display: flex;
+    align-items: center;
+    cursor: pointer;
+}
+
+#hide-watchlist-btn img {
+    width: 24px;
+    height: 24px;
+    display: block;
+    object-fit: contain;
+}

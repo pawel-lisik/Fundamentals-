@@ -299,12 +299,21 @@ function sendTickerToTa(ticker: string) {
     postToTa({ type: 'TA_LOAD_TICKER', ticker: ticker.toUpperCase() });
 }
 
+function syncSidebarStateToTa() {
+    postToTa({
+        type: 'TA_SIDEBAR_STATE',
+        hidden: document.body.classList.contains('sidebar-hidden'),
+    });
+}
+
+
 window.addEventListener('message', async (e) => {
     const msg = e.data;
     if (!msg || typeof msg !== 'object') return;
 
     if (msg.type === 'TA_TOGGLE_SIDEBAR') {
         document.body.classList.toggle('sidebar-hidden');
+        syncSidebarStateToTa();
         return;
     }
 
@@ -315,7 +324,6 @@ window.addEventListener('message', async (e) => {
             let data: any;
             if (channel === 'ta-chart') data = await api.taChart(payload);
             else if (channel === 'ta-quote') data = await api.taQuote(payload);
-            else if (channel === 'ta-search') data = await api.taSearch(payload);
             else throw new Error(`Nieznany kanał TA: ${channel}`);
 
             (e.source as WindowProxy | null)?.postMessage({ type: 'TA_IPC_RES', reqId, data }, '*');
@@ -506,6 +514,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 if (mainContent) mainContent.style.display = 'none';
                 if (taContainer) taContainer.style.display = 'block';
                 postToTa({ type: 'TA_VISIBLE', ticker: currentLoadedTicker });
+                syncSidebarStateToTa();
                 return;
             } else {
                 if (mainContent) mainContent.style.display = 'block';
@@ -604,17 +613,25 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
 // 4. Wyszukiwarka i przycisk obserwowanych
+    // 4. Wyszukiwarka z podpowiedziami i przycisk obserwowanych
     const tickerInput = document.getElementById('ticker-input') as HTMLInputElement;
+    const tickerSuggestions = document.getElementById('ticker-suggestions') as HTMLDataListElement | null;
     const searchBtn = document.getElementById('search-btn');
     const watchlistBtn = document.getElementById('add-to-watchlist-btn');
+
+    const searchSymbols = new Set<string>();
+    let searchTimer: ReturnType<typeof setTimeout> | undefined;
 
     // Wspólna funkcja wyszukująca
     const performSearch = () => {
         if (!tickerInput) return;
         const ticker = tickerInput.value.trim().toUpperCase();
         if (ticker) {
+            clearTimeout(searchTimer);
             tickerInput.value = ''; // Czyszczenie po wyszukaniu
             tickerInput.blur();     // Odznaczenie pola
+            if (tickerSuggestions) tickerSuggestions.textContent = '';
+            searchSymbols.clear();
 
             if (currentMainTab === 'ta') {
                 currentLoadedTicker = ticker;
@@ -628,18 +645,54 @@ document.addEventListener('DOMContentLoaded', () => {
         }
     };
 
+    // Podpowiedzi Yahoo Finance (autocomplete)
+    tickerInput?.addEventListener('input', (e) => {
+        const upper = tickerInput.value.trim().toUpperCase();
+        const isDatalistPick = !(e instanceof InputEvent) || !e.inputType || e.inputType === 'insertReplacementText';
+
+        if (isDatalistPick && searchSymbols.has(upper)) {
+            performSearch();
+            return;
+        }
+
+        clearTimeout(searchTimer);
+        const v = tickerInput.value.trim();
+        if (v.length < 2) {
+            if (tickerSuggestions) tickerSuggestions.textContent = '';
+            searchSymbols.clear();
+            return;
+        }
+
+        searchTimer = setTimeout(async () => {
+            try {
+                const j = await (window as any).electronAPI.taSearch(v);
+                if (!tickerSuggestions) return;
+                tickerSuggestions.textContent = '';
+                searchSymbols.clear();
+                (j?.quotes || []).filter((x: any) => x.symbol).forEach((x: any) => {
+                    const sym = String(x.symbol).toUpperCase();
+                    searchSymbols.add(sym);
+                    const o = document.createElement('option');
+                    o.value = sym;
+                    o.label = `${x.shortname || x.longname || ''} · ${x.exchDisp || ''}`;
+                    tickerSuggestions.append(o);
+                });
+            } catch (_) {}
+        }, 300);
+    });
 
     // Wyszukiwanie po wciśnięciu ENTER
-    tickerInput?.addEventListener('keypress', (e) => {
+    tickerInput?.addEventListener('keydown', (e) => {
         if (e.key === 'Enter') {
             performSearch();
         }
     });
 
-    // NOWE: Wyszukiwanie po kliknięciu w LUPĘ
+    // Wyszukiwanie po kliknięciu w LUPĘ
     searchBtn?.addEventListener('click', () => {
         performSearch();
     });
+
 
     // Przycisk Dodaj/Usuń dla OBECNIE załadowanej spółki
     watchlistBtn?.addEventListener('click', () => {
@@ -661,8 +714,9 @@ document.addEventListener('DOMContentLoaded', () => {
 
 
     toggleWatchlistBtn?.addEventListener('click', () => {
-    // Przełączamy jedną klasę na głównym rodzicu (np. body lub wrapperze)
-    document.body.classList.toggle('sidebar-hidden');
+        // Przełączamy jedną klasę na głównym rodzicu (np. body lub wrapperze)
+        document.body.classList.toggle('sidebar-hidden');
+        syncSidebarStateToTa();
     });
 
     // --- NOWE: Otwieranie najnowszego raportu SEC ---
@@ -701,9 +755,6 @@ document.addEventListener('DOMContentLoaded', () => {
             window.open(`https://www.sec.gov/edgar/browse/?CIK=${currentLoadedTicker}`, '_blank');
         }
     });
-
-    // 5. Wygenerowanie listy obserwowanych po załadowaniu okna
-    renderWatchlist();
 });
 
 
@@ -939,7 +990,7 @@ function removeFromWatchlist(ticker: string) {
     updateWatchlistButtonState();
 }
 
-(window as any).removeFromWatchlist = removeFromWatchlist;
+
 
 // Renderowanie samych kafelków ze spółkami po prawej stronie
 async function renderWatchlist() {

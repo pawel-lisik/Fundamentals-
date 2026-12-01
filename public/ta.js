@@ -38,11 +38,17 @@ window.addEventListener('message', (e) => {
       return;
     }
     if (nextTk !== state.activeTicker) {
-      tk.value = nextTk;
-      fetchYahoo();
+      state.targetTicker = nextTk;
+      fetchYahoo(false, nextTk);
     }
     return;
   }
+
+  if (msg.type === 'TA_SIDEBAR_STATE') {
+    document.body.classList.toggle('sidebar-hidden', !!msg.hidden);
+    return;
+  }
+
 
   if (msg.type === 'TA_VISIBLE') {
     taTabVisible = true;
@@ -54,8 +60,8 @@ window.addEventListener('message', (e) => {
       if (typeof fetchYahoo !== 'function') return;
 
       if (targetTk && targetTk !== state.activeTicker) {
-        tk.value = targetTk;
-        fetchYahoo();
+        state.targetTicker = targetTk;
+        fetchYahoo(false, targetTk);
       } else if (!state.rawData.length) {
         fetchYahoo().then((ok) => {
           if (!ok) loadSeries('DEMO', makeDemo(), false, '', false);
@@ -66,6 +72,7 @@ window.addEventListener('message', (e) => {
     });
     return;
   }
+
 
 
   if (msg.type === 'TA_HIDDEN') {
@@ -103,8 +110,8 @@ window.addEventListener('message', (e) => {
     const MIN_PRICE_SCALE_W = 86;
     const INTERVALS = [['1d', '1D'], ['1wk', '1W'], ['1mo', '1M']];
     const SUB_META = [
-      ['tech', 'Panel TA'],
-      ['fund', 'Panel FA'],
+      ['tech', 'Sub-Indicators'],
+      ['fund', 'Valuation'],
     ];
 
     const TECH_INDICATORS = [
@@ -241,12 +248,10 @@ window.addEventListener('message', (e) => {
       ctype: 'candle',
       pfCfg: { boxMode: 'traditional', boxSize: 2, atrLen: 14, reversal: 1 },
       renkoCfg: { boxMode: 'atr', boxSize: 2, atrLen: 14 },
-      wlOpen: true,
       drawColor: '#f5a623',
       toolDefaults: {},
       groupActive: { lines: 't', shapes: 'r', annotations: 'txt', patterns: 'xabcd', fibgann: 'f' },
       chartStyle: { ...CHART_PRESETS.rg },
-      wl: ['AAPL', 'NVDA', 'MSFT', 'PKN.WA', 'CDR.WA', 'BTC-USD', 'EURPLN=X'],
     }, rawCfg);
 
     if (!Array.isArray(cfg.overlays)) {
@@ -306,18 +311,25 @@ window.addEventListener('message', (e) => {
       selIdx: -1,
       dragState: null,
       drawColor: cfg.drawColor || '#f5a623',
-      searchSymbols: new Set(),
+      targetTicker: 'AAPL',
       clipboard: null,
       ichiClouds: [],
       extQuote: null,
       redoStack: [],
       hideDrawings: false,
       renkoBricks: [],
+      selectedIv: '1d|max',
     };
 
     const saveCfg = () => LS.set('tv:cfg', cfg);
     const drStorageKey = () => 'tv:d:' + (state.activeTicker || 'DEMO');
-    const saveDr = () => LS.set(drStorageKey(), state.dr);
+    
+     const saveDr = () => {
+   const ok = LS.set(drStorageKey(), state.dr);
+   if (typeof renderAllPanes === 'function') renderAllPanes();
+   return ok;
+ };
+
 
     function parseDayMs(t) {
       if (typeof t === 'number') return t * 1000;
@@ -511,6 +523,12 @@ const renkoS = chart.addCandlestickSeries({
       visible: false,
     });
 
+      const mainSyncS = chart.addLineSeries({
+    ...ln('rgba(0,0,0,0)'),
+    autoscaleInfoProvider: () => null,
+  });
+
+
     [candle, barS, lineS, areaS, pfS, hlcS, renkoS].forEach((s) => s.priceScale().applyOptions({ scaleMargins: { top: 0.06, bottom: 0.2 } }));
 
     const lastPriceLines = [candle, barS, lineS, areaS, pfS, hlcS, renkoS].map((s) =>
@@ -631,6 +649,48 @@ renkoS.applyOptions({
       $('#ov-legend').style.color = txtCol;
     }
 
+    const ivBtn = $('#iv-btn');
+    const ivPop = $('#iv-pop');
+    const IV_DEFS = {
+      '1d|max': { short: 'D', name: '1 Day' },
+      '1wk|max': { short: 'W', name: '1 Week' },
+      '1mo|max': { short: 'M', name: '1 Month' },
+    };
+
+    function syncIvBtn() {
+      const def = IV_DEFS[state.selectedIv] || IV_DEFS['1d|max'];
+      ivBtn.textContent = def.short;
+      ivBtn.title = `Interwał: ${def.name}`;
+    }
+
+    ivBtn.onclick = (e) => {
+      e.stopPropagation();
+      [ovPop, cfgPop, subPop, indCfgPop, toolPop, colorPop, ctypePop].forEach((p) => p.classList.remove('show'));
+      if (ivPop.classList.contains('show')) {
+        ivPop.classList.remove('show');
+        return;
+      }
+      ivPop.innerHTML = '';
+      Object.entries(IV_DEFS).forEach(([val, def]) => {
+        const item = document.createElement('button');
+        item.type = 'button';
+        item.className = 'tpop-item' + (state.selectedIv === val ? ' on' : '');
+        item.innerHTML = `<span class="tpop-ico">${def.short}</span><span>${esc(def.name)}</span>`;
+        item.onclick = (ev) => {
+          ev.stopPropagation();
+          ivPop.classList.remove('show');
+          if (state.selectedIv === val) return;
+          state.selectedIv = val;
+          syncIvBtn();
+          fetchYahoo();
+        };
+        ivPop.append(item);
+      });
+      positionPop(ivPop, e.currentTarget);
+    };
+
+
+
     const ctypePop = $('#ctype-pop');
     const CTYPE_DEFS = {
       candle: {
@@ -689,7 +749,7 @@ renkoS.applyOptions({
 
     $('#ctype-btn').onclick = (e) => {
       e.stopPropagation();
-      [ovPop, cfgPop, subPop, indCfgPop, toolPop, colorPop].forEach((p) => p.classList.remove('show'));
+      [ovPop, cfgPop, subPop, indCfgPop, toolPop, colorPop, ivPop].forEach((p) => p.classList.remove('show'));
       if (ctypePop.classList.contains('show')) {
         ctypePop.classList.remove('show');
         return;
@@ -722,13 +782,7 @@ renkoS.applyOptions({
       saveCfg();
       applyChartMode(false);
     };
-    $('#thm').onclick = () => {
-      const isDark = document.documentElement.dataset.theme === 'dark'
-        || (!document.documentElement.dataset.theme && matchMedia('(prefers-color-scheme: dark)').matches);
-      cfg.theme = isDark ? 'light' : 'dark';
-      document.documentElement.dataset.theme = cfg.theme;
-      saveCfg();
-    };
+
 
     applyChartMode(false);
     applyChartStyle();
@@ -1372,7 +1426,10 @@ function computeRenko(d) {
         });
       }
 
-      chart.timeScale().applyOptions({ rightOffset: hasIchi ? 28 : 10 });
+      const rOff = hasIchi ? 28 : 10;
+      chart.timeScale().applyOptions({ rightOffset: rOff });
+      Object.values(subPanes).forEach((p) => p.chart.timeScale().applyOptions({ rightOffset: rOff }));
+
       if (savedRange) {
         chart.timeScale().setVisibleLogicalRange(savedRange);
         Object.values(subPanes).forEach((p) => p.chart.timeScale().setVisibleLogicalRange(savedRange));
@@ -1437,7 +1494,7 @@ function computeRenko(d) {
       ovPop.innerHTML = '';
       const head = document.createElement('div');
       head.className = 'pop-title';
-      head.innerHTML = '<span>Wskaźniki na wykresie</span>';
+      head.innerHTML = '<span>Overlay Indicators</span>';
       const cls = document.createElement('button');
       cls.type = 'button'; cls.className = 'b sm'; cls.textContent = '✕';
       cls.onclick = () => ovPop.classList.remove('show');
@@ -1956,18 +2013,59 @@ function computeRenko(d) {
     }
 
 
+    let scrollLeader = null;
+
+    function rangesDiffer(a, b) {
+      if (!a || !b) return true;
+      return Math.abs(a.from - b.from) > 1e-4 || Math.abs(a.to - b.to) > 1e-4;
+    }
+
+    function syncFromChart(sourceChart, explicitRange = null) {
+      if (syncLock) return;
+      const range = explicitRange || sourceChart.timeScale().getVisibleLogicalRange();
+      if (!range) return;
+
+      syncLock = true;
+      try {
+        if (sourceChart !== chart) {
+          const cur = chart.timeScale().getVisibleLogicalRange();
+          if (rangesDiffer(cur, range)) chart.timeScale().setVisibleLogicalRange(range);
+        }
+        Object.values(subPanes).forEach((p) => {
+          if (p.chart !== sourceChart) {
+            const cur = p.chart.timeScale().getVisibleLogicalRange();
+            if (rangesDiffer(cur, range)) p.chart.timeScale().setVisibleLogicalRange(range);
+          }
+        });
+      } finally {
+        syncLock = false;
+      }
+      renderAllPanes();
+    }
 
     function broadcastRange(sourceChart, range) {
       if (syncLock || !range) return;
-      syncLock = true;
-      if (sourceChart !== chart) chart.timeScale().setVisibleLogicalRange(range);
-      Object.values(subPanes).forEach((p) => {
-        if (p.chart !== sourceChart) p.chart.timeScale().setVisibleLogicalRange(range);
+      if (scrollLeader && sourceChart !== scrollLeader) return;
+      syncFromChart(sourceChart, range);
+    }
+
+    function bindChartScrollSync(el, targetChart) {
+      ['pointerdown', 'wheel', 'touchstart'].forEach((evName) => {
+        el.addEventListener(evName, () => { scrollLeader = targetChart; }, { capture: true, passive: true });
       });
-      syncLock = false;
+      el.addEventListener('wheel', () => {
+        if (scrollLeader === targetChart) syncFromChart(targetChart);
+      }, { passive: true });
     }
 
     chart.timeScale().subscribeVisibleLogicalRangeChange((r) => broadcastRange(chart, r));
+    bindChartScrollSync(mainEl, chart);
+
+
+
+
+
+
 
     function openTechPicker(anchorBtn) {
       if (subPop.classList.contains('show')) {
@@ -2021,6 +2119,8 @@ function computeRenko(d) {
     function rebuildSubPanels(explicitRange = null) {
       const savedRange = explicitRange || chart.timeScale().getVisibleLogicalRange();
       syncLock = true;
+      scrollLeader = null;
+
       subPop.classList.remove('show');
 
       Object.values(subPanes).forEach((p) => {
@@ -2077,6 +2177,7 @@ function computeRenko(d) {
           const dp = devicePixelRatio || 1;
           canvas.width = el.clientWidth * dp;
           canvas.height = el.clientHeight * dp;
+          if (subPanes[k]) renderSinglePane(k);
         };
         const ro = new ResizeObserver(resizeOv);
         ro.observe(el);
@@ -2275,8 +2376,13 @@ function computeRenko(d) {
         el.addEventListener('pointermove', () => { if (activeHoverChart !== c) setActiveHoverChart(c); });
         el.addEventListener('pointerleave', () => { if (activeHoverChart === c) setActiveHoverChart(null); });
 
+        bindChartScrollSync(el, c);
+
+
 
         subPanes[k] = { el, chart: c, series, sb, canvas, ctx: pCtx, ro, valMap, rsiData };
+              attachSyncPrimitive(k, sb);
+
       });
 
       syncPanePointerEvents();
@@ -2676,11 +2782,10 @@ cfgPop.append(
 
     function setBusy(busy) {
       state.isLoading = busy;
-      $('#tk').disabled = busy;
-      $('#iv').disabled = busy;
-      $('#wladd').disabled = busy;
-      $('#wl').classList.toggle('busy', busy);
+      ivBtn.disabled = busy;
     }
+
+
 
 function setStatus(msg) {
   const visCount = state.dr.filter((d) => isDrawingVisible(d)).length;
@@ -2718,6 +2823,10 @@ function setStatus(msg) {
       renkoS.setData(d);
       pfS.setData(d);
 
+
+      mainSyncS.setData(lineData);
+
+
       if (d.length) updateLastPriceLine(d[d.length - 1].close);
 
       const ts = { timeVisible: typeof d[0].time === 'number' && cfg.ctype !== 'renko' };
@@ -2751,7 +2860,6 @@ function setStatus(msg) {
       updateExtPriceLine(null);
 
       renderPropBar();
-      renderWatchlist();
       applyActiveChartData(keepRange);
       syncHistoryBtns();
     }
@@ -2759,60 +2867,15 @@ function setStatus(msg) {
     /* =========================================================================
        9. WATCHLIST I PALETA KOLORÓW
        ========================================================================= */
-    const tk = $('#tk');
-    const iv = $('#iv');
-    const sg = $('#sg');
 
-    function renderWatchlist() {
-      const el = $('#wll');
-      el.innerHTML = '';
-      const curTk = state.sym.split(' · ')[0];
 
-      const h1 = document.createElement('div');
-      h1.className = 'wl-s';
-      h1.textContent = 'Yahoo Finance';
-      el.append(h1);
-
-      cfg.wl.forEach((name) => {
-        const row = document.createElement('div');
-        row.className = 'wl-i' + (curTk === name ? ' on' : '');
-        const label = document.createElement('span');
-        label.textContent = name;
-        const del = document.createElement('button');
-        del.className = 'x';
-        del.textContent = '×';
-        del.title = 'Usuń';
-        del.onclick = (e) => {
-          e.stopPropagation();
-          if (state.isLoading) return;
-          cfg.wl = cfg.wl.filter((n) => n !== name);
-          saveCfg();
-          renderWatchlist();
-        };
-        row.append(label, del);
-        row.onclick = () => {
-          if (state.isLoading) return;
-          tk.value = name;
-          fetchYahoo();
-        };
-        el.append(row);
-      });
-    }
-
-    function toggleWatchlist() {
-      $('#wl').classList.toggle('hide', !cfg.wlOpen);
-      $('#wlb').classList.toggle('on', !!cfg.wlOpen);
-    }
     $('#wlb').title = 'Pokaż/ukryj listę obserwowanych';
     $('#wlb').onclick = () => {
-    window.parent.postMessage({ type: 'TA_TOGGLE_SIDEBAR' }, '*');
+      window.parent.postMessage({ type: 'TA_TOGGLE_SIDEBAR' }, '*');
     };
 
-    $('#wladd').onclick = () => {
-      const t = tk.value.trim().toUpperCase();
-      if (t && !cfg.wl.includes(t)) { cfg.wl.push(t); saveCfg(); renderWatchlist(); }
-    };
-    toggleWatchlist();
+
+
 
     function buildSwatches(container, currentColor, onSelect) {
       container.innerHTML = '';
@@ -2865,6 +2928,10 @@ function setStatus(msg) {
       if (ctypePop.classList.contains('show') && !e.target.closest('#ctype-pop') && !e.target.closest('#ctype-btn')) {
       ctypePop.classList.remove('show');
       }
+      if (ivPop.classList.contains('show') && !e.target.closest('#iv-pop') && !e.target.closest('#iv-btn')) {
+        ivPop.classList.remove('show');
+      }
+
 
     });
 
@@ -2879,6 +2946,7 @@ function setStatus(msg) {
       const dp = devicePixelRatio || 1;
       ov.width = mainEl.clientWidth * dp;
       ov.height = mainEl.clientHeight * dp;
+      if (typeof renderSinglePane === 'function') renderSinglePane('main');
     };
     new ResizeObserver(resizeMainCanvas).observe(mainEl);
     resizeMainCanvas();
@@ -4237,6 +4305,7 @@ function drawCleanArrow(c2d, x1, y1, x2, y2, lw, isSelected) {
       if (state.selIdx < 0 || state.selIdx >= state.dr.length) {
         propBar.classList.remove('show');
         propBar.innerHTML = '';
+        renderAllPanes();
         return;
       }
 
@@ -4245,6 +4314,7 @@ function drawCleanArrow(c2d, x1, y1, x2, y2, lw, isSelected) {
         state.selIdx = -1;
         propBar.classList.remove('show');
         propBar.innerHTML = '';
+        renderAllPanes();
         return;
       }
 
@@ -4265,6 +4335,7 @@ function drawCleanArrow(c2d, x1, y1, x2, y2, lw, isSelected) {
         closeBtn.type = 'button'; closeBtn.className = 'b sm'; closeBtn.textContent = '✕';
         closeBtn.onclick = () => { state.selIdx = -1; renderPropBar(); };
         propBar.append(delObj, closeBtn);
+        renderAllPanes();
         return;
       }
 
@@ -4414,49 +4485,75 @@ function drawCleanArrow(c2d, x1, y1, x2, y2, lw, isSelected) {
       closeBtn.onclick = () => { state.selIdx = -1; renderPropBar(); };
 
       propBar.append(copyObj, delObj, closeBtn);
+      renderAllPanes();
     }
 
-    function renderLoop() {
+
+
+    function renderSinglePane(paneKey) {
+      const pane = getPaneContext(paneKey);
+      if (!pane) return;
       const dp = devicePixelRatio || 1;
-      getAllActivePanes().forEach((pane) => {
-        const W = pane.canvas.width / dp;
-        const H = pane.canvas.height / dp;
-        const R = W - panePriceW(pane);
-        const B = H - paneTimeH(pane);
-        const c2d = pane.ctx;
+      const W = pane.canvas.width / dp;
+      const H = pane.canvas.height / dp;
+      if (W <= 0 || H <= 0) return;
 
-        c2d.setTransform(dp, 0, 0, dp, 0, 0);
-        c2d.clearRect(0, 0, W, H);
-        c2d.save();
-        c2d.beginPath();
-        c2d.rect(0, 0, R, B);
-        c2d.clip();
+      const R = W - panePriceW(pane);
+      const B = H - paneTimeH(pane);
+      const c2d = pane.ctx;
 
-        if (pane.key === 'main') {
-          drawVolumeProfiles(c2d, R);
-          drawIchimokuClouds(c2d);
-          drawHlcArea(c2d);
-          drawPointAndFigure(c2d, R, B);
-        } else if (pane.key === 'tech') {
-          drawSubPaneBands(pane, R, B);
-        }
+      c2d.setTransform(dp, 0, 0, dp, 0, 0);
+      c2d.clearRect(0, 0, W, H);
+      c2d.save();
+      c2d.beginPath();
+      c2d.rect(0, 0, R, B);
+      c2d.clip();
 
-        if (!state.hideDrawings) {
-          state.dr.forEach((d, i) => {
-            normDrawing(d);
-            if (d.pane === pane.scope && isDrawingVisible(d)) {
-              drawShape(pane, d, R, B, i === state.selIdx);
-            }
-          });
-        }
-        if (state.pend && state.pend.pane === pane.scope) {
-          drawShape(pane, state.pend, R, B, true);
-        }
-        c2d.restore();
-      });
-      requestAnimationFrame(renderLoop);
+      if (pane.key === 'main') {
+        drawVolumeProfiles(c2d, R);
+        drawIchimokuClouds(c2d);
+        drawHlcArea(c2d);
+        drawPointAndFigure(c2d, R, B);
+      } else if (pane.key === 'tech') {
+        drawSubPaneBands(pane, R, B);
+      }
+
+      if (!state.hideDrawings) {
+        state.dr.forEach((d, i) => {
+          normDrawing(d);
+          if (d.pane === pane.scope && isDrawingVisible(d)) {
+            drawShape(pane, d, R, B, i === state.selIdx);
+          }
+        });
+      }
+      if (state.pend && state.pend.pane === pane.scope) {
+        drawShape(pane, state.pend, R, B, true);
+      }
+      c2d.restore();
     }
-    renderLoop();
+
+    function renderAllPanes() {
+      renderSinglePane('main');
+      if (subPanes.tech) renderSinglePane('tech');
+      if (subPanes.fund) renderSinglePane('fund');
+    }
+
+    function attachSyncPrimitive(paneKey, targetSeries) {
+      if (!targetSeries || typeof targetSeries.attachPrimitive !== 'function') return;
+      const renderer = {
+        draw() {
+          renderSinglePane(paneKey);
+        },
+      };
+      const view = { renderer: () => renderer };
+      targetSeries.attachPrimitive({
+        paneViews: () => [view],
+      });
+    }
+
+    attachSyncPrimitive('main', mainSyncS);
+
+
 
     const getPanePos = (pane, e) => {
       const r = pane.canvas.getBoundingClientRect();
@@ -4586,10 +4683,14 @@ function drawCleanArrow(c2d, x1, y1, x2, y2, lw, isSelected) {
         try { pane.canvas.setPointerCapture(e.pointerId); } catch (_) {}
         e.preventDefault();
         e.stopPropagation();
+        renderSinglePane(paneKey);
       } else if (state.pend.pane === pane.scope) {
         state.pend.pts[state.pend.pts.length - 1] = q;
         if (state.pend.pts.length >= req) commitDrawing(state.pend);
-        else state.pend.pts.push(q);
+        else {
+        state.pend.pts.push(q);
+        renderSinglePane(paneKey);
+        }
       }
     }
 
@@ -4617,6 +4718,7 @@ function drawCleanArrow(c2d, x1, y1, x2, y2, lw, isSelected) {
             });
           }
         }
+        renderSinglePane(state.dragState.paneKey);
         return;
       }
 
@@ -4626,6 +4728,7 @@ function drawCleanArrow(c2d, x1, y1, x2, y2, lw, isSelected) {
           const q = getChartPoint(pane, e, true);
           if (q) state.pend.pts[state.pend.pts.length - 1] = q;
         }
+        renderSinglePane(state.pend.paneKey);
         return;
       }
 
@@ -4666,6 +4769,7 @@ function drawCleanArrow(c2d, x1, y1, x2, y2, lw, isSelected) {
     mainEl.addEventListener('pointerdown', (e) => onPointerDown(e, 'main'), true);
     window.addEventListener('pointermove', onPointerMove);
     window.addEventListener('pointerup', onPointerUp);
+
 
     /* =========================================================================
        11. LEWY PASEK NARZĘDZI
@@ -4828,6 +4932,7 @@ function drawCleanArrow(c2d, x1, y1, x2, y2, lw, isSelected) {
         const col = t !== 'cursor' ? getToolDefaults(t).c : state.drawColor;
         clrBtn.querySelector('span').style.background = col;
       }
+      if (typeof renderAllPanes === 'function') renderAllPanes();
     }
 
     const addToolAction = (label, title, fn) => {
@@ -4894,6 +4999,7 @@ function syncHideBtn() {
     ? '<i class="fa-solid fa-eye-slash" style="color: var(--ac); font-size: 16px;"></i>'
     : '<i class="fa-solid fa-eye" style="font-size: 16px;"></i>';
   hideBtn.title = state.hideDrawings ? 'Show all drawings' : 'Hide all drawings';
+  if (typeof renderAllPanes === 'function') renderAllPanes();
 }
 
 hideBtn = addToolAction('', 'Hide all drawings', () => {
@@ -4950,7 +5056,7 @@ syncHideBtn();
     addEventListener('keydown', (e) => {
       if (/INPUT|SELECT|TEXTAREA/.test(e.target.tagName)) return;
       if (e.key === 'Escape') {
-        [colorPop, ovPop, indCfgPop, cfgPop, toolPop, subPop, ctypePop].forEach((p) => p.classList.remove('show'));
+        [colorPop, ovPop, indCfgPop, cfgPop, toolPop, subPop, ctypePop, ivPop].forEach((p) => p.classList.remove('show'));
         if (state.pend) { state.pend = null; setTool('cursor'); }
         else if (state.selIdx !== -1) { state.selIdx = -1; renderPropBar(); }
         else setTool('cursor');
@@ -4990,6 +5096,7 @@ syncHideBtn();
     $('#shot').onclick = () => {
       const prevSel = state.selIdx;
       state.selIdx = -1;
+      renderAllPanes();
       requestAnimationFrame(() => {
         const panes = getAllActivePanes();
         const shots = panes.map((p) => ({ c1: p.chart.takeScreenshot(), ov: p.canvas }));
@@ -5010,6 +5117,7 @@ syncHideBtn();
         a.download = (state.sym.replace(/[^a-z0-9_-]/gi, '_') || 'wykres') + '.png';
         a.click();
         state.selIdx = prevSel;
+        renderAllPanes();
       });
     };
 
@@ -5047,6 +5155,7 @@ syncHideBtn();
         p.chart.priceScale('right').applyOptions({ autoScale: true });
         p.chart.timeScale().setVisibleLogicalRange(range);
       });
+      scrollLeader = null;
       syncLock = prevLock;
     }
 
@@ -5062,14 +5171,17 @@ syncHideBtn();
     });
 
     const last = LS.get('tv:y', { tk: 'AAPL', iv: '1d|max' });
-    tk.value = last.tk;
-    if ([...iv.options].some((o) => o.value === last.iv)) iv.value = last.iv;
+    state.targetTicker = last.tk || 'AAPL';
+    if (IV_DEFS[last.iv]) state.selectedIv = last.iv;
+    syncIvBtn();
 
-    async function fetchYahoo(keepRange = false) {
+    async function fetchYahoo(keepRange = false, symbolOverride = null) {
       if (state.isLoading) return false;
-      const t = tk.value.trim().toUpperCase();
+      const t = (symbolOverride || state.targetTicker || state.activeTicker || '').trim().toUpperCase();
       if (!t) return false;
-      const [i, r] = iv.value.split('|');
+      state.targetTicker = t;
+      const [i, r] = state.selectedIv.split('|');
+
 
       setBusy(true);
       if (!keepRange) setStatus(`Ładuję ${t} (${i})…`);
@@ -5102,19 +5214,18 @@ syncHideBtn();
         state.activeTicker = t;
         state.activeInterval = i;
         loadSeries(`${t} · ${i}`, d, keepRange, meta, true);
-        LS.set('tv:y', { tk: t, iv: iv.value });
+        LS.set('tv:y', { tk: t, iv: state.selectedIv });
         setTimeout(() => liveTick(), 0);
         return true;
       } catch (e) {
-        const msg = e instanceof SyntaxError || e instanceof TypeError
-          ? 'Brak połączenia z server.mjs – uruchom go i otwórz http://localhost:8765'
-          : e.message;
-        setStatus(msg);
+        setStatus(e?.message || 'Błąd pobierania danych');
         return false;
       } finally {
         setBusy(false);
       }
     }
+
+
 
     async function liveTick() {
       if (!taTabVisible || !state.liveEnabled || state.isLoading || state.liveInFlight || !state.isYahooSource || !state.activeTicker || !state.rawData.length) return;
@@ -5158,6 +5269,8 @@ syncHideBtn();
           lineS.update({ time: bar.time, value: bar.close });
           areaS.update({ time: bar.time, value: bar.close });
           hlcS.update(bar);
+                  mainSyncS.update({ time: bar.time, value: bar.close });
+
           updateLastPriceLine(bar.close);
           updateIndicatorsTail();
           refreshLegend();
@@ -5175,42 +5288,6 @@ syncHideBtn();
       if (state.liveEnabled) liveTick();
     };
     setInterval(liveTick, 3000);
-
-    let searchTimer;
-    tk.addEventListener('input', () => {
-      const upper = tk.value.trim().toUpperCase();
-      if (state.searchSymbols.has(upper) && upper !== state.activeTicker) {
-        clearTimeout(searchTimer);
-        fetchYahoo();
-        return;
-      }
-      clearTimeout(searchTimer);
-      const v = tk.value.trim();
-      if (v.length < 2) return;
-      searchTimer = setTimeout(async () => {
-        try {
-          const j = await ipcRequest('ta-search', v);
-          sg.textContent = '';
-          state.searchSymbols.clear();
-          (j.quotes || []).filter((x) => x.symbol).forEach((x) => {
-            const sym = String(x.symbol).toUpperCase();
-            state.searchSymbols.add(sym);
-            const o = document.createElement('option');
-            o.value = sym;
-            o.label = `${x.shortname || x.longname || ''} · ${x.exchDisp || ''}`;
-            sg.append(o);
-          });
-        } catch (_) {}
-
-      }, 300);
-    });
-
-    tk.addEventListener('change', () => {
-      const upper = tk.value.trim().toUpperCase();
-      if (upper && upper !== state.activeTicker) fetchYahoo();
-    });
-    tk.addEventListener('keydown', (e) => { if (e.key === 'Enter') fetchYahoo(); });
-    iv.onchange = () => fetchYahoo();
 
     window.addEventListener('resize', () => syncPriceScaleWidths());
 
