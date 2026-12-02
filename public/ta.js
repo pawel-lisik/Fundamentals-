@@ -269,6 +269,7 @@ window.addEventListener('message', (e) => {
       toolDefaults: {},
       groupActive: { lines: 't', shapes: 'r', annotations: 'txt', patterns: 'xabcd', fibgann: 'f' },
       chartStyle: { ...CHART_PRESETS.rg },
+      events: { earnings: true, earningsRecentOnly: false, dividends: true, splits: true },
     }, rawCfg);
 
     if (!Array.isArray(cfg.overlays)) {
@@ -297,6 +298,11 @@ for (const k in DEF_FUND_CFG) {
   mergedFund[k] = Object.assign({}, DEF_FUND_CFG[k], (cfg.fundCfg && cfg.fundCfg[k]) || {});
 }
 cfg.fundCfg = mergedFund;
+cfg.events = Object.assign(
+  { earnings: true, earningsRecentOnly: false, dividends: true, splits: true },
+  cfg.events || {}
+);
+
 
 
     cfg.pfCfg = Object.assign({ boxMode: 'traditional', boxSize: 2, atrLen: 14, reversal: 1 }, cfg.pfCfg || {});
@@ -348,6 +354,11 @@ cfg.fundCfg = mergedFund;
         valuationTicker: '',
         valuationLoading: false,
         valuationError: '',
+        eventsData: null,
+        eventsTicker: '',
+        eventHits: [],
+        hoveredEvent: null,
+
     };
 
     const saveCfg = () => LS.set('tv:cfg', cfg);
@@ -819,6 +830,215 @@ renkoS.applyOptions({
     /* =========================================================================
        3. OBLICZENIA: POINT & FIGURE ORAZ WSKAŹNIKI TECHNICZNE
        ========================================================================= */
+
+const evTip = document.createElement('div');
+evTip.id = 'ev-tooltip';
+evTip.style.cssText =
+  'position:fixed;z-index:9999;pointer-events:none;display:none;min-width:170px;max-width:260px;'
+  + 'padding:8px 10px;border-radius:6px;font:12px/1.45 system-ui,sans-serif;'
+  + 'box-shadow:0 6px 18px rgba(0,0,0,0.28);border:1px solid rgba(128,128,128,0.25);';
+document.body.append(evTip);
+
+function hideEventTooltip() {
+  evTip.style.display = 'none';
+}
+
+function showEventTooltip(cluster, clientX, clientY) {
+  const light = isLightColor(cfg.chartStyle.bg);
+  evTip.style.background = light ? '#ffffff' : '#1e222d';
+  evTip.style.color = light ? '#131722' : '#d1d4dc';
+  evTip.style.borderColor = light ? '#d1d5db' : '#363a45';
+
+  const rows = cluster.items.map((ev) => {
+    if (ev.type === 'E') {
+      const col = ev.upcoming ? '#787b86' : ev.beat === true ? UP : ev.beat === false ? DN : '#2962ff';
+      const title = ev.upcoming ? 'Earnings (planowane)' : 'Earnings';
+      const meta = ev.period ? `<div style="opacity:.7;font-size:11px">${esc(ev.period)}</div>` : '';
+      let det = '';
+      if (ev.actual != null || ev.estimate != null) {
+        const act = ev.actual != null ? `$${ev.actual.toFixed(2)}` : '—';
+        const est = ev.estimate != null ? `$${ev.estimate.toFixed(2)}` : '—';
+        const surp = ev.surprisePct != null
+          ? ` <span style="color:${col};font-weight:600">(${ev.surprisePct >= 0 ? '+' : ''}${ev.surprisePct.toFixed(2)}%)</span>`
+          : '';
+        det = `<div style="margin-top:2px">EPS: <b>${act}</b> vs ${est}${surp}</div>`;
+      }
+      return `<div><b style="color:${col}">E</b> · <b>${title}</b> <span style="opacity:.7">${esc(ev.date)}</span>${meta}${det}</div>`;
+    }
+    if (ev.type === 'D') {
+      return `<div><b style="color:#2962ff">D</b> · <b>Dywidenda</b> <span style="opacity:.7">${esc(ev.date)}</span>`
+        + `<div style="margin-top:2px">Kwota: <b>$${Number(ev.amount).toFixed(4)}</b></div></div>`;
+    }
+    return `<div><b style="color:#f5a623">S</b> · <b>Split akcji</b> <span style="opacity:.7">${esc(ev.date)}</span>`
+      + `<div style="margin-top:2px">Stosunek: <b>${esc(ev.ratio)}</b></div></div>`;
+  });
+
+  evTip.innerHTML = rows.join('<div style="height:1px;background:rgba(128,128,128,0.2);margin:6px 0"></div>');
+  evTip.style.display = 'block';
+
+  const w = evTip.offsetWidth || 200;
+  const h = evTip.offsetHeight || 60;
+  const left = Math.max(8, Math.min(window.innerWidth - w - 8, clientX - w / 2));
+  const top = Math.max(8, clientY - h - 18);
+  evTip.style.left = left + 'px';
+  evTip.style.top = top + 'px';
+}
+
+function eventDateToX(pane, dateStr) {
+  const ts = pane.chart.timeScale();
+  const direct = ts.timeToCoordinate(dateStr);
+  if (direct != null) return direct;
+
+  const n = state.dataMs.length;
+  if (!n) return null;
+  const targetMs = parseDayMs(dateStr);
+  if (!targetMs) return null;
+
+  // Nadchodzące wydarzenia po ostatniej świecy (w obszarze rightOffset)
+  if (targetMs > state.dataMs[n - 1]) {
+    if (n < 2) return null;
+    const xA = ts.logicalToCoordinate(n - 2);
+    const xB = ts.logicalToCoordinate(n - 1);
+    if (xA == null || xB == null) return null;
+    const stepMs = Math.max(86400000, state.dataMs[n - 1] - state.dataMs[n - 2]);
+    const frac = (targetMs - state.dataMs[n - 1]) / stepMs;
+    if (frac > 40) return null;
+    return xB + frac * (xB - xA);
+  }
+
+  return timeToXOnPane(pane, dateStr);
+}
+
+function drawTimelineEvents(pane, R, B) {
+  state.eventHits = [];
+  if (!state.eventsData || state.eventsTicker !== state.activeTicker || !state.dataMs.length) return;
+  if (!cfg.events.earnings && !cfg.events.dividends && !cfg.events.splits) return;
+
+  const rawList = [];
+  if (cfg.events.splits && Array.isArray(state.eventsData.splits)) rawList.push(...state.eventsData.splits);
+  if (cfg.events.earnings && Array.isArray(state.eventsData.earnings)) {
+  let earnList = state.eventsData.earnings;
+  if (cfg.events.earningsRecentOnly) {
+    const past = earnList.filter((ev) => !ev.upcoming);
+    const withEps = past.filter((ev) => ev.actual != null || ev.estimate != null);
+    const recent4 = (withEps.length ? withEps : past).slice(-4);
+    const next1 = earnList.filter((ev) => ev.upcoming).slice(0, 1);
+    earnList = [...recent4, ...next1];
+  }
+  rawList.push(...earnList);
+}
+  if (cfg.events.dividends && Array.isArray(state.eventsData.dividends)) rawList.push(...state.eventsData.dividends);
+  if (!rawList.length) return;
+
+  const minMs = state.dataMs[0] - 35 * 86400000;
+  const visible = [];
+  for (const ev of rawList) {
+    const ms = parseDayMs(ev.date);
+    if (!ms || ms < minMs) continue;
+    const x = eventDateToX(pane, ev.date);
+    if (x == null || x < 10 || x > R - 10) continue;
+    visible.push({ ev, x, ms });
+  }
+  if (!visible.length) return;
+
+  visible.sort((a, b) => a.x - b.x);
+
+  // Grupowanie nakładających się znaczników przy dużym oddaleniu (zoom out)
+  const prio = { S: 3, E: 2, D: 1 };
+  const clusters = [];
+  const MIN_GAP = 20;
+
+  for (const item of visible) {
+    const last = clusters[clusters.length - 1];
+    if (last && Math.abs(item.x - last.x) < MIN_GAP) {
+      last.items.push(item.ev);
+      if ((prio[item.ev.type] || 0) > (prio[last.primary.type] || 0)) {
+        last.primary = item.ev;
+      }
+    } else {
+      clusters.push({ x: item.x, y: B - 14, primary: item.ev, items: [item.ev] });
+    }
+  }
+
+  const c2d = pane.ctx;
+  const light = isLightColor(cfg.chartStyle.bg);
+  const bgFill = light ? '#ffffff' : '#131722';
+
+  c2d.save();
+  for (const cl of clusters) {
+    const ev = cl.primary;
+    let col = '#2962ff';
+    if (ev.type === 'S') col = '#f5a623';
+    else if (ev.type === 'E') {
+      col = ev.upcoming ? '#787b86' : ev.beat === true ? UP : ev.beat === false ? DN : '#2962ff';
+    }
+
+    const isHover = !!(state.hoveredEvent && Math.abs(state.hoveredEvent.x - cl.x) < 1);
+    const radius = isHover ? 10 : 9;
+
+    // Pionowa linia pomocnicza po najechaniu na ikonę wydarzenia
+    if (isHover) {
+      c2d.save();
+      c2d.strokeStyle = col;
+      c2d.globalAlpha = 0.45;
+      c2d.lineWidth = 1;
+      c2d.setLineDash([4, 4]);
+      c2d.beginPath();
+      c2d.moveTo(cl.x, 0);
+      c2d.lineTo(cl.x, cl.y - radius);
+      c2d.stroke();
+      c2d.restore();
+    }
+
+    // Jeśli w klastrze jest kilka wydarzeń, zaznacz to delikatną drugą obwódką
+    if (cl.items.length > 1) {
+      c2d.beginPath();
+      c2d.arc(cl.x, cl.y, radius + 2.2, 0, Math.PI * 2);
+      c2d.strokeStyle = col;
+      c2d.globalAlpha = 0.35;
+      c2d.lineWidth = 1.2;
+      c2d.stroke();
+      c2d.globalAlpha = 1;
+    }
+
+    c2d.beginPath();
+    c2d.arc(cl.x, cl.y, radius, 0, Math.PI * 2);
+    c2d.fillStyle = isHover ? col : bgFill;
+    c2d.fill();
+    c2d.lineWidth = 1.6;
+    c2d.strokeStyle = col;
+    c2d.stroke();
+
+    c2d.fillStyle = isHover ? '#ffffff' : col;
+    c2d.font = 'bold 10px system-ui, sans-serif';
+    c2d.textAlign = 'center';
+    c2d.textBaseline = 'middle';
+    c2d.fillText(ev.type, cl.x, cl.y + 0.5);
+
+    state.eventHits.push({ x: cl.x, y: cl.y, r: radius + 3, items: cl.items });
+  }
+  c2d.restore();
+}
+
+async function loadEventsData(ticker) {
+  const tk = String(ticker || '').trim().toUpperCase();
+  if (!tk || tk === 'DEMO') return;
+  if (state.eventsTicker === tk && state.eventsData) return;
+
+  try {
+    const data = await ipcRequest('ta-events', tk);
+    if (tk !== state.activeTicker) return;
+    state.eventsData = data || { earnings: [], dividends: [], splits: [] };
+    state.eventsTicker = tk;
+    renderSinglePane('main');
+  } catch (_) {
+    if (tk === state.activeTicker) {
+      state.eventsData = { earnings: [], dividends: [], splits: [] };
+      state.eventsTicker = tk;
+    }
+  }
+}
+
 
 function fundLabel(k) {
   const found = FUND_INDICATORS.find(([key]) => key === k);
@@ -2882,7 +3102,42 @@ function openFundSettings(anchorEl) {
         cfgPop.append(row);
       });
 
-            const s3 = document.createElement('div');
+
+
+    const s5 = document.createElement('div');
+      s5.className = 'pop-sec';
+      s5.textContent = 'Wydarzenia na osi czasu';
+      cfgPop.append(s5);
+
+      const toggleEv = (key, val) => {
+        cfg.events[key] = val;
+        saveCfg();
+        if (val && key !== 'earningsRecentOnly' && state.isYahooSource && state.activeTicker && state.eventsTicker !== state.activeTicker) {
+          loadEventsData(state.activeTicker);
+        }
+        renderSinglePane('main');
+        if (key === 'earnings') renderCfgPop();
+      };
+
+      cfgPop.append(
+        mkCheckRow('Earnings (E)', cfg.events.earnings, (v) => toggleEv('earnings', v)),
+        ...(cfg.events.earnings
+          ? [(() => {
+              const row = mkCheckRow('Tylko ostatnie 4 + planowane', cfg.events.earningsRecentOnly, (v) => toggleEv('earningsRecentOnly', v));
+              row.style.paddingLeft = '20px';
+              return row;
+            })()]
+          : []),
+        mkCheckRow('Dividends (D)', cfg.events.dividends, (v) => toggleEv('earnings', v)),
+        mkCheckRow('Splits (S)', cfg.events.splits, (v) => toggleEv('splits', v))
+      );
+
+
+
+
+
+
+    const s3 = document.createElement('div');
       s3.className = 'pop-sec';
       s3.textContent = 'Point & Figure (P&F · źródło H/L)';
       cfgPop.append(s3);
@@ -2907,23 +3162,23 @@ function openFundSettings(anchorEl) {
 
 
       const s4 = document.createElement('div');
-s4.className = 'pop-sec';
-s4.textContent = 'Renko (źródło Close)';
-cfgPop.append(s4);
+        s4.className = 'pop-sec';
+        s4.textContent = 'Renko (źródło Close)';
+        cfgPop.append(s4);
 
-const applyRenko = () => {
-  saveCfg();
-  if (cfg.ctype === 'renko' && state.rawData.length) applyActiveChartData(false);
-};
-cfgPop.append(
-  mkSelectRow('Metoda', cfg.renkoCfg.boxMode, [
-    ['atr', 'ATR'],
-    ['traditional', 'Tradycyjna'],
-  ], (v) => { cfg.renkoCfg.boxMode = v; applyRenko(); renderCfgPop(); }),
-  ...(cfg.renkoCfg.boxMode === 'traditional'
-    ? [mkNumRow('Wielkość cegły (box)', cfg.renkoCfg.boxSize, 0.01, 10000, 0.5, (v) => { cfg.renkoCfg.boxSize = v; applyRenko(); })]
-    : [mkNumRow('Okres ATR', cfg.renkoCfg.atrLen, 2, 100, 1, (v) => { cfg.renkoCfg.atrLen = v; applyRenko(); })])
-);
+        const applyRenko = () => {
+        saveCfg();
+        if (cfg.ctype === 'renko' && state.rawData.length) applyActiveChartData(false);
+        };
+        cfgPop.append(
+        mkSelectRow('Metoda', cfg.renkoCfg.boxMode, [
+            ['atr', 'ATR'],
+            ['traditional', 'Tradycyjna'],
+        ], (v) => { cfg.renkoCfg.boxMode = v; applyRenko(); renderCfgPop(); }),
+        ...(cfg.renkoCfg.boxMode === 'traditional'
+            ? [mkNumRow('Wielkość cegły (box)', cfg.renkoCfg.boxSize, 0.01, 10000, 0.5, (v) => { cfg.renkoCfg.boxSize = v; applyRenko(); })]
+            : [mkNumRow('Okres ATR', cfg.renkoCfg.atrLen, 2, 100, 1, (v) => { cfg.renkoCfg.atrLen = v; applyRenko(); })])
+        );
 
     }
 
@@ -2991,7 +3246,15 @@ cfgPop.append(
 
     mainEl.addEventListener('pointerenter', () => setActiveHoverChart(chart));
     mainEl.addEventListener('pointermove', () => { if (activeHoverChart !== chart) setActiveHoverChart(chart); });
-    mainEl.addEventListener('pointerleave', () => { if (activeHoverChart === chart) setActiveHoverChart(null); });
+    mainEl.addEventListener('pointerleave', () => {
+      if (activeHoverChart === chart) setActiveHoverChart(null);
+      if (state.hoveredEvent) {
+        state.hoveredEvent = null;
+        hideEventTooltip();
+        renderSinglePane('main');
+      }
+    });
+
     chart.subscribeCrosshairMove((p) => syncCrosshair(chart, p));
 
 
@@ -3127,6 +3390,14 @@ function setStatus(msg) {
         state.valuationTicker = '';
         state.valuationError = '';
         }
+      if (state.activeTicker !== state.eventsTicker) {
+        state.eventsData = null;
+        state.eventsTicker = '';
+        state.eventHits = [];
+        state.hoveredEvent = null;
+        hideEventTooltip();
+      }
+
 
 
       applyActiveChartData(keepRange);
@@ -3134,6 +3405,11 @@ function setStatus(msg) {
       if (cfg.subs.fund && yahooSource && state.activeTicker && state.valuationTicker !== state.activeTicker) {
         loadValuationData(state.activeTicker);
         }
+      const wantsEvents = cfg.events.earnings || cfg.events.dividends || cfg.events.splits;
+        if (wantsEvents && yahooSource && state.activeTicker && state.eventsTicker !== state.activeTicker) {
+            loadEventsData(state.activeTicker);
+      }
+
 
     }
 
@@ -4787,6 +5063,7 @@ function drawCleanArrow(c2d, x1, y1, x2, y2, lw, isSelected) {
         drawIchimokuClouds(c2d);
         drawHlcArea(c2d);
         drawPointAndFigure(c2d, R, B);
+        drawTimelineEvents(pane, R, B);
       } else if (pane.key === 'tech') {
         drawSubPaneBands(pane, R, B);
       }
@@ -5006,6 +5283,36 @@ function drawCleanArrow(c2d, x1, y1, x2, y2, lw, isSelected) {
       }
 
       if (state.tool === 'cursor') {
+        let nextHoverEv = null;
+        const mainRect = mainEl.getBoundingClientRect();
+        const inMain = e.clientX >= mainRect.left && e.clientX <= mainRect.right && e.clientY >= mainRect.top && e.clientY <= mainRect.bottom;
+
+        if (inMain && state.eventHits.length) {
+          const mx = e.clientX - mainRect.left;
+          const my = e.clientY - mainRect.top;
+          for (const h of state.eventHits) {
+            if (Math.hypot(mx - h.x, my - h.y) <= h.r) {
+              nextHoverEv = h;
+              break;
+            }
+          }
+        }
+
+        const hoverChanged =
+          (!!nextHoverEv !== !!state.hoveredEvent)
+          || (nextHoverEv && state.hoveredEvent && Math.abs(nextHoverEv.x - state.hoveredEvent.x) > 0.5);
+
+        state.hoveredEvent = nextHoverEv;
+        if (nextHoverEv) {
+          mainEl.style.cursor = 'pointer';
+          showEventTooltip(nextHoverEv, e.clientX, e.clientY);
+          if (hoverChanged) renderSinglePane('main');
+          return;
+        }
+
+        hideEventTooltip();
+        if (hoverChanged) renderSinglePane('main');
+
         getAllActivePanes().forEach((pane) => {
           const rect = pane.el.getBoundingClientRect();
           if (e.clientX >= rect.left && e.clientX <= rect.right && e.clientY >= rect.top && e.clientY <= rect.bottom) {
@@ -5017,6 +5324,7 @@ function drawCleanArrow(c2d, x1, y1, x2, y2, lw, isSelected) {
           }
         });
       }
+
     }
 
     function onPointerUp(e) {

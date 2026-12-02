@@ -774,11 +774,797 @@ ipcMain.handle('get-normalized-income', async (event, ticker: string) => {
 
 
 
+// ==========================================
+// --- KALENDARZ WYNIKÓW (EVTS) I MAKRO (ECO) ---
+// ==========================================
+
+const CALENDAR_CACHE_TTL = 15 * 60 * 1000; // 15 min
+const calendarEarningsCache = new Map<string, { ts: number; data: any }>();
+const calendarMacroCache = new Map<string, { ts: number; data: any[] }>();
+
+function classifyMacroEvent(title: string): 'cpi' | 'gdp' | 'central_bank' | 'labor' | 'other' {
+    const t = (title || '').toLowerCase();
+    if (/\b(interest rate|fomc|fed funds|rate decision|monetary policy|nbp|rpp|ecb press|powell|glapinski)\b/i.test(t)) {
+        return 'central_bank';
+    }
+    if (/\b(cpi|inflation|consumer price|pce price|core pce|hicp)\b/i.test(t)) {
+        return 'cpi';
+    }
+    if (/\b(gdp|gross domestic product)\b/i.test(t)) {
+        return 'gdp';
+    }
+    if (/\b(non farm payrolls|nonfarm payrolls|unemployment rate|jobless claims)\b/i.test(t)) {
+        return 'labor';
+    }
+    return 'other';
+}
+
+function formatTvMacroValue(val: any, unit?: string | null, scale?: string | null): string | null {
+    if (val === null || val === undefined || val === '') return null;
+    const num = Number(val);
+    if (!Number.isFinite(num)) return String(val);
+
+    const formatted = Math.abs(num) >= 100
+        ? num.toFixed(1).replace(/\.0$/, '')
+        : num.toFixed(2).replace(/\.?0+$/, '');
+
+    const s = scale ? String(scale) : '';
+    const u = unit ? String(unit) : '';
+
+    if (u === '%') return `${formatted}%`;
+    if (s && u && u !== s) return `${formatted}${s} ${u}`;
+    if (s) return `${formatted}${s}`;
+    if (u) return `${formatted} ${u}`;
+    return formatted;
+}
+
+// 1. EVTS: Nadchodzące wyniki spółek z watchlist (Yahoo Finance)
+ipcMain.handle('get-calendar-earnings', async (_event, tickers: string[], forceRefresh = false) => {
+    const uniqueTickers = Array.from(
+        new Set(
+            (tickers || [])
+                .map(t => String(t || '').trim().toUpperCase())
+                .filter(t => t && !t.includes('=') && !t.startsWith('^'))
+        )
+    );
+
+    if (uniqueTickers.length === 0) return [];
+
+    const now = Date.now();
+    const results: any[] = [];
+    const toFetch: string[] = [];
+
+    for (const tk of uniqueTickers) {
+        const cached = calendarEarningsCache.get(tk);
+        if (!forceRefresh && cached && now - cached.ts < CALENDAR_CACHE_TTL) {
+            if (cached.data) results.push(cached.data);
+        } else {
+            toFetch.push(tk);
+        }
+    }
+
+    if (toFetch.length > 0) {
+        // Szybki batch quote dla nazw i podstawowych timestampów
+        const quoteMap = new Map<string, any>();
+        try {
+            const quotes = await yahooFinance.quote(toFetch);
+            const arr = Array.isArray(quotes) ? quotes : [quotes];
+            for (const q of arr) {
+                if (q?.symbol) quoteMap.set(String(q.symbol).toUpperCase(), q);
+            }
+        } catch (err) {
+            console.error('Błąd batch quote dla kalendarza EVTS:', err);
+        }
+
+        // Ograniczona współbieżność (po 5 spółek), aby uniknąć rate-limitu Yahoo
+        const CHUNK_SIZE = 5;
+        for (let i = 0; i < toFetch.length; i += CHUNK_SIZE) {
+            const chunk = toFetch.slice(i, i + CHUNK_SIZE);
+            await Promise.all(
+                chunk.map(async (tk) => {
+                    try {
+                        const q = quoteMap.get(tk);
+                        const summary = await yahooFinance.quoteSummary(tk, {
+                            modules: ['calendarEvents', 'earningsTrend']
+                        }).catch(() => null);
+
+                        const earnObj = summary?.calendarEvents?.earnings;
+                        const rawDates = earnObj?.earningsDate;
+
+                        let startDate: Date | null = null;
+                        let endDate: Date | null = null;
+
+                        if (Array.isArray(rawDates) && rawDates.length > 0) {
+                            startDate = new Date(rawDates[0]);
+                            if (rawDates.length > 1) endDate = new Date(rawDates[1]);
+                        } else if (rawDates) {
+                            startDate = new Date(rawDates);
+                        } else if (q?.earningsTimestampStart) {
+                            startDate = new Date(q.earningsTimestampStart * 1000);
+                        } else if (q?.earningsTimestamp) {
+                            startDate = new Date(q.earningsTimestamp * 1000);
+                        }
+
+                        if (!startDate || isNaN(startDate.getTime())) {
+                            calendarEarningsCache.set(tk, { ts: now, data: null });
+                            return;
+                        }
+
+                        // Konsensus EPS i przychodów (calendarEvents z fallbackiem na earningsTrend '0q')
+                        const trend0q = (summary?.earningsTrend?.trend || []).find((t: any) => t.period === '0q');
+                        const epsEstimate = earnObj?.earningsAverage ?? trend0q?.earningsEstimate?.avg ?? null;
+                        const epsLow = earnObj?.earningsLow ?? trend0q?.earningsEstimate?.low ?? null;
+                        const epsHigh = earnObj?.earningsHigh ?? trend0q?.earningsEstimate?.high ?? null;
+                        const revenueEstimate = earnObj?.revenueAverage ?? trend0q?.revenueEstimate?.avg ?? null;
+
+                        // Szacowanie sesji (BMO = przed otwarciem USA, AMC = po zamknięciu USA)
+                        let sessionLabel = 'Est.';
+                        const callTs = q?.earningsCallTimestampStart || q?.earningsTimestamp;
+                        if (callTs) {
+                            const callDate = new Date(callTs * 1000);
+                            const utcHour = callDate.getUTCHours();
+                            if (utcHour >= 9 && utcHour < 15) sessionLabel = 'BMO';
+                            else if (utcHour >= 20 || utcHour < 3) sessionLabel = 'AMC';
+                        }
+
+                        const item = {
+                            kind: 'EVTS',
+                            ticker: tk,
+                            name: q?.shortName || q?.longName || tk,
+                            dateIso: startDate.toISOString(),
+                            endDateIso: endDate && !isNaN(endDate.getTime()) ? endDate.toISOString() : null,
+                            isEstimate: Boolean(earnObj?.isEarningsDateEstimate || (endDate && endDate.getTime() !== startDate.getTime())),
+                            session: sessionLabel,
+                            epsEstimate: epsEstimate != null ? Number(epsEstimate) : null,
+                            epsLow: epsLow != null ? Number(epsLow) : null,
+                            epsHigh: epsHigh != null ? Number(epsHigh) : null,
+                            revenueEstimate: revenueEstimate != null ? Number(revenueEstimate) : null,
+                            price: q?.regularMarketPrice ?? null
+                        };
+
+                        calendarEarningsCache.set(tk, { ts: now, data: item });
+                        results.push(item);
+                    } catch (err) {
+                        console.error(`Błąd kalendarza EVTS dla ${tk}:`, err);
+                        calendarEarningsCache.set(tk, { ts: now, data: null });
+                    }
+                })
+            );
+        }
+    }
+
+    return results.sort((a, b) => a.dateIso.localeCompare(b.dateIso));
+});
+
+// 2. ECO: Kalendarz makroekonomiczny z konsensusem (TradingView + fallback ForexFactory)
+ipcMain.handle('get-calendar-macro', async (_event, params: { fromIso: string; toIso: string; countries: string[]; forceRefresh?: boolean }) => {
+    const countries = (params?.countries && params.countries.length > 0 ? params.countries : ['US', 'PL']).map(c => c.toUpperCase());
+    const fromIso = params?.fromIso || new Date().toISOString();
+    const toIso = params?.toIso || new Date(Date.now() + 30 * 86400000).toISOString();
+
+    const cacheKey = `${fromIso.slice(0, 10)}_${toIso.slice(0, 10)}_${countries.join(',')}`;
+    const cached = calendarMacroCache.get(cacheKey);
+    if (!params?.forceRefresh && cached && Date.now() - cached.ts < CALENDAR_CACHE_TTL) {
+        return cached.data;
+    }
+
+    // Źródło 1: TradingView Economic Calendar API (pełne wsparcie dla US, PL, EU i dowolnego zakresu dat)
+    try {
+        const qs = new URLSearchParams({
+            from: fromIso,
+            to: toIso,
+            countries: countries.join(',')
+        });
+
+        const resp = await fetch(`https://economic-calendar.tradingview.com/events?${qs.toString()}`, {
+            headers: {
+                'Origin': 'https://www.tradingview.com',
+                'Referer': 'https://www.tradingview.com/',
+                'User-Agent': 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36',
+                'Accept': 'application/json'
+            }
+        });
+
+        if (resp.ok) {
+            const json: any = await resp.json();
+            const rawList = Array.isArray(json?.result) ? json.result : [];
+
+            const mapped = rawList
+                .filter((ev: any) => ev && ev.date && ev.title)
+                .map((ev: any) => {
+                    const title = String(ev.title);
+                    const category = classifyMacroEvent(title);
+                    // TradingView importance: 1 = High, 0 = Medium, -1 = Low
+                    const importance = ev.importance === 1 ? 3 : ev.importance === 0 ? 2 : 1;
+
+                    return {
+                        kind: 'ECO',
+                        id: String(ev.id || `${ev.country}_${ev.date}_${title}`),
+                        country: String(ev.country || '').toUpperCase(),
+                        currency: String(ev.currency || ''),
+                        title,
+                        period: ev.period ? String(ev.period) : '',
+                        category,
+                        importance,
+                        dateIso: new Date(ev.date).toISOString(),
+                        forecast: formatTvMacroValue(ev.forecast, ev.unit, ev.scale),
+                        previous: formatTvMacroValue(ev.previous, ev.unit, ev.scale),
+                        actual: formatTvMacroValue(ev.actual, ev.unit, ev.scale),
+                        rawForecast: ev.forecast != null ? Number(ev.forecast) : null,
+                        rawActual: ev.actual != null ? Number(ev.actual) : null,
+                        source: 'TradingView'
+                    };
+                })
+                .sort((a: any, b: any) => a.dateIso.localeCompare(b.dateIso));
+
+            calendarMacroCache.set(cacheKey, { ts: Date.now(), data: mapped });
+            return mapped;
+        }
+    } catch (err) {
+        console.error('Błąd TradingView Economic Calendar, przełączam na fallback:', err);
+    }
+
+    // Źródło 2 (Fallback): ForexFactory public JSON (ten tydzień + przyszły tydzień)
+    try {
+        const currencyAllow = new Set<string>();
+        if (countries.includes('US')) currencyAllow.add('USD');
+        if (countries.includes('PL')) currencyAllow.add('PLN');
+        if (countries.includes('EU')) currencyAllow.add('EUR');
+
+        const urls = [
+            'https://nfs.faireconomy.media/ff_calendar_thisweek.json',
+            'https://nfs.faireconomy.media/ff_calendar_nextweek.json'
+        ];
+        const allFf: any[] = [];
+        for (const u of urls) {
+            const r = await fetch(u).catch(() => null);
+            if (r && r.ok) {
+                const arr = await r.json().catch(() => []);
+                if (Array.isArray(arr)) allFf.push(...arr);
+            }
+        }
+
+        const ccyToCountry: Record<string, string> = { USD: 'US', PLN: 'PL', EUR: 'EU' };
+        const mapped = allFf
+            .filter((ev: any) => ev && ev.date && currencyAllow.has(String(ev.country || '').toUpperCase()))
+            .map((ev: any, idx: number) => {
+                const ccy = String(ev.country || '').toUpperCase();
+                const title = String(ev.title || '');
+                const impStr = String(ev.impact || '').toLowerCase();
+                const importance = impStr === 'high' ? 3 : impStr === 'medium' ? 2 : 1;
+
+                return {
+                    kind: 'ECO',
+                    id: `ff_${idx}_${ev.date}`,
+                    country: ccyToCountry[ccy] || ccy,
+                    currency: ccy,
+                    title,
+                    period: '',
+                    category: classifyMacroEvent(title),
+                    importance,
+                    dateIso: new Date(ev.date).toISOString(),
+                    forecast: ev.forecast || null,
+                    previous: ev.previous || null,
+                    actual: null,
+                    rawForecast: null,
+                    rawActual: null,
+                    source: 'ForexFactory'
+                };
+            })
+            .sort((a: any, b: any) => a.dateIso.localeCompare(b.dateIso));
+
+        calendarMacroCache.set(cacheKey, { ts: Date.now(), data: mapped });
+        return mapped;
+    } catch (err) {
+        console.error('Błąd fallbacku ForexFactory:', err);
+        return [];
+    }
+});
 
 
 
+// ==========================================
+// --- EQUITY SCREENER (FUNDAMENTAL + TA) ---
+// ==========================================
+
+interface ScreenerRule {
+    field: string;
+    op: 'gt' | 'gte' | 'lt' | 'lte';
+    value: number;
+}
+
+interface ScreenerParams {
+    universe: 'SP500' | 'NASDAQ100' | 'NASDAQ' | 'US_ALL' | 'GPW' | 'WIG20';
+    rules: ScreenerRule[];
+    priceVsSma200?: 'any' | 'above' | 'below';
+    macdBullish?: boolean;
+    sector?: string;
+    sortBy?: string;
+    sortOrder?: 'asc' | 'desc';
+    limit?: number;
+}
+
+const TV_OP_MAP: Record<ScreenerRule['op'], string> = {
+    gt: 'greater',
+    gte: 'egreater',
+    lt: 'less',
+    lte: 'eless'
+};
+
+// Mapowanie kluczy UI -> natywne kolumny TradingView (pola 'computed' są liczone i filtrowane w main.ts)
+const SCREENER_FIELD_MAP: Record<string, { tvCol?: string; scale?: number; computed?: boolean }> = {
+    roic: { tvCol: 'return_on_invested_capital_fq' },
+    roe: { tvCol: 'return_on_equity' },
+    pe: { tvCol: 'price_earnings_ttm' },
+    peg: { tvCol: 'price_earnings_growth_ttm' },
+    ev_ebitda: { tvCol: 'enterprise_value_ebitda_ttm' },
+    debt_ebitda: { computed: true },
+    net_debt_ebitda: { computed: true },
+    gross_margin: { tvCol: 'gross_margin_ttm' },
+    op_margin: { tvCol: 'operating_margin_ttm' },
+    net_margin: { tvCol: 'net_margin_ttm' },
+    rev_growth: { tvCol: 'total_revenue_yoy_growth_ttm' },
+    div_yield: { tvCol: 'dividends_yield_current' },
+    market_cap_m: { tvCol: 'market_cap_basic', scale: 1e6 }, // w mln waluty notowania
+    rsi: { tvCol: 'RSI' },
+    change_pct: { tvCol: 'change' },
+    rel_vol: { tvCol: 'relative_volume_10d_calc' }
+};
+
+function compareNum(actual: number | null, op: ScreenerRule['op'], target: number): boolean {
+    if (actual === null || !Number.isFinite(actual)) return false;
+    if (op === 'gt') return actual > target;
+    if (op === 'gte') return actual >= target;
+    if (op === 'lt') return actual < target;
+    if (op === 'lte') return actual <= target;
+    return true;
+}
+
+ipcMain.handle('run-equity-screener', async (_event, params: ScreenerParams) => {
+    const universe = params?.universe || 'SP500';
+    const rules = Array.isArray(params?.rules) ? params.rules : [];
+    const limit = Math.min(Math.max(Number(params?.limit) || 100, 10), 300);
+
+    const isPoland = universe === 'GPW' || universe === 'WIG20';
+    const market = isPoland ? 'poland' : 'america';
+    const url = `https://scanner.tradingview.com/${market}/scan`;
+
+    const columns = [
+        'name',                                  // 0
+        'description',                           // 1
+        'exchange',                              // 2
+        'sector',                                // 3
+        'currency',                              // 4
+        'close',                                 // 5
+        'change',                                // 6
+        'market_cap_basic',                      // 7
+        'price_earnings_ttm',                    // 8
+        'price_earnings_growth_ttm',             // 9
+        'enterprise_value_ebitda_ttm',           // 10
+        'return_on_invested_capital_fq',         // 11
+        'return_of_invested_capital_percent_ttm',// 12 (fallback dla ROIC)
+        'return_on_equity',                      // 13
+        'total_debt',                            // 14
+        'net_debt',                              // 15
+        'ebitda',                                // 16
+        'gross_margin_ttm',                      // 17
+        'operating_margin_ttm',                  // 18
+        'net_margin_ttm',                        // 19
+        'total_revenue_yoy_growth_ttm',          // 20
+        'dividends_yield_current',               // 21
+        'RSI',                                   // 22
+        'SMA50',                                 // 23
+        'SMA200',                                // 24
+        'MACD.macd',                             // 25
+        'MACD.signal',                           // 26
+        'Recommend.All',                         // 27
+        'relative_volume_10d_calc'               // 28
+    ];
+
+    const tvFilters: any[] = [
+        { left: 'type', operation: 'in_range', right: ['stock', 'dr'] },
+        { left: 'is_primary', operation: 'equal', right: true }
+    ];
+
+    let symbolsConfig: any = { query: { types: [] }, tickers: [] };
+
+    if (universe === 'SP500') {
+        symbolsConfig = { symbolset: ['SYML:SP;SPX'] };
+    } else if (universe === 'NASDAQ100') {
+        symbolsConfig = { symbolset: ['SYML:NASDAQ;NDX'] };
+    } else if (universe === 'NASDAQ') {
+        tvFilters.push({ left: 'exchange', operation: 'equal', right: 'NASDAQ' });
+    } else if (universe === 'US_ALL') {
+        tvFilters.push({ left: 'exchange', operation: 'in_range', right: ['NYSE', 'NASDAQ'] });
+    } else if (universe === 'GPW') {
+        tvFilters.push({ left: 'exchange', operation: 'equal', right: 'GPW' });
+    } else if (universe === 'WIG20') {
+        symbolsConfig = { symbolset: ['SYML:GPW;WIG20'] };
+    }
+
+    if (params?.sector && params.sector !== 'ALL') {
+        tvFilters.push({ left: 'sector', operation: 'equal', right: params.sector });
+    }
+
+    // Rozdzielamy filtry serwerowe (TradingView) od lokalnych (Debt/EBITDA, Net Debt/EBITDA, SMA200, MACD)
+    const computedRules: ScreenerRule[] = [];
+    let needsPositiveEbitda = false;
+
+    for (const rule of rules) {
+        const val = Number(rule.value);
+        if (!Number.isFinite(val)) continue;
+
+        const meta = SCREENER_FIELD_MAP[rule.field];
+        if (!meta) continue;
+
+        if (meta.computed) {
+            computedRules.push({ ...rule, value: val });
+            if (rule.field === 'debt_ebitda' || rule.field === 'net_debt_ebitda') {
+                needsPositiveEbitda = true;
+            }
+        } else if (meta.tvCol) {
+            const scaledVal = meta.scale ? val * meta.scale : val;
+            tvFilters.push({
+                left: meta.tvCol,
+                operation: TV_OP_MAP[rule.op],
+                right: scaledVal
+            });
+        }
+    }
+
+    if (needsPositiveEbitda) {
+        tvFilters.push({ left: 'ebitda', operation: 'greater', right: 0 });
+    }
+
+    const hasLocalFilters =
+        computedRules.length > 0 ||
+        (params?.priceVsSma200 && params.priceVsSma200 !== 'any') ||
+        Boolean(params?.macdBullish);
+
+    // Gdy filtrujemy lokalnie (np. Debt/EBITDA), pobieramy szerszą pulę z TradingView
+    const fetchMax = hasLocalFilters ? 1500 : Math.max(limit, 250);
+
+    const payload = {
+        filter: tvFilters,
+        options: { lang: 'en' },
+        markets: [market],
+        symbols: symbolsConfig,
+        columns,
+        sort: { sortBy: 'market_cap_basic', sortOrder: 'desc' },
+        range: [0, fetchMax]
+    };
+
+    try {
+        const response = await fetch(url, {
+            method: 'POST',
+            headers: {
+                'Content-Type': 'application/json',
+                'Origin': 'https://www.tradingview.com',
+                'Referer': 'https://www.tradingview.com/',
+                'User-Agent': 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36'
+            },
+            body: JSON.stringify(payload)
+        });
+
+        if (!response.ok) {
+            const errTxt = await response.text().catch(() => '');
+            throw new Error(`TradingView Scanner HTTP ${response.status}: ${errTxt.slice(0, 160)}`);
+        }
+
+        const json: any = await response.json();
+        const rawRows = Array.isArray(json?.data) ? json.data : [];
+
+        const mapped = rawRows.map((item: any) => {
+            const d = item.d || [];
+            const ticker = String(d[0] || '');
+            const exchange = String(d[2] || '');
+            const close = d[5] != null ? Number(d[5]) : null;
+            const totalDebt = d[14] != null ? Number(d[14]) : null;
+            const netDebt = d[15] != null ? Number(d[15]) : null;
+            const ebitda = d[16] != null ? Number(d[16]) : null;
+            const sma200 = d[24] != null ? Number(d[24]) : null;
+            const macd = d[25] != null ? Number(d[25]) : null;
+            const macdSignal = d[26] != null ? Number(d[26]) : null;
+
+            const roic = d[11] != null ? Number(d[11]) : (d[12] != null ? Number(d[12]) : null);
+            const debtToEbitda = (totalDebt != null && ebitda != null && ebitda > 0) ? totalDebt / ebitda : null;
+            const netDebtToEbitda = (netDebt != null && ebitda != null && ebitda > 0) ? netDebt / ebitda : null;
+            const distSma200Pct = (close != null && sma200 != null && sma200 > 0) ? ((close - sma200) / sma200) * 100 : null;
+
+            // Ticker dopasowany pod Yahoo Finance (spółki GPW wymagają końcówki .WA)
+            const yahooTicker = (exchange === 'GPW' || exchange === 'NEWCONNECT')
+                ? `${ticker}.WA`
+                : ticker.replace(/\./g, '-');
+
+            return {
+                tvSymbol: item.s,
+                ticker,
+                yahooTicker,
+                name: String(d[1] || ticker),
+                exchange,
+                sector: String(d[3] || '—'),
+                currency: String(d[4] || (isPoland ? 'PLN' : 'USD')),
+                price: close,
+                changePct: d[6] != null ? Number(d[6]) : null,
+                marketCap: d[7] != null ? Number(d[7]) : null,
+                pe: d[8] != null ? Number(d[8]) : null,
+                peg: d[9] != null ? Number(d[9]) : null,
+                evEbitda: d[10] != null ? Number(d[10]) : null,
+                roic,
+                roe: d[13] != null ? Number(d[13]) : null,
+                debtToEbitda,
+                netDebtToEbitda,
+                grossMargin: d[17] != null ? Number(d[17]) : null,
+                opMargin: d[18] != null ? Number(d[18]) : null,
+                netMargin: d[19] != null ? Number(d[19]) : null,
+                revGrowth: d[20] != null ? Number(d[20]) : null,
+                divYield: d[21] != null ? Number(d[21]) : null,
+                rsi: d[22] != null ? Number(d[22]) : null,
+                sma50: d[23] != null ? Number(d[23]) : null,
+                sma200,
+                distSma200Pct,
+                macdBullish: macd != null && macdSignal != null ? macd > macdSignal : null,
+                taRating: d[27] != null ? Number(d[27]) : null,
+                relVol: d[28] != null ? Number(d[28]) : null
+            };
+        });
+
+        // Filtrowanie lokalne (Debt/EBITDA, Net Debt/EBITDA, SMA200, MACD)
+        const filtered = mapped.filter((row: any) => {
+            for (const rule of computedRules) {
+                if (rule.field === 'debt_ebitda' && !compareNum(row.debtToEbitda, rule.op, rule.value)) return false;
+                if (rule.field === 'net_debt_ebitda' && !compareNum(row.netDebtToEbitda, rule.op, rule.value)) return false;
+            }
+            if (params?.priceVsSma200 === 'above' && !(row.price != null && row.sma200 != null && row.price > row.sma200)) {
+                return false;
+            }
+            if (params?.priceVsSma200 === 'below' && !(row.price != null && row.sma200 != null && row.price < row.sma200)) {
+                return false;
+            }
+            if (params?.macdBullish && row.macdBullish !== true) {
+                return false;
+            }
+            return true;
+        });
+
+        // Sortowanie wyników
+        const sortKey = params?.sortBy || 'marketCap';
+        const sortDir = params?.sortOrder === 'asc' ? 1 : -1;
+        filtered.sort((a: any, b: any) => {
+            const va = a[sortKey];
+            const vb = b[sortKey];
+            if (va == null && vb == null) return 0;
+            if (va == null) return 1;
+            if (vb == null) return -1;
+            if (typeof va === 'string' && typeof vb === 'string') return va.localeCompare(vb) * sortDir;
+            return (Number(va) - Number(vb)) * sortDir;
+        });
+
+        return {
+            totalMatched: filtered.length,
+            totalScanned: json?.totalCount ?? mapped.length,
+            rows: filtered.slice(0, limit)
+        };
+    } catch (err: any) {
+        console.error('Błąd Equity Screener:', err);
+        return { error: err?.message || 'Błąd połączenia ze skanerem rynku', totalMatched: 0, totalScanned: 0, rows: [] };
+    }
+});
 
 
 
+// ==========================================
+// --- ANALYST RECOMMENDATIONS (ANR <GO>) ---
+// ==========================================
+
+const ANR_CACHE_TTL = 15 * 60 * 1000; // 15 min
+const anrCache = new Map<string, { ts: number; data: any }>();
+
+function classifyAnrGrade(grade: string): 'buy' | 'hold' | 'sell' {
+    const g = (grade || '').toLowerCase().trim();
+    if (/(strong buy|buy|outperform|overweight|accumulate|positive|add|top pick|conviction)/i.test(g)) {
+        return 'buy';
+    }
+    if (/(strong sell|sell|underperform|underweight|reduce|negative|avoid)/i.test(g)) {
+        return 'sell';
+    }
+    return 'hold';
+}
+
+function normalizeFirmKey(firm: string): string {
+    return (firm || '')
+        .toLowerCase()
+        .replace(/[^a-z0-9]/g, '')
+        .replace(/(securities|capital|markets|research|group|llc|inc|corp|co|bank|financial)$/g, '');
+}
+
+function parseFinvizPriceTarget(raw: string): { prior: number | null; current: number | null } {
+    const matches = (raw || '').match(/\d+(?:\.\d+)?/g);
+    if (!matches || matches.length === 0) return { prior: null, current: null };
+    if (matches.length === 1) return { prior: null, current: parseFloat(matches[0]) };
+    return {
+        prior: parseFloat(matches[0]),
+        current: parseFloat(matches[matches.length - 1])
+    };
+}
+
+function normalizeYahooAction(action: string): string {
+    switch ((action || '').toLowerCase()) {
+        case 'up': return 'Upgrade';
+        case 'down': return 'Downgrade';
+        case 'init': return 'Initiated';
+        case 'main': return 'Maintained';
+        case 'reit': return 'Reiterated';
+        default: return action || 'Rating';
+    }
+}
+
+async function fetchFinvizRatings(ticker: string): Promise<any[]> {
+    // Finviz obsługuje głównie spółki z giełd USA (pomijamy tickery z kropką np. .WA, .DE)
+    if (!ticker || ticker.includes('.') || ticker.includes('=')) return [];
+
+    try {
+        const resp = await fetch(`https://finviz.com/quote.ashx?t=${encodeURIComponent(ticker)}`, {
+            headers: {
+                'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36',
+                'Accept-Language': 'en-US,en;q=0.9'
+            }
+        });
+        if (!resp.ok) return [];
+
+        const html = await resp.text();
+        const $ = cheerio.load(html);
+        const rows: any[] = [];
+
+        $('table.js-table-ratings tbody tr, table.fullview-ratings-outer tr.styled-row').each((_i, tr) => {
+            const tds = $(tr).find('td');
+            if (tds.length < 5) return;
+
+            const dateStr = $(tds[0]).text().trim();
+            const actionStr = $(tds[1]).text().trim();
+            const firmStr = $(tds[2]).text().trim();
+            const ratingStr = $(tds[3]).text().trim();
+            const priceStr = $(tds[4]).text().trim();
+
+            const parsedDate = new Date(dateStr);
+            if (!firmStr || isNaN(parsedDate.getTime())) return;
+
+            const ratingParts = ratingStr.split(/→|->/).map(s => s.trim()).filter(Boolean);
+            const fromGrade = ratingParts.length > 1 ? ratingParts[0] : '';
+            const toGrade = ratingParts.length > 0 ? ratingParts[ratingParts.length - 1] : ratingStr;
+            const { prior, current } = parseFinvizPriceTarget(priceStr);
+
+            rows.push({
+                dateIso: parsedDate.toISOString(),
+                firm: firmStr,
+                action: actionStr || 'Rating',
+                fromGrade,
+                toGrade,
+                bucket: classifyAnrGrade(toGrade),
+                targetPrice: current,
+                priorTargetPrice: prior,
+                source: 'Finviz'
+            });
+        });
+
+        return rows;
+    } catch (err) {
+        console.error(`Błąd Finviz ratings dla ${ticker}:`, err);
+        return [];
+    }
+}
+
+ipcMain.handle('get-analyst-recommendations', async (_event, ticker: string) => {
+    const cleanTicker = String(ticker || '').trim().toUpperCase();
+    if (!cleanTicker) return null;
+
+    const cached = anrCache.get(cleanTicker);
+    if (cached && Date.now() - cached.ts < ANR_CACHE_TTL) {
+        return cached.data;
+    }
+
+    try {
+        const [summary, finvizRatings] = await Promise.all([
+            yahooFinance.quoteSummary(cleanTicker, {
+                modules: ['financialData', 'recommendationTrend', 'upgradeDowngradeHistory', 'price']
+            }).catch(() => null),
+            fetchFinvizRatings(cleanTicker)
+        ]);
+
+        const fd = summary?.financialData || {};
+        const priceObj = summary?.price || {};
+        const trendRaw = Array.isArray(summary?.recommendationTrend?.trend)
+            ? summary.recommendationTrend.trend
+            : [];
+        const historyRaw = Array.isArray(summary?.upgradeDowngradeHistory?.history)
+            ? summary.upgradeDowngradeHistory.history
+            : [];
+
+        const yahooHistory = historyRaw
+            .map((item: any) => {
+                let dt: Date | null = null;
+                if (item.epochGradeDate instanceof Date) {
+                    dt = item.epochGradeDate;
+                } else if (typeof item.epochGradeDate === 'number') {
+                    dt = new Date(item.epochGradeDate < 1e12 ? item.epochGradeDate * 1000 : item.epochGradeDate);
+                } else if (item.epochGradeDate) {
+                    dt = new Date(item.epochGradeDate);
+                }
+                if (!dt || isNaN(dt.getTime()) || !item.firm) return null;
+
+                const curTarget = Number(item.currentPriceTarget);
+                const prevTarget = Number(item.priorPriceTarget);
+
+                return {
+                    dateIso: dt.toISOString(),
+                    firm: String(item.firm).trim(),
+                    action: normalizeYahooAction(item.action),
+                    fromGrade: String(item.fromGrade || '').trim(),
+                    toGrade: String(item.toGrade || '').trim(),
+                    bucket: classifyAnrGrade(item.toGrade || ''),
+                    targetPrice: Number.isFinite(curTarget) && curTarget > 0 ? curTarget : null,
+                    priorTargetPrice: Number.isFinite(prevTarget) && prevTarget > 0 ? prevTarget : null,
+                    source: 'Yahoo'
+                };
+            })
+            .filter(Boolean);
+
+        // Scalenie targetów cenowych z Finviz do wpisów Yahoo (dopasowanie po firmie i dacie ±7 dni)
+        const mergedHistory = [...yahooHistory];
+        for (const fv of finvizRatings) {
+            const fvKey = normalizeFirmKey(fv.firm);
+            const fvTime = new Date(fv.dateIso).getTime();
+
+            const match = mergedHistory.find((yh: any) => {
+                const yhKey = normalizeFirmKey(yh.firm);
+                const timeDiff = Math.abs(new Date(yh.dateIso).getTime() - fvTime);
+                const firmMatch = yhKey === fvKey || yhKey.includes(fvKey) || fvKey.includes(yhKey);
+                return firmMatch && timeDiff <= 7 * 86400000;
+            });
+
+            if (match) {
+                if (match.targetPrice == null && fv.targetPrice != null) {
+                    match.targetPrice = fv.targetPrice;
+                }
+                if (match.priorTargetPrice == null && fv.priorTargetPrice != null) {
+                    match.priorTargetPrice = fv.priorTargetPrice;
+                }
+            } else {
+                mergedHistory.push(fv);
+            }
+        }
+
+        mergedHistory.sort((a: any, b: any) => b.dateIso.localeCompare(a.dateIso));
+
+        const payload = {
+            ticker: cleanTicker,
+            name: priceObj.longName || priceObj.shortName || cleanTicker,
+            currency: priceObj.currency || fd.financialCurrency || 'USD',
+            lastPrice: priceObj.regularMarketPrice ?? fd.currentPrice ?? null,
+            targetMean: fd.targetMeanPrice ?? null,
+            targetMedian: fd.targetMedianPrice ?? null,
+            targetHigh: fd.targetHighPrice ?? null,
+            targetLow: fd.targetLowPrice ?? null,
+            numberOfAnalysts: fd.numberOfAnalystOpinions ?? null,
+            recommendationKey: fd.recommendationKey ?? null,
+            recommendationMeanYahoo: fd.recommendationMean ?? null,
+            trend: trendRaw.map((t: any) => ({
+                period: t.period,
+                strongBuy: Number(t.strongBuy || 0),
+                buy: Number(t.buy || 0),
+                hold: Number(t.hold || 0),
+                sell: Number(t.sell || 0),
+                strongSell: Number(t.strongSell || 0)
+            })),
+            history: mergedHistory
+        };
+
+        anrCache.set(cleanTicker, { ts: Date.now(), data: payload });
+        return payload;
+    } catch (err) {
+        console.error(`Błąd pobierania Analyst Recommendations dla ${cleanTicker}:`, err);
+        return null;
+    }
+});
 
 

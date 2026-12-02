@@ -396,6 +396,7 @@ body {
 .main-content {
     flex: 1; /* Wypełnia całą wolną przestrzeń po prawej stronie */
     min-width: 0; /* Kluczowe przy flexboxie, zapobiega ucinaniu treści */
+    min-height: 0; 
     padding: 20px;
     overflow-y: auto; /* Włącza suwak tylko w sekcji z wykresem i tabelami */
     display: block; /* Zmiana z flex na block pozwala poprawnie obliczyć wysokość całej zawartości */
@@ -667,4 +668,42 @@ body {
     height: 24px;
     display: block;
     object-fit: contain;
+}
+
+.cal-evts-row:hover { background-color: var(--bg-hover, rgba(150, 150, 150, 0.12)); }
+
+.scr-pill {
+    background: var(--search-bg);
+    color: var(--text-primary);
+    border: 1px solid var(--border-color);
+    border-radius: 6px;
+    padding: 5px 10px;
+    font-size: 12px;
+    cursor: pointer;
+    transition: all 0.15s;
+}
+
+.scr-pill:hover {
+    background: var(--panel-bg);
+}
+
+.scr-pill.active {
+    background: var(--accent-color);
+    color: #ffffff;
+    border-color: var(--accent-color);
+    font-weight: 600;
+}
+
+.scr-input {
+    background: var(--toggle-btn-active-bg);
+    color: var(--text-primary);
+    border: 1px solid var(--border-color);
+    border-radius: 6px;
+    padding: 5px 8px;
+    font-size: 12px;
+    outline: none;
+}
+
+.scr-input:focus {
+    border-color: var(--accent-color);
 }

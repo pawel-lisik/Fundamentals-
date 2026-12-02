@@ -282,7 +282,7 @@ const METRICS_MAP: Record<string, MetricDef[]> = {
 };
 
 // Zmienne stanu (State)
-let currentMainTab: 'overview' | 'statements' | 'indicators' | 'dividends' | 'macro' | 'earnings' | 'ta' = 'overview';
+let currentMainTab: 'overview' | 'statements' | 'indicators' | 'dividends' | 'macro' | 'earnings' | 'ta' | 'calendar' | 'screener' = 'overview';
 let currentTab: 'income' | 'balance' | 'cashflow' = 'income'; // Podzakładka aktywna tylko w statements
 let currentPeriod: 'annual' | 'quarterly' = 'annual';
 
@@ -325,6 +325,7 @@ window.addEventListener('message', async (e) => {
             if (channel === 'ta-chart') data = await api.taChart(payload);
             else if (channel === 'ta-quote') data = await api.taQuote(payload);
             else if (channel === 'ta-valuation') data = await getTaValuationPayload(payload);
+            else if (channel === 'ta-events') data = await getTaEventsPayload(payload);
             else throw new Error(`Nieznany kanał TA: ${channel}`);
 
             (e.source as WindowProxy | null)?.postMessage({ type: 'TA_IPC_RES', reqId, data }, '*');
@@ -545,6 +546,195 @@ async function getTaValuationPayload(ticker: string) {
 }
 
 
+const taEventsCache = new Map<string, any>();
+
+function toIsoDateStr(raw: any): string | null {
+    if (!raw) return null;
+    let d: Date;
+    if (raw instanceof Date) d = raw;
+    else if (typeof raw === 'number') d = new Date(raw < 1e12 ? raw * 1000 : raw);
+    else d = new Date(raw);
+    return isNaN(d.getTime()) ? null : d.toISOString().slice(0, 10);
+}
+
+function buildTaEventsData(
+    divs: any[] | null,
+    splits: any[] | null,
+    earningsData: any,
+    quoteInfo: any,
+    secData: any
+) {
+    // 1. DIVIDENDS
+    const dividends: any[] = [];
+    if (Array.isArray(divs)) {
+        for (const item of divs) {
+            const date = toIsoDateStr(item?.date);
+            if (!date || item?.amount == null) continue;
+            dividends.push({
+                type: 'D',
+                date,
+                amount: Number(item.amount),
+            });
+        }
+    }
+
+    // 2. SPLITS
+    const splitList: any[] = [];
+    if (Array.isArray(splits)) {
+        for (const item of splits) {
+            const date = toIsoDateStr(item?.date);
+            if (!date || !item?.numerator || !item?.denominator) continue;
+            splitList.push({
+                type: 'S',
+                date,
+                numerator: Number(item.numerator),
+                denominator: Number(item.denominator),
+                ratio: `${item.numerator}:${item.denominator}`,
+            });
+        }
+    }
+
+    // 3. EARNINGS (SEC 10-Q/10-K dla pełnej historii + Yahoo history z prognozami + nadchodzący raport)
+    const secFilingsMap = new Map<string, { filed: string; end: string; form: string; period: string }>();
+    if (secData && typeof secData === 'object') {
+        const probeTags = ['NetIncomeLoss', 'ProfitLoss', 'Revenues', 'Assets'];
+        for (const tag of probeTags) {
+            const units = secData[tag]?.units?.USD;
+            if (!Array.isArray(units)) continue;
+            for (const it of units) {
+                if ((it.form === '10-Q' || it.form === '10-K') && it.filed && it.end && it.accn) {
+                    if (!secFilingsMap.has(it.accn)) {
+                        const filed = toIsoDateStr(it.filed);
+                        const end = toIsoDateStr(it.end);
+                        if (filed && end) {
+                            const fp = it.form === '10-K' ? 'FY' : (it.fp || '');
+                            secFilingsMap.set(it.accn, {
+                                filed,
+                                end,
+                                form: it.form,
+                                period: [fp, it.fy].filter(Boolean).join(' '),
+                            });
+                        }
+                    }
+                }
+            }
+        }
+    }
+    const secFilings = Array.from(secFilingsMap.values()).sort((a, b) => a.filed.localeCompare(b.filed));
+
+    const earnings: any[] = [];
+    const usedSecDates = new Set<string>();
+
+    // Ostatnie kwartały z Yahoo (mają epsEstimate, epsActual, surprisePercent)
+    const hist = Array.isArray(earningsData?.history) ? earningsData.history : [];
+    for (const h of hist) {
+        const qDate = toIsoDateStr(h?.quarter);
+        let evDate = toIsoDateStr(h?.date || h?.reportDate) || qDate;
+        let periodLbl = qDate || '';
+
+        // Jeśli Yahoo zwróciło tylko koniec kwartału, dopasuj dokładną datę złożenia raportu SEC (filed)
+        if (!h?.date && !h?.reportDate && qDate) {
+            const qMs = Date.parse(qDate + 'T00:00:00Z');
+            const match = secFilings.find((f) => {
+                const fMs = Date.parse(f.filed + 'T00:00:00Z');
+                return fMs >= qMs - 7 * 86400000 && fMs <= qMs + 85 * 86400000;
+            });
+            if (match) {
+                evDate = match.filed;
+                if (match.period) periodLbl = match.period;
+                usedSecDates.add(match.filed);
+            }
+        }
+        if (!evDate) continue;
+
+        const actual = h?.epsActual != null ? Number(h.epsActual) : null;
+        const estimate = h?.epsEstimate != null ? Number(h.epsEstimate) : null;
+        const surprisePct = h?.surprisePercent != null ? Number(h.surprisePercent) * 100 : null;
+
+        earnings.push({
+            type: 'E',
+            date: evDate,
+            period: periodLbl,
+            actual,
+            estimate,
+            surprisePct,
+            beat: actual != null && estimate != null ? actual >= estimate : null,
+            upcoming: false,
+        });
+    }
+
+    // Starsze raporty z SEC (żeby oś czasu miała pełną historię 10–20 lat wstecz)
+    for (const f of secFilings) {
+        if (usedSecDates.has(f.filed)) continue;
+        const fMs = Date.parse(f.filed + 'T00:00:00Z');
+        const dup = earnings.some((e) => Math.abs(Date.parse(e.date + 'T00:00:00Z') - fMs) < 25 * 86400000);
+        if (dup) continue;
+
+        earnings.push({
+            type: 'E',
+            date: f.filed,
+            period: `${f.form}${f.period ? ' · ' + f.period : ''}`,
+            actual: null,
+            estimate: null,
+            surprisePct: null,
+            beat: null,
+            upcoming: false,
+        });
+    }
+
+    // Nadchodząca data publikacji wyników z Yahoo Quote
+    const nextEarnDate = toIsoDateStr(quoteInfo?.earningsDate);
+    if (nextEarnDate) {
+        const nMs = Date.parse(nextEarnDate + 'T00:00:00Z');
+        const exists = earnings.some((e) => Math.abs(Date.parse(e.date + 'T00:00:00Z') - nMs) < 15 * 86400000);
+        if (!exists) {
+            earnings.push({
+                type: 'E',
+                date: nextEarnDate,
+                period: 'Nadchodzący raport',
+                actual: null,
+                estimate: null,
+                surprisePct: null,
+                beat: null,
+                upcoming: true,
+            });
+        }
+    }
+
+    dividends.sort((a, b) => a.date.localeCompare(b.date));
+    splitList.sort((a, b) => a.date.localeCompare(b.date));
+    earnings.sort((a, b) => a.date.localeCompare(b.date));
+
+    return { earnings, dividends, splits: splitList };
+}
+
+async function getTaEventsPayload(ticker: string) {
+    const tk = String(ticker || '').trim().toUpperCase();
+    if (!tk) return { earnings: [], dividends: [], splits: [] };
+
+    if (taEventsCache.has(tk)) return taEventsCache.get(tk);
+
+    if (lastSecLoadedTicker === tk && rawSecData) {
+        const res = buildTaEventsData(rawDividendsData, rawSplitsData, currentEarningsData, currentQuoteInfo, rawSecData);
+        taEventsCache.set(tk, res);
+        return res;
+    }
+
+    const api = (window as any).electronAPI;
+    const [divsRes, splitsRes, earnRes, quoteRes, secRes] = await Promise.all([
+        api.getDividends ? api.getDividends(tk).catch(() => []) : Promise.resolve([]),
+        api.getSplits ? api.getSplits(tk).catch(() => []) : Promise.resolve([]),
+        api.getEarningsData ? api.getEarningsData(tk).catch(() => null) : Promise.resolve(null),
+        api.getYahooQuote ? api.getYahooQuote(tk).catch(() => null) : Promise.resolve(null),
+        api.fetchSecData ? api.fetchSecData(tk).catch(() => null) : Promise.resolve(null),
+    ]);
+
+    const res = buildTaEventsData(divsRes, splitsRes, earnRes, quoteRes, secRes);
+    taEventsCache.set(tk, res);
+    return res;
+}
+
+
 
 let isDupontViewActive = false;
 
@@ -737,6 +927,8 @@ document.addEventListener('DOMContentLoaded', () => {
             const earningsContainer = document.getElementById('earnings-container');
             const subTabsContainer = document.getElementById('sub-tabs-container');
             const periodToggle = document.getElementById('period-toggle-btn');
+            const calendarContainer = document.getElementById('calendar-container');
+            const screenerContainer = document.getElementById('screener-container');
 
             const otherContainers = [
                 document.getElementById('overview-info-container'),
@@ -746,7 +938,9 @@ document.addEventListener('DOMContentLoaded', () => {
                 document.getElementById('no-data-msg'),
                 document.getElementById('dividend-table-container'),
                 earningsContainer,
-                macroContainer
+                macroContainer,
+                calendarContainer,
+                screenerContainer
             ];
 
             // 1. Reset widoczności wszystkich modułów
@@ -761,6 +955,17 @@ document.addEventListener('DOMContentLoaded', () => {
                 loadMacroTab();
                 return;
             }
+            if (currentMainTab === 'calendar') {
+                if (calendarContainer) calendarContainer.style.display = 'block';
+                loadCalendarTab();
+                return;
+            }
+            if (currentMainTab === 'screener') {
+                if (screenerContainer) screenerContainer.style.display = 'block';
+                initAndRenderScreener();
+                return;
+            }
+
 
             if (currentMainTab === 'earnings') {
                 if (earningsContainer) earningsContainer.style.display = 'block';
@@ -1018,6 +1223,7 @@ function getActiveWatchlist(): string[] {
 function saveWatchlists() {
     localStorage.setItem('myWatchlistsData', JSON.stringify(allWatchlists));
     localStorage.setItem('currentWatchlistName', currentWatchlistName);
+    if (currentMainTab === 'calendar') loadCalendarTab(false);
 }
 
 // Podpinamy logikę wyboru do HTML po załadowaniu
@@ -1313,9 +1519,11 @@ async function loadSecData(ticker: string) {
 
     currentLoadedTicker = ticker.toUpperCase();
     taValuationCache.delete(currentLoadedTicker);
+    taEventsCache.delete(currentLoadedTicker);
+
     lastSecLoadedTicker = currentLoadedTicker;
-pendingSecTicker = null;
-sendTickerToTa(currentLoadedTicker);
+    pendingSecTicker = null;
+    sendTickerToTa(currentLoadedTicker);
 
     updateWatchlistButtonState();
 
@@ -4987,4 +5195,1004 @@ function getFormulaTooltip(label: string): string {
     }
 
     return `<div class="custom-ratio-tooltip">${innerHtml}</div>`;
+}
+
+
+// ==========================================
+// --- MODUŁ KALENDARZA (EVTS / ECO) ---
+// ==========================================
+
+interface CalendarState {
+    typeFilter: 'all' | 'evts' | 'eco';
+    horizonDays: 7 | 14 | 30 | 90;
+    watchlistScope: 'all' | 'active';
+    macroFocus: 'key' | 'high_med';
+    countries: 'US_PL' | 'US' | 'PL' | 'US_PL_EU';
+    loading: boolean;
+    evts: any[];
+    eco: any[];
+    error: string | null;
+}
+
+const calendarState: CalendarState = {
+    typeFilter: 'all',
+    horizonDays: 30,
+    watchlistScope: 'all',
+    macroFocus: 'key',
+    countries: 'US_PL',
+    loading: false,
+    evts: [],
+    eco: [],
+    error: null
+};
+
+function getCalendarCountriesList(): string[] {
+    if (calendarState.countries === 'US') return ['US'];
+    if (calendarState.countries === 'PL') return ['PL'];
+    if (calendarState.countries === 'US_PL_EU') return ['US', 'PL', 'EU'];
+    return ['US', 'PL'];
+}
+
+function getWatchlistMembershipMap(): Map<string, string[]> {
+    const map = new Map<string, string[]>();
+    const entries = calendarState.watchlistScope === 'active'
+        ? [[currentWatchlistName, getActiveWatchlist()] as [string, string[]]]
+        : Object.entries(allWatchlists);
+
+    for (const [listName, tickers] of entries) {
+        for (const rawTk of tickers || []) {
+            const tk = String(rawTk).trim().toUpperCase();
+            if (!tk) continue;
+            if (!map.has(tk)) map.set(tk, []);
+            const arr = map.get(tk)!;
+            if (!arr.includes(listName)) arr.push(listName);
+        }
+    }
+    return map;
+}
+
+async function loadCalendarTab(forceRefresh = false) {
+    calendarState.loading = true;
+    calendarState.error = null;
+    renderCalendarView();
+
+    const api = (window as any).electronAPI;
+    const membershipMap = getWatchlistMembershipMap();
+    const tickers = Array.from(membershipMap.keys());
+
+    // Zakres: od początku dzisiejszego dnia (lub 1 dzień wstecz, aby widać było dzisiejsze odczyty) do +horizonDays
+    const fromDate = new Date();
+    fromDate.setHours(0, 0, 0, 0);
+    const toDate = new Date(fromDate.getTime() + calendarState.horizonDays * 86400000);
+    toDate.setHours(23, 59, 59, 999);
+
+    try {
+        const [evtsRes, ecoRes] = await Promise.all([
+            tickers.length > 0 && api.getCalendarEarnings
+                ? api.getCalendarEarnings(tickers, forceRefresh).catch((err: any) => {
+                      console.error('Błąd EVTS:', err);
+                      return [];
+                  })
+                : Promise.resolve([]),
+            api.getCalendarMacro
+                ? api.getCalendarMacro({
+                      fromIso: fromDate.toISOString(),
+                      toIso: toDate.toISOString(),
+                      countries: getCalendarCountriesList(),
+                      forceRefresh
+                  }).catch((err: any) => {
+                      console.error('Błąd ECO:', err);
+                      return [];
+                  })
+                : Promise.resolve([])
+        ]);
+
+        calendarState.evts = Array.isArray(evtsRes) ? evtsRes : [];
+        calendarState.eco = Array.isArray(ecoRes) ? ecoRes : [];
+    } catch (err: any) {
+        calendarState.error = err?.message || 'Nie udało się załadować kalendarza.';
+    } finally {
+        calendarState.loading = false;
+        renderCalendarView();
+    }
+}
+
+function getMacroCategoryBadge(cat: string, country: string): string {
+    if (cat === 'cpi') {
+        return `<span style="background: rgba(255,82,82,0.16); color: #FF5252; padding: 2px 6px; border-radius: 4px; font-size: 10px; font-weight: 700;">CPI</span>`;
+    }
+    if (cat === 'gdp') {
+        return `<span style="background: rgba(0,176,255,0.16); color: #00B0FF; padding: 2px 6px; border-radius: 4px; font-size: 10px; font-weight: 700;">PKB</span>`;
+    }
+    if (cat === 'central_bank') {
+        const bankLabel = country === 'PL' ? 'RPP' : country === 'EU' ? 'EBC' : 'FED';
+        return `<span style="background: rgba(255,179,0,0.18); color: #FFB300; padding: 2px 6px; border-radius: 4px; font-size: 10px; font-weight: 700;">${bankLabel}</span>`;
+    }
+    if (cat === 'labor') {
+        return `<span style="background: rgba(179,136,255,0.16); color: #B388FF; padding: 2px 6px; border-radius: 4px; font-size: 10px; font-weight: 700;">PRACA</span>`;
+    }
+    return '';
+}
+
+function formatDayHeaderPl(dateKey: string): string {
+    const today = new Date();
+    const todayKey = today.toISOString().slice(0, 10);
+    const tomorrowKey = new Date(today.getTime() + 86400000).toISOString().slice(0, 10);
+
+    const d = new Date(`${dateKey}T12:00:00Z`);
+    const formatted = d.toLocaleDateString('pl-PL', {
+        weekday: 'long',
+        day: '2-digit',
+        month: 'long',
+        year: 'numeric'
+    });
+    const cap = formatted.charAt(0).toUpperCase() + formatted.slice(1);
+
+    if (dateKey === todayKey) return `Dziś · ${cap}`;
+    if (dateKey === tomorrowKey) return `Jutro · ${cap}`;
+    return cap;
+}
+
+function daysFromTodayLabel(dateIso: string): string {
+    const now = new Date();
+    now.setHours(0, 0, 0, 0);
+    const target = new Date(dateIso);
+    target.setHours(0, 0, 0, 0);
+    const diff = Math.round((target.getTime() - now.getTime()) / 86400000);
+    if (diff <= 0) return 'Dziś';
+    if (diff === 1) return 'Jutro';
+    return `za ${diff} dni`;
+}
+
+function openTickerFromCalendar(ticker: string) {
+    if (!ticker) return;
+    const overviewBtn = document.querySelector('.main-tab-btn[data-maintab="overview"]') as HTMLButtonElement | null;
+    if (overviewBtn) overviewBtn.click();
+    loadSecData(ticker);
+}
+
+(window as any).openTickerFromCalendar = openTickerFromCalendar;
+
+function renderCalendarView() {
+    const container = document.getElementById('calendar-container');
+    if (!container) return;
+
+    const membershipMap = getWatchlistMembershipMap();
+    const nowStart = new Date();
+    nowStart.setHours(0, 0, 0, 0);
+    const maxEnd = new Date(nowStart.getTime() + calendarState.horizonDays * 86400000);
+    maxEnd.setHours(23, 59, 59, 999);
+
+    // Filtrowanie EVTS do wybranego horyzontu
+    const filteredEvts = calendarState.evts
+        .filter(ev => {
+            const t = new Date(ev.dateIso).getTime();
+            return t >= nowStart.getTime() && t <= maxEnd.getTime();
+        })
+        .map(ev => ({
+            ...ev,
+            watchlists: membershipMap.get(ev.ticker) || []
+        }));
+
+    // Filtrowanie ECO (Kluczowe: CPI / PKB / Fed / RPP lub wszystkie High/Medium)
+    const filteredEco = calendarState.eco.filter(ev => {
+        const t = new Date(ev.dateIso).getTime();
+        if (t < nowStart.getTime() || t > maxEnd.getTime()) return false;
+        if (calendarState.macroFocus === 'key') {
+            return ev.category === 'cpi' || ev.category === 'gdp' || ev.category === 'central_bank';
+        }
+        return ev.importance >= 2;
+    });
+
+    // Zbiorcza oś czasu (EVTS + ECO)
+    let merged: any[] = [];
+    if (calendarState.typeFilter === 'all' || calendarState.typeFilter === 'evts') {
+        merged = merged.concat(filteredEvts);
+    }
+    if (calendarState.typeFilter === 'all' || calendarState.typeFilter === 'eco') {
+        merged = merged.concat(filteredEco);
+    }
+    merged.sort((a, b) => a.dateIso.localeCompare(b.dateIso));
+
+    // Karty podsumowania (KPI)
+    const nextEvts = filteredEvts[0] || null;
+    const nextCpi = calendarState.eco.find(e => e.category === 'cpi' && new Date(e.dateIso).getTime() >= nowStart.getTime()) || null;
+    const nextBank = calendarState.eco.find(e => e.category === 'central_bank' && new Date(e.dateIso).getTime() >= nowStart.getTime()) || null;
+
+    // Grupowanie po dniu lokalnym (YYYY-MM-DD)
+    const grouped = new Map<string, any[]>();
+    for (const item of merged) {
+        const d = new Date(item.dateIso);
+        const dayKey = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+        if (!grouped.has(dayKey)) grouped.set(dayKey, []);
+        grouped.get(dayKey)!.push(item);
+    }
+
+    const mkBtn = (attr: string, val: string, label: string, active: boolean) => `
+        <button class="toggle-btn cal-ctrl-btn ${active ? 'active' : ''}" data-cal-key="${attr}" data-cal-val="${val}" style="font-size: 12px; padding: 5px 10px;">
+            ${label}
+        </button>
+    `;
+
+    let tableBodyHtml = '';
+    if (calendarState.loading) {
+        tableBodyHtml = `
+            <tr>
+                <td colspan="6" style="text-align: center; padding: 48px; color: var(--text-secondary);">
+                    <i class="fa-solid fa-circle-notch fa-spin" style="margin-right: 8px;"></i>
+                    Ładowanie kalendarza wyników (EVTS) i publikacji makro (ECO)...
+                </td>
+            </tr>`;
+    } else if (calendarState.error) {
+        tableBodyHtml = `
+            <tr>
+                <td colspan="6" style="text-align: center; padding: 36px; color: var(--red, #FF5252);">
+                    ${calendarState.error}
+                </td>
+            </tr>`;
+    } else if (merged.length === 0) {
+        tableBodyHtml = `
+            <tr>
+                <td colspan="6" style="text-align: center; padding: 48px; color: var(--text-secondary);">
+                    Brak zaplanowanych wydarzeń dla wybranych filtrów i zakresu (${calendarState.horizonDays} dni).
+                </td>
+            </tr>`;
+    } else {
+        for (const [dayKey, items] of grouped.entries()) {
+            tableBodyHtml += `
+                <tr style="background: var(--bg-secondary, rgba(150,150,150,0.08));">
+                    <td colspan="6" style="text-align: left; font-weight: 700; font-size: 12px; color: var(--text-primary); padding: 8px 12px; border-top: 1px solid var(--border-color);">
+                        ${formatDayHeaderPl(dayKey)} <span style="color: var(--text-secondary); font-weight: 400; margin-left: 6px;">(${items.length})</span>
+                    </td>
+                </tr>`;
+
+            for (const ev of items) {
+                if (ev.kind === 'EVTS') {
+                    const epsStr = ev.epsEstimate != null ? `EPS $${ev.epsEstimate.toFixed(2)}` : 'EPS —';
+                    const revStr = ev.revenueEstimate != null ? `Rev ${formatLargeNumber(ev.revenueEstimate)}` : '';
+                    const rangeStr = ev.epsLow != null && ev.epsHigh != null
+                        ? `$${ev.epsLow.toFixed(2)} – $${ev.epsHigh.toFixed(2)}`
+                        : '—';
+                    const wlBadges = (ev.watchlists || [])
+                        .map((w: string) => `<span style="font-size: 10px; color: var(--text-secondary); border: 1px solid var(--border-color); padding: 1px 5px; border-radius: 3px;">${w}</span>`)
+                        .join(' ');
+
+                    tableBodyHtml += `
+                        <tr class="row-normal cal-evts-row" onclick="window.openTickerFromCalendar('${ev.ticker}')" style="cursor: pointer;" title="Kliknij, aby otworzyć spółkę ${ev.ticker}">
+                            <td style="text-align: left; white-space: nowrap; color: var(--text-secondary); font-size: 12px;">
+                                ${ev.session}${ev.isEstimate ? ' <span title="Data szacowana" style="opacity:0.65;">(est)</span>' : ''}
+                            </td>
+                            <td style="text-align: left; white-space: nowrap;">
+                                <span style="background: rgba(41,98,255,0.18); color: #448AFF; padding: 2px 7px; border-radius: 4px; font-size: 11px; font-weight: 700;">EVTS</span>
+                            </td>
+                            <td style="text-align: left;">
+                                <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
+                                    <span style="font-weight: 700; color: var(--text-primary);">${ev.ticker}</span>
+                                    <span style="color: var(--text-secondary); font-size: 12px;">${ev.name}</span>
+                                    ${wlBadges}
+                                </div>
+                            </td>
+                            <td style="text-align: right; font-weight: 600; color: var(--text-primary); white-space: nowrap;">
+                                ${epsStr}${revStr ? `<div style="font-size: 11px; font-weight: 400; color: var(--text-secondary);">${revStr}</div>` : ''}
+                            </td>
+                            <td style="text-align: right; color: var(--text-secondary); font-size: 12px; white-space: nowrap;">
+                                ${rangeStr}
+                            </td>
+                            <td style="text-align: right; color: var(--text-secondary); font-size: 12px; white-space: nowrap;">
+                                —
+                            </td>
+                        </tr>`;
+                } else {
+                    const d = new Date(ev.dateIso);
+                    const timeStr = d.toLocaleTimeString('pl-PL', { hour: '2-digit', minute: '2-digit' });
+                    const impDots = '●'.repeat(ev.importance) + `<span style="opacity:0.25;">${'●'.repeat(3 - ev.importance)}</span>`;
+                    const impColor = ev.importance === 3 ? '#FF5252' : ev.importance === 2 ? '#FFB300' : 'var(--text-secondary)';
+                    const catBadge = getMacroCategoryBadge(ev.category, ev.country);
+
+                    let actualColor = 'var(--text-primary)';
+                    if (ev.rawActual != null && ev.rawForecast != null) {
+                        actualColor = ev.rawActual > ev.rawForecast ? 'var(--green, #3CD859)' : ev.rawActual < ev.rawForecast ? 'var(--red, #FF5252)' : 'var(--text-primary)';
+                    }
+
+                    tableBodyHtml += `
+                        <tr class="row-normal">
+                            <td style="text-align: left; white-space: nowrap; color: var(--text-secondary); font-size: 12px;">
+                                ${timeStr}
+                            </td>
+                            <td style="text-align: left; white-space: nowrap;">
+                                <span style="background: rgba(255,145,0,0.18); color: #FF9100; padding: 2px 7px; border-radius: 4px; font-size: 11px; font-weight: 700;">ECO</span>
+                                <span style="font-size: 11px; font-weight: 700; color: var(--text-secondary); margin-left: 4px;">${ev.country}</span>
+                            </td>
+                            <td style="text-align: left;">
+                                <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
+                                    ${catBadge}
+                                    <span style="font-weight: 500; color: var(--text-primary);">${ev.title}</span>
+                                    ${ev.period ? `<span style="font-size: 11px; color: var(--text-secondary);">(${ev.period})</span>` : ''}
+                                    <span style="font-size: 10px; color: ${impColor}; letter-spacing: 1px;" title="Waga wydarzenia">${impDots}</span>
+                                </div>
+                            </td>
+                            <td style="text-align: right; font-weight: 600; color: var(--text-primary); white-space: nowrap;">
+                                ${ev.forecast ?? '—'}
+                            </td>
+                            <td style="text-align: right; color: var(--text-secondary); white-space: nowrap;">
+                                ${ev.previous ?? '—'}
+                            </td>
+                            <td style="text-align: right; font-weight: 700; color: ${actualColor}; white-space: nowrap;">
+                                ${ev.actual ?? '—'}
+                            </td>
+                        </tr>`;
+                }
+            }
+        }
+    }
+
+    container.innerHTML = `
+        <div style="display: flex; flex-direction: column; gap: 16px;">
+            <!-- Nagłówek i odświeżanie -->
+            <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px;">
+                <div>
+                    <h2 style="margin: 0; font-size: 18px; color: var(--text-primary);">Kalendarz wyników i makro (EVTS / ECO)</h2>
+                    <div style="font-size: 12px; color: var(--text-secondary); margin-top: 2px;">
+                        Zbiorczy harmonogram raportów z Twoich watchlist oraz publikacji CPI, PKB i decyzji Fed / RPP
+                    </div>
+                </div>
+                <button id="cal-refresh-btn" class="toggle-btn" style="font-size: 12px; padding: 6px 12px;">
+                    <i class="fa-solid fa-rotate-right" style="margin-right: 6px;"></i>Odśwież
+                </button>
+            </div>
+
+            <!-- Górne karty KPI -->
+            <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 12px;">
+                <div style="background: var(--bg-secondary); border: 1px solid var(--border-color); border-radius: 8px; padding: 12px;">
+                    <div style="font-size: 11px; color: var(--text-secondary); text-transform: uppercase;">Najbliższe wyniki (EVTS)</div>
+                    <div style="font-size: 15px; font-weight: 700; color: var(--text-primary); margin-top: 4px;">
+                        ${nextEvts ? `${nextEvts.ticker} · ${daysFromTodayLabel(nextEvts.dateIso)}` : 'Brak w zakresie'}
+                    </div>
+                    <div style="font-size: 12px; color: var(--text-secondary); margin-top: 2px;">
+                        ${nextEvts ? `${new Date(nextEvts.dateIso).toLocaleDateString('pl-PL')} · Konsensus EPS: ${nextEvts.epsEstimate != null ? '$' + nextEvts.epsEstimate.toFixed(2) : '—'}` : 'Zmień horyzont na 90 dni'}
+                    </div>
+                </div>
+
+                <div style="background: var(--bg-secondary); border: 1px solid var(--border-color); border-radius: 8px; padding: 12px;">
+                    <div style="font-size: 11px; color: var(--text-secondary); text-transform: uppercase;">Najbliższe CPI</div>
+                    <div style="font-size: 15px; font-weight: 700; color: #FF5252; margin-top: 4px;">
+                        ${nextCpi ? `${nextCpi.country} · ${daysFromTodayLabel(nextCpi.dateIso)}` : 'Brak w zakresie'}
+                    </div>
+                    <div style="font-size: 12px; color: var(--text-secondary); margin-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;" title="${nextCpi?.title || ''}">
+                        ${nextCpi ? `${new Date(nextCpi.dateIso).toLocaleDateString('pl-PL')} · Prognoza: ${nextCpi.forecast ?? '—'}` : '—'}
+                    </div>
+                </div>
+
+                <div style="background: var(--bg-secondary); border: 1px solid var(--border-color); border-radius: 8px; padding: 12px;">
+                    <div style="font-size: 11px; color: var(--text-secondary); text-transform: uppercase;">Najbliższa decyzja Fed / RPP</div>
+                    <div style="font-size: 15px; font-weight: 700; color: #FFB300; margin-top: 4px;">
+                        ${nextBank ? `${nextBank.country === 'PL' ? 'RPP' : nextBank.country === 'EU' ? 'EBC' : 'FED'} · ${daysFromTodayLabel(nextBank.dateIso)}` : 'Brak w zakresie'}
+                    </div>
+                    <div style="font-size: 12px; color: var(--text-secondary); margin-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;" title="${nextBank?.title || ''}">
+                        ${nextBank ? `${new Date(nextBank.dateIso).toLocaleDateString('pl-PL')} · Prognoza: ${nextBank.forecast ?? '—'}` : '—'}
+                    </div>
+                </div>
+
+                <div style="background: var(--bg-secondary); border: 1px solid var(--border-color); border-radius: 8px; padding: 12px;">
+                    <div style="font-size: 11px; color: var(--text-secondary); text-transform: uppercase;">Wydarzenia w widoku</div>
+                    <div style="font-size: 15px; font-weight: 700; color: var(--text-primary); margin-top: 4px;">
+                        ${merged.length} łącznie
+                    </div>
+                    <div style="font-size: 12px; color: var(--text-secondary); margin-top: 2px;">
+                        EVTS: ${filteredEvts.length} · ECO: ${filteredEco.length}
+                    </div>
+                </div>
+            </div>
+
+            <!-- Pasek filtrów -->
+            <div style="display: flex; flex-wrap: wrap; gap: 10px; align-items: center; background: var(--bg-secondary); border: 1px solid var(--border-color); border-radius: 8px; padding: 10px 12px;">
+                <div style="display: flex; gap: 4px;">
+                    ${mkBtn('typeFilter', 'all', 'Wszystkie', calendarState.typeFilter === 'all')}
+                    ${mkBtn('typeFilter', 'evts', 'Wyniki (EVTS)', calendarState.typeFilter === 'evts')}
+                    ${mkBtn('typeFilter', 'eco', 'Makro (ECO)', calendarState.typeFilter === 'eco')}
+                </div>
+
+                <div style="width: 1px; height: 20px; background: var(--border-color);"></div>
+
+                <div style="display: flex; gap: 4px;">
+                    ${mkBtn('horizonDays', '7', '7D', calendarState.horizonDays === 7)}
+                    ${mkBtn('horizonDays', '14', '14D', calendarState.horizonDays === 14)}
+                    ${mkBtn('horizonDays', '30', '30D', calendarState.horizonDays === 30)}
+                    ${mkBtn('horizonDays', '90', '90D', calendarState.horizonDays === 90)}
+                </div>
+
+                <div style="width: 1px; height: 20px; background: var(--border-color);"></div>
+
+                <div style="display: flex; gap: 4px;">
+                    ${mkBtn('watchlistScope', 'all', 'Wszystkie watchlisty', calendarState.watchlistScope === 'all')}
+                    ${mkBtn('watchlistScope', 'active', `Lista: ${currentWatchlistName}`, calendarState.watchlistScope === 'active')}
+                </div>
+
+                <div style="width: 1px; height: 20px; background: var(--border-color);"></div>
+
+                <div style="display: flex; gap: 4px;">
+                    ${mkBtn('macroFocus', 'key', 'CPI / PKB / Fed / RPP', calendarState.macroFocus === 'key')}
+                    ${mkBtn('macroFocus', 'high_med', 'Wszystkie makro (High/Med)', calendarState.macroFocus === 'high_med')}
+                </div>
+
+                <div style="width: 1px; height: 20px; background: var(--border-color);"></div>
+
+                <div style="display: flex; gap: 4px;">
+                    ${mkBtn('countries', 'US_PL', 'US + PL', calendarState.countries === 'US_PL')}
+                    ${mkBtn('countries', 'US', 'US', calendarState.countries === 'US')}
+                    ${mkBtn('countries', 'PL', 'PL', calendarState.countries === 'PL')}
+                    ${mkBtn('countries', 'US_PL_EU', 'US + PL + EU', calendarState.countries === 'US_PL_EU')}
+                </div>
+            </div>
+
+            <!-- Zbiorcza tabela chronologiczna -->
+            <div style="overflow-x: auto; border-radius: 8px; border: 1px solid var(--border-color);">
+                <table class="tv-table" style="width: 100%; margin-bottom: 0;">
+                    <thead>
+                        <tr>
+                            <th style="text-align: left; width: 90px;">Godz. / Sesja</th>
+                            <th style="text-align: left; width: 95px;">Typ</th>
+                            <th style="text-align: left;">Wydarzenie / Spółka</th>
+                            <th style="text-align: right; width: 150px;">Konsensus (Prognoza)</th>
+                            <th style="text-align: right; width: 130px;">Poprzedni / Zakres</th>
+                            <th style="text-align: right; width: 110px;">Odczyt</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        ${tableBodyHtml}
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    `;
+
+    // Podpięcie przycisków filtrów
+    container.querySelectorAll('.cal-ctrl-btn').forEach(btn => {
+        btn.addEventListener('click', (e) => {
+            const el = e.currentTarget as HTMLButtonElement;
+            const key = el.dataset.calKey as keyof CalendarState;
+            const val = el.dataset.calVal!;
+
+            const needsRefetch = key === 'horizonDays' || key === 'countries' || key === 'watchlistScope';
+
+            if (key === 'horizonDays') {
+                calendarState.horizonDays = Number(val) as 7 | 14 | 30 | 90;
+            } else {
+                (calendarState as any)[key] = val;
+            }
+
+            if (needsRefetch) {
+                loadCalendarTab(false);
+            } else {
+                renderCalendarView();
+            }
+        });
+    });
+
+    document.getElementById('cal-refresh-btn')?.addEventListener('click', () => {
+        loadCalendarTab(true);
+    });
+}
+
+
+// ==========================================
+// --- MODUŁ EQUITY SCREENER (FUND + TA) ---
+// ==========================================
+
+interface UiScreenerRule {
+    id: number;
+    field: string;
+    op: 'gt' | 'gte' | 'lt' | 'lte';
+    value: string;
+}
+
+const SCREENER_METRICS: { value: string; label: string; group: 'Fundamentalne' | 'Techniczne'; unit: string }[] = [
+    { value: 'roic', label: 'ROIC (%)', group: 'Fundamentalne', unit: '%' },
+    { value: 'roe', label: 'ROE (%)', group: 'Fundamentalne', unit: '%' },
+    { value: 'debt_ebitda', label: 'Debt / EBITDA', group: 'Fundamentalne', unit: 'x' },
+    { value: 'net_debt_ebitda', label: 'Net Debt / EBITDA', group: 'Fundamentalne', unit: 'x' },
+    { value: 'peg', label: 'PEG Ratio', group: 'Fundamentalne', unit: '' },
+    { value: 'pe', label: 'P/E Ratio (TTM)', group: 'Fundamentalne', unit: '' },
+    { value: 'ev_ebitda', label: 'EV / EBITDA', group: 'Fundamentalne', unit: 'x' },
+    { value: 'gross_margin', label: 'Gross Margin (%)', group: 'Fundamentalne', unit: '%' },
+    { value: 'op_margin', label: 'Operating Margin (%)', group: 'Fundamentalne', unit: '%' },
+    { value: 'net_margin', label: 'Net Margin (%)', group: 'Fundamentalne', unit: '%' },
+    { value: 'rev_growth', label: 'Revenue Growth YoY (%)', group: 'Fundamentalne', unit: '%' },
+    { value: 'div_yield', label: 'Dividend Yield (%)', group: 'Fundamentalne', unit: '%' },
+    { value: 'market_cap_m', label: 'Market Cap (mln)', group: 'Fundamentalne', unit: 'M' },
+    { value: 'rsi', label: 'RSI (14)', group: 'Techniczne', unit: '' },
+    { value: 'change_pct', label: 'Zmiana dzienna (%)', group: 'Techniczne', unit: '%' },
+    { value: 'rel_vol', label: 'Relative Volume (10d)', group: 'Techniczne', unit: 'x' }
+];
+
+let nextScreenerRuleId = 10;
+
+const screenerState = {
+    initialized: false,
+    universe: 'SP500' as 'SP500' | 'NASDAQ100' | 'NASDAQ' | 'US_ALL' | 'GPW' | 'WIG20',
+    sector: 'ALL',
+    priceVsSma200: 'any' as 'any' | 'above' | 'below',
+    macdBullish: false,
+    rules: [
+        { id: 1, field: 'roic', op: 'gt', value: '15' },
+        { id: 2, field: 'debt_ebitda', op: 'lt', value: '2' },
+        { id: 3, field: 'rsi', op: 'lt', value: '35' },
+        { id: 4, field: 'peg', op: 'lt', value: '1.2' }
+    ] as UiScreenerRule[],
+    sortBy: 'marketCap',
+    sortOrder: 'desc' as 'asc' | 'desc',
+    loading: false,
+    error: null as string | null,
+    totalMatched: 0,
+    totalScanned: 0,
+    rows: [] as any[]
+};
+
+const SCREENER_PRESETS: Record<string, { label: string; priceVsSma200?: 'any' | 'above' | 'below'; macdBullish?: boolean; rules: Omit<UiScreenerRule, 'id'>[] }> = {
+    quality_oversold: {
+        label: 'Quality Oversold (ROIC>15, D/EBITDA<2, RSI<35, PEG<1.2)',
+        priceVsSma200: 'any',
+        macdBullish: false,
+        rules: [
+            { field: 'roic', op: 'gt', value: '15' },
+            { field: 'debt_ebitda', op: 'lt', value: '2' },
+            { field: 'rsi', op: 'lt', value: '35' },
+            { field: 'peg', op: 'lt', value: '1.2' }
+        ]
+    },
+    garp: {
+        label: 'GARP (ROIC>12, PEG<1.5, RevGr>10%)',
+        priceVsSma200: 'above',
+        macdBullish: false,
+        rules: [
+            { field: 'roic', op: 'gt', value: '12' },
+            { field: 'peg', op: 'lt', value: '1.5' },
+            { field: 'rev_growth', op: 'gt', value: '10' },
+            { field: 'pe', op: 'lt', value: '30' }
+        ]
+    },
+    value_low_debt: {
+        label: 'Value + Niski Dług (P/E<15, EV/EBITDA<10, D/EBITDA<2)',
+        priceVsSma200: 'any',
+        macdBullish: false,
+        rules: [
+            { field: 'pe', op: 'lt', value: '15' },
+            { field: 'ev_ebitda', op: 'lt', value: '10' },
+            { field: 'debt_ebitda', op: 'lt', value: '2' }
+        ]
+    },
+    dividend_safe: {
+        label: 'Dywidendowe (Yield>3%, ROE>10%, D/EBITDA<2.5)',
+        priceVsSma200: 'any',
+        macdBullish: false,
+        rules: [
+            { field: 'div_yield', op: 'gt', value: '3' },
+            { field: 'roe', op: 'gt', value: '10' },
+            { field: 'debt_ebitda', op: 'lt', value: '2.5' }
+        ]
+    },
+    rsi_bounce: {
+        label: 'Silne wyprzedanie (RSI<30, MCap>1000M)',
+        priceVsSma200: 'any',
+        macdBullish: false,
+        rules: [
+            { field: 'rsi', op: 'lt', value: '30' },
+            { field: 'market_cap_m', op: 'gt', value: '1000' }
+        ]
+    }
+};
+
+function initAndRenderScreener() {
+    renderScreenerView();
+    if (!screenerState.initialized) {
+        screenerState.initialized = true;
+        runScreenerScan();
+    }
+}
+
+async function runScreenerScan() {
+    const api = (window as any).electronAPI;
+    if (!api?.runEquityScreener) return;
+
+    screenerState.loading = true;
+    screenerState.error = null;
+    renderScreenerView();
+
+    const parsedRules = screenerState.rules
+        .map(r => ({ field: r.field, op: r.op, value: parseFloat(r.value.replace(',', '.')) }))
+        .filter(r => Number.isFinite(r.value));
+
+    try {
+        const res = await api.runEquityScreener({
+            universe: screenerState.universe,
+            sector: screenerState.sector,
+            priceVsSma200: screenerState.priceVsSma200,
+            macdBullish: screenerState.macdBullish,
+            rules: parsedRules,
+            sortBy: screenerState.sortBy,
+            sortOrder: screenerState.sortOrder,
+            limit: 120
+        });
+
+        if (res?.error) {
+            screenerState.error = res.error;
+            screenerState.rows = [];
+            screenerState.totalMatched = 0;
+        } else {
+            screenerState.rows = res?.rows || [];
+            screenerState.totalMatched = res?.totalMatched || 0;
+            screenerState.totalScanned = res?.totalScanned || 0;
+        }
+    } catch (err: any) {
+        screenerState.error = err?.message || 'Błąd skanowania rynku.';
+        screenerState.rows = [];
+    } finally {
+        screenerState.loading = false;
+        renderScreenerView();
+    }
+}
+
+function formatScreenerCap(num: number | null, currency: string): string {
+    if (num == null || !Number.isFinite(num)) return '—';
+    const prefix = currency === 'USD' ? '$' : '';
+    const suffix = currency && currency !== 'USD' ? ` ${currency}` : '';
+    if (num >= 1e12) return `${prefix}${(num / 1e12).toFixed(2)}T${suffix}`;
+    if (num >= 1e9) return `${prefix}${(num / 1e9).toFixed(2)}B${suffix}`;
+    if (num >= 1e6) return `${prefix}${(num / 1e6).toFixed(1)}M${suffix}`;
+    return `${prefix}${num.toLocaleString()}${suffix}`;
+}
+
+function openScreenerTicker(yahooTicker: string, targetTab: 'overview' | 'ta' = 'overview') {
+    if (!yahooTicker) return;
+    if (targetTab === 'ta') {
+        currentLoadedTicker = yahooTicker.toUpperCase();
+        pendingSecTicker = currentLoadedTicker;
+        updateWatchlistButtonState();
+        const taBtn = document.querySelector('.main-tab-btn[data-maintab="ta"]') as HTMLButtonElement | null;
+        if (taBtn) taBtn.click();
+        sendTickerToTa(currentLoadedTicker);
+        return;
+    }
+    const overviewBtn = document.querySelector('.main-tab-btn[data-maintab="overview"]') as HTMLButtonElement | null;
+    if (overviewBtn) overviewBtn.click();
+    loadSecData(yahooTicker);
+}
+
+function addScreenerTickerToWatchlist(yahooTicker: string, e: Event) {
+    e.stopPropagation();
+    const tk = yahooTicker.toUpperCase();
+    const activeList = getActiveWatchlist();
+    if (!activeList.includes(tk)) {
+        activeList.push(tk);
+        saveWatchlists();
+        renderWatchlist();
+        updateWatchlistButtonState();
+        renderScreenerView();
+    }
+}
+
+(window as any).openScreenerTicker = openScreenerTicker;
+(window as any).addScreenerTickerToWatchlist = addScreenerTickerToWatchlist;
+
+function renderScreenerView() {
+    const container = document.getElementById('screener-container');
+    if (!container) return;
+
+    const activeWl = getActiveWatchlist();
+
+    const universes: { id: typeof screenerState.universe; label: string }[] = [
+        { id: 'SP500', label: 'S&P 500' },
+        { id: 'NASDAQ100', label: 'NASDAQ 100' },
+        { id: 'NASDAQ', label: 'Cały NASDAQ' },
+        { id: 'US_ALL', label: 'USA (NYSE + NASDAQ)' },
+        { id: 'GPW', label: 'GPW (Warszawa)' },
+        { id: 'WIG20', label: 'WIG20' }
+    ];
+
+    const fundOptions = SCREENER_METRICS.filter(m => m.group === 'Fundamentalne')
+        .map(m => `<option value="${m.value}">${m.label}</option>`).join('');
+    const taOptions = SCREENER_METRICS.filter(m => m.group === 'Techniczne')
+        .map(m => `<option value="${m.value}">${m.label}</option>`).join('');
+
+    const rulesHtml = screenerState.rules.map(rule => `
+        <div class="scr-rule-row" data-rule-id="${rule.id}" style="display: flex; gap: 8px; align-items: center; flex-wrap: wrap;">
+            <select class="scr-field-select scr-input" data-rule-id="${rule.id}" style="min-width: 190px;">
+                <optgroup label="Fundamentalne">${fundOptions}</optgroup>
+                <optgroup label="Techniczne">${taOptions}</optgroup>
+            </select>
+            <select class="scr-op-select scr-input" data-rule-id="${rule.id}" style="width: 72px;">
+                <option value="gt" ${rule.op === 'gt' ? 'selected' : ''}>&gt;</option>
+                <option value="gte" ${rule.op === 'gte' ? 'selected' : ''}>&gt;=</option>
+                <option value="lt" ${rule.op === 'lt' ? 'selected' : ''}>&lt;</option>
+                <option value="lte" ${rule.op === 'lte' ? 'selected' : ''}>&lt;=</option>
+            </select>
+            <input type="number" step="any" class="scr-val-input scr-input" data-rule-id="${rule.id}" value="${rule.value}" placeholder="Wartość" style="width: 105px;">
+            <button class="scr-remove-rule" data-rule-id="${rule.id}" title="Usuń warunek" style="background: none; border: none; color: var(--text-secondary); cursor: pointer; padding: 4px 6px;">
+                <i class="fa-solid fa-xmark"></i>
+            </button>
+        </div>
+    `).join('');
+
+    const sortArrow = (key: string) => {
+        if (screenerState.sortBy !== key) return '';
+        return screenerState.sortOrder === 'asc' ? ' ▲' : ' ▼';
+    };
+
+    let rowsHtml = '';
+    if (screenerState.loading) {
+        rowsHtml = `
+            <tr>
+                <td colspan="11" style="text-align: center; padding: 48px; color: var(--text-secondary);">
+                    <i class="fa-solid fa-circle-notch fa-spin" style="margin-right: 8px;"></i>
+                    Skanowanie rynku (${screenerState.universe})...
+                </td>
+            </tr>`;
+    } else if (screenerState.error) {
+        rowsHtml = `
+            <tr>
+                <td colspan="11" style="text-align: center; padding: 36px; color: var(--red);">
+                    ${screenerState.error}
+                </td>
+            </tr>`;
+    } else if (screenerState.rows.length === 0) {
+        rowsHtml = `
+            <tr>
+                <td colspan="11" style="text-align: center; padding: 48px; color: var(--text-secondary);">
+                    Brak spółek spełniających wszystkie wybrane warunki jednocześnie. Poluzuj kryteria (np. RSI &lt; 45 lub PEG &lt; 2) i zeskanuj ponownie.
+                </td>
+            </tr>`;
+    } else {
+        rowsHtml = screenerState.rows.map(row => {
+            const chg = row.changePct;
+            const chgColor = chg == null ? 'var(--text-secondary)' : chg >= 0 ? 'var(--green)' : 'var(--red)';
+            const chgStr = chg != null ? `${chg >= 0 ? '+' : ''}${chg.toFixed(2)}%` : '—';
+
+            const rsiColor = row.rsi == null ? 'var(--text-secondary)' : row.rsi <= 35 ? 'var(--green)' : row.rsi >= 70 ? 'var(--red)' : 'var(--text-primary)';
+            const smaStr = row.distSma200Pct != null ? `${row.distSma200Pct >= 0 ? '+' : ''}${row.distSma200Pct.toFixed(1)}%` : '—';
+            const smaColor = row.distSma200Pct == null ? 'var(--text-secondary)' : row.distSma200Pct >= 0 ? 'var(--green)' : 'var(--red)';
+
+            const inWl = activeWl.includes(row.yahooTicker.toUpperCase());
+
+            return `
+                <tr class="row-normal cal-evts-row" onclick="window.openScreenerTicker('${row.yahooTicker}', 'overview')" style="cursor: pointer;">
+                    <td style="text-align: left;">
+                        <div style="display: flex; align-items: center; gap: 8px;">
+                            <span style="font-weight: 700; color: var(--text-primary);">${row.ticker}</span>
+                            <span style="font-size: 10px; color: var(--text-secondary); border: 1px solid var(--border-color); padding: 1px 4px; border-radius: 3px;">${row.exchange}</span>
+                        </div>
+                        <div style="font-size: 11px; color: var(--text-secondary); max-width: 190px; overflow: hidden; text-overflow: ellipsis;" title="${row.name} · ${row.sector}">
+                            ${row.name}
+                        </div>
+                    </td>
+                    <td style="text-align: right;">
+                        <div style="font-weight: 600;">${row.price != null ? row.price.toFixed(2) : '—'}</div>
+                        <div style="font-size: 11px; color: ${chgColor};">${chgStr}</div>
+                    </td>
+                    <td style="text-align: right;">${formatScreenerCap(row.marketCap, row.currency)}</td>
+                    <td style="text-align: right;">${row.pe != null ? row.pe.toFixed(1) : '—'}</td>
+                    <td style="text-align: right; font-weight: 600;">${row.peg != null ? row.peg.toFixed(2) : '—'}</td>
+                    <td style="text-align: right;">${row.evEbitda != null ? row.evEbitda.toFixed(1) : '—'}</td>
+                    <td style="text-align: right; font-weight: 600; color: ${row.roic != null && row.roic >= 15 ? 'var(--green)' : 'var(--text-primary)'};">
+                        ${row.roic != null ? row.roic.toFixed(1) + '%' : '—'}
+                    </td>
+                    <td style="text-align: right; color: ${row.debtToEbitda != null && row.debtToEbitda <= 2 ? 'var(--green)' : 'var(--text-primary)'};">
+                        ${row.debtToEbitda != null ? row.debtToEbitda.toFixed(2) + 'x' : '—'}
+                    </td>
+                    <td style="text-align: right; font-weight: 600; color: ${rsiColor};">
+                        ${row.rsi != null ? row.rsi.toFixed(1) : '—'}
+                    </td>
+                    <td style="text-align: right; color: ${smaColor};">${smaStr}</td>
+                    <td style="text-align: right; white-space: nowrap;">
+                        <button onclick="event.stopPropagation(); window.openScreenerTicker('${row.yahooTicker}', 'ta')" title="Otwórz wykres techniczny" style="background: none; border: 1px solid var(--border-color); border-radius: 4px; color: var(--text-primary); cursor: pointer; padding: 3px 6px; font-size: 11px; margin-right: 4px;">
+                            <i class="fa-solid fa-chart-line"></i>
+                        </button>
+                        <button onclick="window.addScreenerTickerToWatchlist('${row.yahooTicker}', event)" title="${inWl ? 'Już na aktywnej liście' : 'Dodaj do aktywnej watchlisty'}" style="background: none; border: 1px solid var(--border-color); border-radius: 4px; color: ${inWl ? 'var(--green)' : 'var(--text-primary)'}; cursor: pointer; padding: 3px 6px; font-size: 11px;">
+                            <i class="fa-solid ${inWl ? 'fa-check' : 'fa-plus'}"></i>
+                        </button>
+                    </td>
+                </tr>`;
+        }).join('');
+    }
+
+    container.innerHTML = `
+        <div style="display: flex; flex-direction: column; gap: 16px;">
+            <!-- Nagłówek -->
+            <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px;">
+                <div>
+                    <h2 style="margin: 0; font-size: 18px; color: var(--text-primary);">Equity Screener (Fundamentalne + Techniczne)</h2>
+                    <div style="font-size: 12px; color: var(--text-secondary); margin-top: 2px;">
+                        Skanowanie S&amp;P 500, NASDAQ i GPW po ROIC, Debt/EBITDA, PEG, RSI oraz trendzie SMA200 / MACD
+                    </div>
+                </div>
+                <div style="font-size: 12px; color: var(--text-secondary);">
+                    Dopasowano: <strong style="color: var(--text-primary);">${screenerState.totalMatched}</strong> spółek
+                </div>
+            </div>
+
+            <!-- Wybór rynku (Universe) i presetów -->
+            <div style="display: flex; flex-direction: column; gap: 10px; background: var(--bg-secondary, rgba(150,150,150,0.06)); border: 1px solid var(--border-color); border-radius: 8px; padding: 12px;">
+                <div style="display: flex; flex-wrap: wrap; gap: 6px; align-items: center;">
+                    <span style="font-size: 12px; font-weight: 600; color: var(--text-secondary); margin-right: 4px;">Rynek:</span>
+                    ${universes.map(u => `
+                        <button class="scr-universe-btn scr-pill ${screenerState.universe === u.id ? 'active' : ''}" data-universe="${u.id}">
+                            ${u.label}
+                        </button>
+                    `).join('')}
+                </div>
+
+                <div style="display: flex; flex-wrap: wrap; gap: 6px; align-items: center;">
+                    <span style="font-size: 12px; font-weight: 600; color: var(--text-secondary); margin-right: 4px;">Presety:</span>
+                    ${Object.entries(SCREENER_PRESETS).map(([key, p]) => `
+                        <button class="scr-preset-btn scr-pill" data-preset="${key}">${p.label}</button>
+                    `).join('')}
+                </div>
+            </div>
+
+            <!-- Kreator reguł -->
+            <div style="display: flex; flex-direction: column; gap: 10px; background: var(--bg-secondary, rgba(150,150,150,0.06)); border: 1px solid var(--border-color); border-radius: 8px; padding: 12px;">
+                <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px;">
+                    <span style="font-size: 13px; font-weight: 700; color: var(--text-primary);">Warunki filtrowania (AND)</span>
+                    <div style="display: flex; gap: 8px; flex-wrap: wrap; align-items: center;">
+                        <select id="scr-sma200-select" class="scr-input" style="font-size: 12px;">
+                            <option value="any" ${screenerState.priceVsSma200 === 'any' ? 'selected' : ''}>SMA 200: Dowolnie</option>
+                            <option value="above" ${screenerState.priceVsSma200 === 'above' ? 'selected' : ''}>Cena &gt; SMA 200 (Trend wzrostowy)</option>
+                            <option value="below" ${screenerState.priceVsSma200 === 'below' ? 'selected' : ''}>Cena &lt; SMA 200 (Trend spadkowy)</option>
+                        </select>
+                        <label style="display: flex; align-items: center; gap: 5px; font-size: 12px; color: var(--text-primary); cursor: pointer;">
+                            <input type="checkbox" id="scr-macd-check" ${screenerState.macdBullish ? 'checked' : ''}>
+                            MACD &gt; Signal
+                        </label>
+                    </div>
+                </div>
+
+                <div id="scr-rules-list" style="display: flex; flex-direction: column; gap: 8px;">
+                    ${rulesHtml || '<div style="font-size: 12px; color: var(--text-secondary);">Brak aktywnych reguł liczbowych — zostaną pobrane największe spółki z wybranego rynku.</div>'}
+                </div>
+
+                <div style="display: flex; gap: 8px; flex-wrap: wrap; margin-top: 4px;">
+                    <button id="scr-add-rule-btn" class="scr-pill">+ Dodaj warunek</button>
+                    <button id="scr-clear-rules-btn" class="scr-pill">Wyczyść reguły</button>
+                    <button id="scr-run-btn" style="margin-left: auto; background: var(--accent-color); color: #fff; border: none; border-radius: 6px; padding: 7px 16px; font-weight: 600; font-size: 13px; cursor: pointer;">
+                        <i class="fa-solid fa-magnifying-glass" style="margin-right: 6px;"></i>Skanuj rynek
+                    </button>
+                </div>
+            </div>
+
+            <!-- Tabela wyników -->
+            <div style="overflow-x: auto; border-radius: 8px; border: 1px solid var(--border-color);">
+                <table class="tv-table" style="width: 100%; margin-bottom: 0;">
+                    <thead>
+                        <tr>
+                            <th class="scr-sort-th" data-sort="ticker" style="text-align: left; cursor: pointer;">Spółka${sortArrow('ticker')}</th>
+                            <th class="scr-sort-th" data-sort="changePct" style="text-align: right; cursor: pointer;">Cena / 1D${sortArrow('changePct')}</th>
+                            <th class="scr-sort-th" data-sort="marketCap" style="text-align: right; cursor: pointer;">MCap${sortArrow('marketCap')}</th>
+                            <th class="scr-sort-th" data-sort="pe" style="text-align: right; cursor: pointer;">P/E${sortArrow('pe')}</th>
+                            <th class="scr-sort-th" data-sort="peg" style="text-align: right; cursor: pointer;">PEG${sortArrow('peg')}</th>
+                            <th class="scr-sort-th" data-sort="evEbitda" style="text-align: right; cursor: pointer;">EV/EBITDA${sortArrow('evEbitda')}</th>
+                            <th class="scr-sort-th" data-sort="roic" style="text-align: right; cursor: pointer;">ROIC${sortArrow('roic')}</th>
+                            <th class="scr-sort-th" data-sort="debtToEbitda" style="text-align: right; cursor: pointer;">Debt/EBITDA${sortArrow('debtToEbitda')}</th>
+                            <th class="scr-sort-th" data-sort="rsi" style="text-align: right; cursor: pointer;">RSI(14)${sortArrow('rsi')}</th>
+                            <th class="scr-sort-th" data-sort="distSma200Pct" style="text-align: right; cursor: pointer;">vs SMA200${sortArrow('distSma200Pct')}</th>
+                            <th style="text-align: right;">Akcje</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        ${rowsHtml}
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    `;
+
+    // Ustawienie aktualnie wybranych metryk w <select>
+    screenerState.rules.forEach(rule => {
+        const sel = container.querySelector(`.scr-field-select[data-rule-id="${rule.id}"]`) as HTMLSelectElement | null;
+        if (sel) sel.value = rule.field;
+    });
+
+    // Event listenery
+    container.querySelectorAll('.scr-universe-btn').forEach(btn => {
+        btn.addEventListener('click', (e) => {
+            screenerState.universe = (e.currentTarget as HTMLElement).dataset.universe as any;
+            runScreenerScan();
+        });
+    });
+
+    container.querySelectorAll('.scr-preset-btn').forEach(btn => {
+        btn.addEventListener('click', (e) => {
+            const key = (e.currentTarget as HTMLElement).dataset.preset!;
+            const preset = SCREENER_PRESETS[key];
+            if (!preset) return;
+            screenerState.priceVsSma200 = preset.priceVsSma200 || 'any';
+            screenerState.macdBullish = Boolean(preset.macdBullish);
+            screenerState.rules = preset.rules.map(r => ({ ...r, id: nextScreenerRuleId++ }));
+            runScreenerScan();
+        });
+    });
+
+    container.querySelectorAll('.scr-field-select').forEach(el => {
+        el.addEventListener('change', (e) => {
+            const target = e.currentTarget as HTMLSelectElement;
+            const id = Number(target.dataset.ruleId);
+            const rule = screenerState.rules.find(r => r.id === id);
+            if (rule) rule.field = target.value;
+        });
+    });
+
+    container.querySelectorAll('.scr-op-select').forEach(el => {
+        el.addEventListener('change', (e) => {
+            const target = e.currentTarget as HTMLSelectElement;
+            const id = Number(target.dataset.ruleId);
+            const rule = screenerState.rules.find(r => r.id === id);
+            if (rule) rule.op = target.value as any;
+        });
+    });
+
+    container.querySelectorAll('.scr-val-input').forEach(el => {
+        el.addEventListener('input', (e) => {
+            const target = e.currentTarget as HTMLInputElement;
+            const id = Number(target.dataset.ruleId);
+            const rule = screenerState.rules.find(r => r.id === id);
+            if (rule) rule.value = target.value;
+        });
+        el.addEventListener('keydown', (e) => {
+            if ((e as KeyboardEvent).key === 'Enter') runScreenerScan();
+        });
+    });
+
+    container.querySelectorAll('.scr-remove-rule').forEach(btn => {
+        btn.addEventListener('click', (e) => {
+            const id = Number((e.currentTarget as HTMLElement).dataset.ruleId);
+            screenerState.rules = screenerState.rules.filter(r => r.id !== id);
+            renderScreenerView();
+        });
+    });
+
+    document.getElementById('scr-sma200-select')?.addEventListener('change', (e) => {
+        screenerState.priceVsSma200 = (e.currentTarget as HTMLSelectElement).value as any;
+    });
+
+    document.getElementById('scr-macd-check')?.addEventListener('change', (e) => {
+        screenerState.macdBullish = (e.currentTarget as HTMLInputElement).checked;
+    });
+
+    document.getElementById('scr-add-rule-btn')?.addEventListener('click', () => {
+        screenerState.rules.push({ id: nextScreenerRuleId++, field: 'pe', op: 'lt', value: '20' });
+        renderScreenerView();
+    });
+
+    document.getElementById('scr-clear-rules-btn')?.addEventListener('click', () => {
+        screenerState.rules = [];
+        screenerState.priceVsSma200 = 'any';
+        screenerState.macdBullish = false;
+        renderScreenerView();
+    });
+
+    document.getElementById('scr-run-btn')?.addEventListener('click', () => {
+        runScreenerScan();
+    });
+
+    container.querySelectorAll('.scr-sort-th').forEach(th => {
+        th.addEventListener('click', (e) => {
+            const key = (e.currentTarget as HTMLElement).dataset.sort!;
+            if (screenerState.sortBy === key) {
+                screenerState.sortOrder = screenerState.sortOrder === 'desc' ? 'asc' : 'desc';
+            } else {
+                screenerState.sortBy = key;
+                screenerState.sortOrder = 'desc';
+            }
+            // Natychmiastowe lokalne sortowanie bez ponownego zapytania do sieci
+            const dir = screenerState.sortOrder === 'asc' ? 1 : -1;
+            screenerState.rows.sort((a, b) => {
+                const va = a[key];
+                const vb = b[key];
+                if (va == null && vb == null) return 0;
+                if (va == null) return 1;
+                if (vb == null) return -1;
+                if (typeof va === 'string' && typeof vb === 'string') return va.localeCompare(vb) * dir;
+                return (Number(va) - Number(vb)) * dir;
+            });
+            renderScreenerView();
+        });
+    });
 }

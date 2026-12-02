@@ -18,6 +18,11 @@ contextBridge.exposeInMainWorld('electronAPI', {
     taChart: (params: { symbol: string; interval?: string; range?: string }) => ipcRenderer.invoke('ta-chart', params),
     taQuote: (symbol: string) => ipcRenderer.invoke('ta-quote', symbol),
     taSearch: (query: string) => ipcRenderer.invoke('ta-search', query),
+    getCalendarEarnings: (tickers: string[], forceRefresh?: boolean) =>
+        ipcRenderer.invoke('get-calendar-earnings', tickers, forceRefresh),
+    getCalendarMacro: (params: { fromIso: string; toIso: string; countries: string[]; forceRefresh?: boolean }) =>
+        ipcRenderer.invoke('get-calendar-macro', params),
+    runEquityScreener: (params: any) => ipcRenderer.invoke('run-equity-screener', params),
 
 });
 
