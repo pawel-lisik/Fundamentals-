@@ -218,6 +218,21 @@ window.addEventListener('message', (e) => {
       csize: { lookback: 20, threshold: 11 },
     };
 
+    const FUND_INDICATORS = [
+    ['pe', 'P/E'],
+    ['norm_pe', 'Normalized P/E'],
+    ['ps', 'Price / Sales'],
+    ['ev_ebitda', 'EV / EBITDA'],
+    ];
+
+    const DEF_FUND_CFG = {
+    pe: { color: '#2962ff', showAvg: true, avgColor: '#ef5350' },
+    norm_pe: { color: '#00bcd4', showAvg: true, avgColor: '#ef5350' },
+    ps: { color: '#26a69a', showAvg: true, avgColor: '#ef5350' },
+    ev_ebitda: { color: '#ff9800', showAvg: true, avgColor: '#ef5350' },
+    };
+
+
     function createDefaultOverlay(type) {
       const id = 'ov_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 6);
       const presets = {
@@ -243,6 +258,8 @@ window.addEventListener('message', (e) => {
       techInd: 'rsi',
       techCfg: {},
       indVis: {},
+      fundInd: 'pe',
+      fundCfg: {},
       theme: '',
       log: false,
       ctype: 'candle',
@@ -273,6 +290,14 @@ window.addEventListener('message', (e) => {
     const mergedTech = {};
     for (const k in DEF_TECH_CFG) mergedTech[k] = Object.assign({}, DEF_TECH_CFG[k], (cfg.techCfg && cfg.techCfg[k]) || {});
     cfg.techCfg = mergedTech;
+
+    if (!FUND_INDICATORS.some(([k]) => k === cfg.fundInd)) cfg.fundInd = 'pe';
+const mergedFund = {};
+for (const k in DEF_FUND_CFG) {
+  mergedFund[k] = Object.assign({}, DEF_FUND_CFG[k], (cfg.fundCfg && cfg.fundCfg[k]) || {});
+}
+cfg.fundCfg = mergedFund;
+
 
     cfg.pfCfg = Object.assign({ boxMode: 'traditional', boxSize: 2, atrLen: 14, reversal: 1 }, cfg.pfCfg || {});
     if (!['traditional', 'atr'].includes(cfg.pfCfg.boxMode)) cfg.pfCfg.boxMode = 'traditional';
@@ -319,6 +344,10 @@ window.addEventListener('message', (e) => {
       hideDrawings: false,
       renkoBricks: [],
       selectedIv: '1d|max',
+      valuationData: null,
+        valuationTicker: '',
+        valuationLoading: false,
+        valuationError: '',
     };
 
     const saveCfg = () => LS.set('tv:cfg', cfg);
@@ -790,6 +819,80 @@ renkoS.applyOptions({
     /* =========================================================================
        3. OBLICZENIA: POINT & FIGURE ORAZ WSKAŹNIKI TECHNICZNE
        ========================================================================= */
+
+function fundLabel(k) {
+  const found = FUND_INDICATORS.find(([key]) => key === k);
+  return found ? found[1] : k;
+}
+
+function computeValuationSeries(indKey, bars) {
+  const payload = state.valuationData;
+  if (!payload || !bars.length) return [];
+  const snapshots = payload[indKey];
+  if (!Array.isArray(snapshots) || !snapshots.length) return [];
+
+  const out = [];
+  let idx = 0;
+  let cur = null;
+
+  for (let i = 0; i < bars.length; i++) {
+    const b = bars[i];
+    const barMs = parseDayMs(b.time);
+    while (idx < snapshots.length && snapshots[idx].time <= barMs) {
+      cur = snapshots[idx];
+      idx++;
+    }
+    if (!cur || b.close == null || !isFinite(b.close)) continue;
+
+    let val = null;
+    if (indKey === 'pe' || indKey === 'norm_pe') {
+      if (cur.eps > 0) val = b.close / cur.eps;
+    } else if (indKey === 'ps') {
+      if (cur.salesPerShare > 0) val = b.close / cur.salesPerShare;
+    } else if (indKey === 'ev_ebitda') {
+      if (cur.ebitda > 0 && cur.shares > 0) {
+        const ev = b.close * cur.shares + (cur.netDebt || 0);
+        val = ev / cur.ebitda;
+      }
+    }
+
+    if (val != null && isFinite(val) && val > 0 && val < 500) {
+      out.push({ time: b.time, value: val });
+    }
+  }
+  return out;
+}
+
+async function loadValuationData(ticker) {
+  const tk = String(ticker || '').trim().toUpperCase();
+  if (!tk || tk === 'DEMO') return;
+  if (state.valuationTicker === tk && state.valuationData) return;
+
+  state.valuationLoading = true;
+  state.valuationError = '';
+  if (cfg.subs.fund && subPanes.fund) rebuildSubPanels();
+
+  try {
+    const data = await ipcRequest('ta-valuation', tk);
+    if (tk !== state.activeTicker) return;
+    state.valuationData = data || { pe: [], norm_pe: [], ps: [], ev_ebitda: [] };
+    state.valuationTicker = tk;
+  } catch (err) {
+    if (tk !== state.activeTicker) return;
+    state.valuationData = null;
+    state.valuationTicker = '';
+    state.valuationError = err?.message || 'Błąd pobierania danych fundamentalnych';
+  } finally {
+    if (tk === state.activeTicker) {
+      state.valuationLoading = false;
+      if (cfg.subs.fund) rebuildSubPanels();
+    }
+  }
+}
+
+
+
+
     const sma = (d, n) => {
       const len = Math.max(1, Math.round(n));
       const out = [];
@@ -1883,12 +1986,16 @@ function computeRenko(d) {
       b.title = k === 'tech'
         ? 'Pokaż/ukryj panel wskaźników technicznych'
         : 'Pokaż/ukryj panel wskaźników fundamentalnych';
-      b.onclick = () => {
-        cfg.subs[k] = !cfg.subs[k];
-        saveCfg();
-        rebuildSubPanels();
-        updateSubButtons();
-      };
+    b.onclick = () => {
+    cfg.subs[k] = !cfg.subs[k];
+    saveCfg();
+    rebuildSubPanels();
+    updateSubButtons();
+    if (k === 'fund' && cfg.subs.fund && state.activeTicker && state.isYahooSource && state.valuationTicker !== state.activeTicker) {
+        loadValuationData(state.activeTicker);
+    }
+    };
+
       $('#subchips').append(b);
       subBtn[k] = b;
     });
@@ -2068,10 +2175,11 @@ function computeRenko(d) {
 
 
     function openTechPicker(anchorBtn) {
-      if (subPop.classList.contains('show')) {
-        subPop.classList.remove('show');
-        return;
-      }
+        if (subPop.classList.contains('show') && subPop.dataset.kind === 'tech') {
+            subPop.classList.remove('show');
+            return;
+        }
+        subPop.dataset.kind = 'tech';
       subPop.innerHTML = '';
       const hdr = document.createElement('div');
       hdr.className = 'tpop-hdr';
@@ -2097,6 +2205,90 @@ function computeRenko(d) {
 
       positionPop(subPop, anchorBtn);
     }
+
+function openFundPicker(anchorBtn) {
+  if (subPop.classList.contains('show') && subPop.dataset.kind === 'fund') {
+    subPop.classList.remove('show');
+    return;
+  }
+  subPop.dataset.kind = 'fund';
+  subPop.innerHTML = '';
+  const hdr = document.createElement('div');
+  hdr.className = 'tpop-hdr';
+  hdr.textContent = 'Wskaźnik wyceny';
+  subPop.append(hdr);
+
+  FUND_INDICATORS.forEach(([key, label]) => {
+    const item = document.createElement('button');
+    item.type = 'button';
+    item.className = 'tpop-item' + (cfg.fundInd === key ? ' on' : '');
+    item.textContent = label;
+    item.onclick = (e) => {
+      e.stopPropagation();
+      cfg.fundInd = key;
+      saveCfg();
+      subPop.classList.remove('show');
+      state.selIdx = -1;
+      renderPropBar();
+      rebuildSubPanels();
+    };
+    subPop.append(item);
+  });
+
+  positionPop(subPop, anchorBtn);
+}
+
+function openFundSettings(anchorEl) {
+  const k = cfg.fundInd;
+  const fc = cfg.fundCfg[k];
+  indCfgPop.innerHTML = '';
+
+  const head = document.createElement('div');
+  head.className = 'pop-title';
+  head.innerHTML = `<span>Ustawienia: ${esc(fundLabel(k))}</span>`;
+  const cls = document.createElement('button');
+  cls.type = 'button'; cls.className = 'b sm'; cls.textContent = '✕';
+  cls.onclick = () => indCfgPop.classList.remove('show');
+  head.append(cls);
+  indCfgPop.append(head);
+
+  const apply = () => { saveCfg(); rebuildSubPanels(); };
+
+  indCfgPop.append(
+    mkColorRow('Kolor linii', fc.color, (hex) => { fc.color = hex; apply(); }),
+    mkCheckRow('Pokaż linię średniej', fc.showAvg, (v) => { fc.showAvg = v; apply(); }),
+    mkColorRow('Kolor średniej', fc.avgColor, (hex) => { fc.avgColor = hex; apply(); })
+  );
+
+  const sVis = document.createElement('div');
+  sVis.className = 'pop-sec';
+  sVis.textContent = 'Widoczność Panelu Valuation';
+  indCfgPop.append(sVis);
+
+  const visRow = document.createElement('div');
+  visRow.className = 'iv-btns';
+  INTERVALS.forEach(([ivKey, ivLbl]) => {
+    const b = document.createElement('button');
+    b.type = 'button';
+    const on = isIndVisible('fund', ivKey);
+    b.className = 'b sm' + (on ? ' on' : '');
+    b.textContent = ivLbl;
+    b.onclick = () => {
+      if (!cfg.indVis.fund) cfg.indVis.fund = DEF_VIS();
+      cfg.indVis.fund[ivKey] = !on;
+      saveCfg();
+      rebuildSubPanels();
+      updateSubButtons();
+      openFundSettings(anchorEl);
+    };
+    visRow.append(b);
+  });
+  indCfgPop.append(visRow);
+
+  positionPop(indCfgPop, anchorEl);
+}
+
+
 
     /* Przeciąganie wysokości panelu dolnego */
     let resizeDrag = null;
@@ -2187,12 +2379,11 @@ function computeRenko(d) {
         c.timeScale().applyOptions({ timeVisible: timeVis });
 
         const sb = c.addLineSeries({
-          ...ln('rgba(0,0,0,0)'),
-          autoscaleInfoProvider: k === 'fund'
-            ? () => ({ priceRange: { minValue: 0, maxValue: 100 } })
-            : () => null,
+        ...ln('rgba(0,0,0,0)'),
+        autoscaleInfoProvider: () => null,
         });
-        sb.setData(k === 'fund' ? state.data.map((b) => ({ time: b.time, value: 50 })) : zeroTimes);
+        sb.setData(zeroTimes);
+
 
         let series = [];
         const valMap = new Map();
@@ -2347,24 +2538,83 @@ function computeRenko(d) {
             cs.forEach((pt) => valMap.set(pt.time, pt.value));
             series = [h];
           }
-        } else if (k === 'fund') {
-          const hdr = document.createElement('div');
-          hdr.className = 'sub-hdr';
-          const lbl = document.createElement('div');
-          lbl.className = 'sub-lbl';
-          lbl.style.color = txtCol;
-          lbl.textContent = 'Wskaźniki fundamentalne';
-          hdr.append(lbl);
-          el.append(hdr);
+} else if (k === 'fund') {
+  const fKey = cfg.fundInd;
+  const fc = cfg.fundCfg[fKey];
 
-          const empty = document.createElement('div');
-          empty.className = 'sub-empty';
-          empty.style.color = txtCol;
-          empty.textContent = 'Panel fundamentalny (pusty – gotowy do rozbudowy)';
-          el.append(empty);
+  const hdr = document.createElement('div');
+  hdr.className = 'sub-hdr';
 
-          state.data.forEach((b) => valMap.set(b.time, 50));
-        }
+  const titleBtn = document.createElement('button');
+  titleBtn.type = 'button';
+  titleBtn.className = 'sub-lbl-btn';
+  titleBtn.style.color = txtCol;
+  titleBtn.title = 'Kliknij, aby przełączyć wskaźnik wyceny';
+  titleBtn.innerHTML = `${esc(fundLabel(fKey))} <span style="opacity:.65">▾</span>`;
+  titleBtn.onclick = (e) => {
+    e.stopPropagation();
+    ovPop.classList.remove('show');
+    cfgPop.classList.remove('show');
+    toolPop.classList.remove('show');
+    indCfgPop.classList.remove('show');
+    openFundPicker(titleBtn);
+  };
+
+  const cfgBtn = document.createElement('button');
+  cfgBtn.type = 'button';
+  cfgBtn.className = 'sub-lbl-btn';
+  cfgBtn.style.color = txtCol;
+  cfgBtn.textContent = '⚙';
+  cfgBtn.title = 'Ustawienia tego wskaźnika';
+  cfgBtn.onclick = (e) => {
+    e.stopPropagation();
+    subPop.classList.remove('show');
+    ovPop.classList.remove('show');
+    cfgPop.classList.remove('show');
+    openFundSettings(cfgBtn);
+  };
+
+  hdr.append(titleBtn, cfgBtn);
+  el.append(hdr);
+
+  const pts = state.valuationTicker === state.activeTicker
+    ? computeValuationSeries(fKey, state.data)
+    : [];
+
+  if (pts.length) {
+    const s = c.addLineSeries({
+      ...ln(fc.color || '#2962ff', 2),
+      priceLineVisible: true,
+      lastValueVisible: true,
+    });
+    s.setData(pts);
+    pts.forEach((pt) => valMap.set(pt.time, pt.value));
+
+    if (fc.showAvg) {
+      const avg = pts.reduce((acc, pt) => acc + pt.value, 0) / pts.length;
+      s.createPriceLine({
+        price: avg,
+        color: fc.avgColor || '#ef5350',
+        lineWidth: 1,
+        lineStyle: 2,
+        axisLabelVisible: true,
+        title: `Śr. ${avg.toFixed(2)}`,
+      });
+    }
+    series = [s];
+  } else {
+    const empty = document.createElement('div');
+    empty.className = 'sub-empty';
+    empty.style.color = txtCol;
+    empty.textContent = state.valuationLoading
+      ? `Ładowanie danych fundamentalnych dla ${state.activeTicker}…`
+      : state.valuationError
+        ? state.valuationError
+        : `Brak danych ${fundLabel(fKey)} dla ${state.activeTicker || 'DEMO'}`;
+    el.append(empty);
+  }
+}
+
 
         if (savedRange) c.timeScale().setVisibleLogicalRange(savedRange);
 
@@ -2449,7 +2699,18 @@ function computeRenko(d) {
       });
 
       const techPane = subPanes.tech;
-      if (!techPane || !techPane.series.length) return;
+      const fundPane = subPanes.fund;
+        if (fundPane && fundPane.series.length && state.valuationTicker === state.activeTicker) {
+        const fArr = computeValuationSeries(cfg.fundInd, d);
+        if (fArr.length) {
+            const lastPt = fArr[fArr.length - 1];
+            fundPane.series[0].update(lastPt);
+            fundPane.valMap.set(lastPt.time, lastPt.value);
+        }
+        }
+
+        if (!techPane || !techPane.series.length) return;
+
       const k = cfg.techInd;
       const tc = cfg.techCfg[k];
 
@@ -2860,8 +3121,20 @@ function setStatus(msg) {
       updateExtPriceLine(null);
 
       renderPropBar();
+
+      if (state.activeTicker !== state.valuationTicker) {
+        state.valuationData = null;
+        state.valuationTicker = '';
+        state.valuationError = '';
+        }
+
+
       applyActiveChartData(keepRange);
       syncHistoryBtns();
+      if (cfg.subs.fund && yahooSource && state.activeTicker && state.valuationTicker !== state.activeTicker) {
+        loadValuationData(state.activeTicker);
+        }
+
     }
 
     /* =========================================================================
@@ -2967,7 +3240,7 @@ function setStatus(msg) {
       if (!sp) return null;
       return {
         key: paneKey,
-        scope: paneKey === 'tech' ? `tech:${cfg.techInd}` : 'fund',
+        scope: paneKey === 'tech' ? `tech:${cfg.techInd}` : `fund:${cfg.fundInd}`,
         el: sp.el,
         canvas: sp.canvas,
         ctx: sp.ctx,

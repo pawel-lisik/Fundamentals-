@@ -324,6 +324,7 @@ window.addEventListener('message', async (e) => {
             let data: any;
             if (channel === 'ta-chart') data = await api.taChart(payload);
             else if (channel === 'ta-quote') data = await api.taQuote(payload);
+            else if (channel === 'ta-valuation') data = await getTaValuationPayload(payload);
             else throw new Error(`Nieznany kanał TA: ${channel}`);
 
             (e.source as WindowProxy | null)?.postMessage({ type: 'TA_IPC_RES', reqId, data }, '*');
@@ -335,6 +336,214 @@ window.addEventListener('message', async (e) => {
         }
     }
 });
+
+const taValuationCache = new Map<string, any>();
+
+function getColEffectiveTime(col: string): number {
+    if (periodEndDates[col]) return periodEndDates[col] + (45 * 86400000);
+    const year = parseInt(col.substring(0, 4), 10);
+    const q = col.includes('Q') ? col.substring(5, 7) : 'Q4';
+    let month = 11, day = 31;
+    if (q === 'Q1') { month = 2; day = 31; }
+    else if (q === 'Q2') { month = 5; day = 30; }
+    else if (q === 'Q3') { month = 8; day = 30; }
+    return new Date(year, month, day).getTime() + (45 * 86400000);
+}
+
+function buildTaValuationSeries() {
+    if (!rawSecData || Object.keys(rawSecData).length === 0) {
+        return { pe: [], norm_pe: [], ps: [], ev_ebitda: [] };
+    }
+
+    const qCols = getQuarterlyColumns();
+    const aCols = getAnnualColumns();
+
+    const qIncome = processSecData(METRICS_MAP.income, qCols, true);
+    const qBalance = processSecData(METRICS_MAP.balance, qCols, true);
+    const qCashflow = processSecData(METRICS_MAP.cashflow, qCols, true);
+    const aIncome = processSecData(METRICS_MAP.income, aCols, false);
+
+    const getRow = (rows: any[], label: string) => rows.find(r => r.label === label);
+    const getVal = (row: any, col: string): number | null => {
+        const v = row?.values?.[col];
+        return v !== null && v !== undefined && Number.isFinite(Number(v)) ? Number(v) : null;
+    };
+    const get4QSum = (row: any, startIdx: number): number | null => {
+        if (!row) return null;
+        let sum = 0;
+        for (let j = 0; j < 4; j++) {
+            const c = qCols[startIdx + j];
+            if (!c) return null;
+            const v = getVal(row, c);
+            if (v === null) return null;
+            sum += v;
+        }
+        return sum;
+    };
+    const getShares = (incomeRows: any[], col: string): number | null => {
+        const dilShares = getVal(getRow(incomeRows, 'Shares (Diluted)'), col);
+        const basShares = getVal(getRow(incomeRows, 'Shares (Basic)'), col);
+        if (dilShares && dilShares > 0) return dilShares;
+        if (basShares && basShares > 0) return basShares;
+
+        const ni = getVal(getRow(incomeRows, 'Net Income'), col);
+        const eps = getVal(getRow(incomeRows, 'Diluted'), col) ?? getVal(getRow(incomeRows, 'Basic'), col);
+        if (ni !== null && eps !== null && eps !== 0) return Math.abs(ni / eps);
+        return null;
+    };
+
+    const qEpsRow = getRow(qIncome, 'Diluted') ?? getRow(qIncome, 'Basic');
+    const qRevRow = getRow(qIncome, 'Revenue');
+    const qEbitRow = getRow(qIncome, 'Operating income (EBIT)');
+    const qEbitdaRow = getRow(qIncome, 'EBITDA');
+    const qDeprRow = getRow(qCashflow, 'Depreciation');
+    const qNormRow = getRow(qIncome, 'Normalized Income');
+    const aNormRow = getRow(aIncome, 'Normalized Income');
+
+    const qStDebtRow = getRow(qBalance, 'Loans / Short-Term Debt');
+    const qLtDebtRow = getRow(qBalance, 'Long-Term Debt');
+    const qCashRow = getRow(qBalance, 'Cash & Equivalents');
+    const qAssetsRow = getRow(qBalance, 'Total Assets');
+    const qEquityRow = getRow(qBalance, 'Total Shareholders Equity');
+
+    const pe: { time: number; eps: number }[] = [];
+    const normPeMap = new Map<number, number>();
+    const ps: { time: number; salesPerShare: number }[] = [];
+    const evEbitda: { time: number; shares: number; netDebt: number; ebitda: number }[] = [];
+
+    // 1. P/E, P/S, EV/EBITDA oraz kwartalny Normalized P/E
+    for (let i = 0; i < qCols.length; i++) {
+        const col = qCols[i];
+        const time = getColEffectiveTime(col);
+        const shares = getShares(qIncome, col);
+
+        // P/E (TTM EPS)
+        const ttmEps = get4QSum(qEpsRow, i);
+        if (ttmEps !== null && ttmEps > 0) {
+            pe.push({ time, eps: ttmEps });
+        }
+
+        // Price / Sales (TTM Revenue / Shares)
+        const ttmRev = get4QSum(qRevRow, i);
+        if (ttmRev !== null && ttmRev > 0 && shares && shares > 0) {
+            ps.push({ time, salesPerShare: ttmRev / shares });
+        }
+
+        // EV / EBITDA (TTM EBITDA + Net Debt z bilansu)
+        const ttmEbit = get4QSum(qEbitRow, i);
+        const ttmDepr = get4QSum(qDeprRow, i);
+        const ttmEbitdaFromInc = get4QSum(qEbitdaRow, i);
+        const ttmEbitda = (ttmEbit !== null && ttmDepr !== null)
+            ? (ttmEbit + ttmDepr)
+            : ttmEbitdaFromInc;
+
+        const hasBalance = getVal(qAssetsRow, col) !== null || getVal(qEquityRow, col) !== null || getVal(qCashRow, col) !== null;
+        if (ttmEbitda !== null && ttmEbitda > 0 && shares && shares > 0 && hasBalance) {
+            const stDebt = getVal(qStDebtRow, col) ?? 0;
+            const ltDebt = getVal(qLtDebtRow, col) ?? 0;
+            const cash = getVal(qCashRow, col) ?? 0;
+            const netDebt = (stDebt + ltDebt) - cash;
+            evEbitda.push({ time, shares, netDebt, ebitda: ttmEbitda });
+        }
+
+        // Normalized P/E (4Q TTM Normalized Income / Shares)
+        const ttmNormInc = get4QSum(qNormRow, i);
+        if (ttmNormInc !== null && ttmNormInc > 0 && shares && shares > 0) {
+            normPeMap.set(time, ttmNormInc / shares);
+        }
+    }
+
+    // 2. Uzupełnienie historii Normalized P/E danymi rocznymi (starsze lata z Yahoo)
+    for (const col of aCols) {
+        const normInc = getVal(aNormRow, col);
+        const shares = getShares(aIncome, col);
+        if (normInc !== null && normInc > 0 && shares && shares > 0) {
+            const time = getColEffectiveTime(col);
+            if (!normPeMap.has(time)) normPeMap.set(time, normInc / shares);
+        }
+    }
+
+    // 3. Najnowszy TTM Normalized EPS (identyczny jak w zakładce Indicators)
+    const latestNorm = getLatestNormalizedTtmEps();
+    let norm_pe = Array.from(normPeMap.entries())
+        .map(([time, eps]) => ({ time, eps }))
+        .sort((a, b) => a.time - b.time);
+
+    if (latestNorm && latestNorm.eps > 0) {
+        norm_pe = norm_pe.filter(pt => pt.time < latestNorm.startTime);
+        norm_pe.push({ time: latestNorm.startTime, eps: latestNorm.eps });
+    }
+
+    pe.sort((a, b) => a.time - b.time);
+    ps.sort((a, b) => a.time - b.time);
+    evEbitda.sort((a, b) => a.time - b.time);
+
+    return { pe, norm_pe, ps, ev_ebitda: evEbitda };
+}
+
+async function getTaValuationPayload(ticker: string) {
+    const tk = String(ticker || '').trim().toUpperCase();
+    if (!tk) return { pe: [], norm_pe: [], ps: [], ev_ebitda: [] };
+
+    if (taValuationCache.has(tk)) return taValuationCache.get(tk);
+
+    // Jeśli spółka jest już załadowana w głównej aplikacji, liczymy od ręki bez zapytań sieciowych
+    if (lastSecLoadedTicker === tk && rawSecData) {
+        const res = buildTaValuationSeries();
+        taValuationCache.set(tk, res);
+        return res;
+    }
+
+    // W przeciwnym razie (zmiana tickera w zakładce TA) dociągamy tylko niezbędne dane w tle
+    const api = (window as any).electronAPI;
+    const [secRes, splitsRes, fallbackRes, normRes, quoteRes] = await Promise.all([
+        api.fetchSecData(tk).catch(() => null),
+        api.getSplits ? api.getSplits(tk).catch(() => []) : Promise.resolve([]),
+        api.getFallbackEps ? api.getFallbackEps(tk).catch(() => null) : Promise.resolve(null),
+        api.getNormalizedIncome ? api.getNormalizedIncome(tk).catch(() => ({ annualValues: [], quarterlyValues: [], ttm: null })) : Promise.resolve({ annualValues: [], quarterlyValues: [], ttm: null }),
+        api.getYahooQuote ? api.getYahooQuote(tk).catch(() => null) : Promise.resolve(null),
+    ]);
+
+    if (!secRes || Object.keys(secRes).length === 0) {
+        const empty = { pe: [], norm_pe: [], ps: [], ev_ebitda: [] };
+        taValuationCache.set(tk, empty);
+        return empty;
+    }
+
+    // Synchroniczna podmiana globali tylko na czas obliczeń w processSecData
+    const prev = {
+        rawSecData,
+        rawSplitsData,
+        fallbackEpsData,
+        rawNormalizedIncomeData,
+        currentQuoteInfo,
+        currentLoadedTicker,
+        periodEndDates,
+    };
+
+    try {
+        rawSecData = secRes;
+        rawSplitsData = splitsRes || [];
+        fallbackEpsData = fallbackRes || null;
+        rawNormalizedIncomeData = normRes || { annualValues: [], quarterlyValues: [], ttm: null };
+        currentQuoteInfo = quoteRes || null;
+        currentLoadedTicker = tk;
+        periodEndDates = {};
+
+        const res = buildTaValuationSeries();
+        taValuationCache.set(tk, res);
+        return res;
+    } finally {
+        rawSecData = prev.rawSecData;
+        rawSplitsData = prev.rawSplitsData;
+        fallbackEpsData = prev.fallbackEpsData;
+        rawNormalizedIncomeData = prev.rawNormalizedIncomeData;
+        currentQuoteInfo = prev.currentQuoteInfo;
+        currentLoadedTicker = prev.currentLoadedTicker;
+        periodEndDates = prev.periodEndDates;
+    }
+}
+
 
 
 let isDupontViewActive = false;
@@ -1103,6 +1312,7 @@ async function loadSecData(ticker: string) {
     if (!ticker) return;
 
     currentLoadedTicker = ticker.toUpperCase();
+    taValuationCache.delete(currentLoadedTicker);
     lastSecLoadedTicker = currentLoadedTicker;
 pendingSecTicker = null;
 sendTickerToTa(currentLoadedTicker);
