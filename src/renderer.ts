@@ -8011,9 +8011,11 @@ function renderFilingsTab() {
 // --- MODUŁ SUPPLY CHAIN ANALYSIS (SPLC) ---
 // ==========================================
 
+type SplcRole = 'supplier' | 'customer' | 'partner';
+
 interface SplcManualEntry {
     id: string;
-    role: 'supplier' | 'customer';
+    role: SplcRole;
     name: string;
     ticker: string | null;
     exposurePct: number | null;
@@ -8029,11 +8031,9 @@ interface SplcManualStore {
 }
 
 interface SplcUiLlmConfig {
-    provider: 'none' | 'local_llama' | 'gemini' | 'ollama' | 'openai';
-    localModelId?: 'gemma-3-4b' | 'llama-3.2-3b';
-    apiKey: string;
-    model: string;
-    baseUrl: string;
+    provider: 'macroplane' | 'none' | 'local_llama';
+    autoFallback: boolean;
+    fallbackEngine: 'none' | 'local_llama';
 }
 
 const SPLC_MANUAL_STORAGE_KEY = 'mySupplyChainManualData';
@@ -8046,7 +8046,7 @@ let supplyChainTrail: string[] = [];
 let splcManualQuotesCache: Record<string, any> = {};
 
 let splcShowAddModal = false;
-let splcAddDefaultRole: 'supplier' | 'customer' = 'supplier';
+let splcAddDefaultRole: SplcRole = 'supplier';
 let splcShowSettingsModal = false;
 
 let splcLlamaStatus = {
@@ -8073,15 +8073,12 @@ function bindSplcLlamaProgressOnce() {
             message: String(st?.message || '')
         };
 
-        // Odświeżamy sam pasek statusu w locie (bez pełnego przerysowywania DOM w trakcie pisania)
         const liveBanner = document.getElementById('splc-llama-live-status');
-        if (liveBanner) {
-            liveBanner.textContent = splcLlamaStatus.message;
-        }
+        if (liveBanner) liveBanner.textContent = splcLlamaStatus.message;
+
         const progBar = document.getElementById('splc-llama-prog-bar') as HTMLElement | null;
-        if (progBar) {
-            progBar.style.width = `${splcLlamaStatus.progressPct}%`;
-        }
+        if (progBar) progBar.style.width = `${splcLlamaStatus.progressPct}%`;
+
         if (st?.stage === 'ready' || st?.stage === 'unloaded' || st?.stage === 'error') {
             if (currentMainTab === 'supplychain' && !supplyChainLoading) {
                 renderSupplyChainTab();
@@ -8095,8 +8092,7 @@ async function refreshLocalLlamaStatus() {
     const api = (window as any).electronAPI;
     if (!api?.getLocalLlamaStatus) return;
     try {
-        const cfg = loadSplcLlmConfig();
-        const st = await api.getLocalLlamaStatus(cfg.localModelId || 'gemma-3-4b');
+        const st = await api.getLocalLlamaStatus();
         if (st) {
             splcLlamaStatus.downloaded = Boolean(st.downloaded);
             splcLlamaStatus.ramLoaded = Boolean(st.ramLoaded);
@@ -8105,7 +8101,6 @@ async function refreshLocalLlamaStatus() {
         }
     } catch {}
 }
-
 
 function escapeSplcHtml(str: string): string {
     return String(str || '')
@@ -8139,16 +8134,19 @@ function loadSplcLlmConfig(): SplcUiLlmConfig {
         const raw = localStorage.getItem(SPLC_LLM_CONFIG_KEY);
         if (raw) {
             const parsed = JSON.parse(raw);
-            if (!parsed.localModelId) parsed.localModelId = 'gemma-3-4b';
-            return parsed;
+            const validProviders = ['macroplane', 'none', 'local_llama'];
+            const provider = validProviders.includes(parsed?.provider) ? parsed.provider : 'macroplane';
+            return {
+                provider,
+                autoFallback: Boolean(parsed?.autoFallback ?? false),
+                fallbackEngine: parsed?.fallbackEngine === 'local_llama' ? 'local_llama' : 'none'
+            };
         }
     } catch {}
     return {
-        provider: 'local_llama',
-        localModelId: 'gemma-3-4b',
-        apiKey: '',
-        model: 'gemini-2.5-flash',
-        baseUrl: 'http://' + '127.0.0.1:11434'
+        provider: 'macroplane',
+        autoFallback: false,
+        fallbackEngine: 'none'
     };
 }
 
@@ -8156,7 +8154,7 @@ function saveSplcLlmConfig(cfg: SplcUiLlmConfig) {
     localStorage.setItem(SPLC_LLM_CONFIG_KEY, JSON.stringify(cfg));
 }
 
-function makeSplcNodeKey(role: 'supplier' | 'customer', name: string, ticker: string | null): string {
+function makeSplcNodeKey(role: SplcRole, name: string, ticker: string | null): string {
     return `${role}::${(ticker || name).toLowerCase().trim()}`;
 }
 
@@ -8179,7 +8177,7 @@ async function hydrateManualQuotes(ticker: string) {
     }
 }
 
-async function loadAndRenderSupplyChainTab(forceRefresh = false) {
+async function loadAndRenderSupplyChainTab(forceRefresh = false, overrideConfig?: SplcUiLlmConfig) {
     await refreshLocalLlamaStatus();
 
     if (!currentLoadedTicker) {
@@ -8194,7 +8192,7 @@ async function loadAndRenderSupplyChainTab(forceRefresh = false) {
         }
     }
 
-    if (!forceRefresh && supplyChainLoadedTicker === tk && currentSupplyChainData) {
+    if (!forceRefresh && !overrideConfig && supplyChainLoadedTicker === tk && currentSupplyChainData) {
         await hydrateManualQuotes(tk);
         renderSupplyChainTab();
         return;
@@ -8205,7 +8203,7 @@ async function loadAndRenderSupplyChainTab(forceRefresh = false) {
 
     try {
         const api = (window as any).electronAPI;
-        const llmConfig = loadSplcLlmConfig();
+        const llmConfig = overrideConfig || loadSplcLlmConfig();
 
         const [res] = await Promise.all([
             api?.getSupplyChain
@@ -8266,7 +8264,7 @@ function drillDownSupplyChain(targetTicker: string) {
 
 (window as any).drillDownSupplyChain = drillDownSupplyChain;
 
-function renderSplcNodeCard(node: any, role: 'supplier' | 'customer', centralTicker: string) {
+function renderSplcNodeCard(node: any, role: SplcRole, centralTicker: string) {
     const isManual = node.sourceType === 'MANUAL';
     const nodeKey = makeSplcNodeKey(role, node.name, node.ticker);
 
@@ -8278,7 +8276,9 @@ function renderSplcNodeCard(node: any, role: 'supplier' | 'customer', centralTic
         node.criticality === 'high' ? '#FF5252' : node.criticality === 'low' ? 'var(--text-secondary)' : '#FFB300';
 
     const srcBadge =
-        node.sourceType === 'MANUAL'
+        node.sourceType === 'MACROPLANE'
+            ? `<span style="background: rgba(0,230,118,0.16); color: #00E676; padding: 1px 6px; border-radius: 3px; font-size: 10px; font-weight: 700;">MACROPLANE</span>`
+            : node.sourceType === 'MANUAL'
             ? `<span style="background: rgba(179,136,255,0.2); color: #B388FF; padding: 1px 6px; border-radius: 3px; font-size: 10px; font-weight: 700;">MANUAL</span>`
             : node.sourceType === 'REVERSE-10K'
             ? `<span style="background: rgba(0,176,255,0.18); color: #00B0FF; padding: 1px 6px; border-radius: 3px; font-size: 10px; font-weight: 700;">REV 10-K</span>`
@@ -8286,13 +8286,11 @@ function renderSplcNodeCard(node: any, role: 'supplier' | 'customer', centralTic
             ? `<span style="background: rgba(60,216,89,0.18); color: #3CD859; padding: 1px 6px; border-radius: 3px; font-size: 10px; font-weight: 700;">WEB</span>`
             : `<span style="background: rgba(41,98,255,0.18); color: #448AFF; padding: 1px 6px; border-radius: 3px; font-size: 10px; font-weight: 700;">10-K</span>`;
 
-
     const exposureBadge =
         node.exposurePct != null
             ? `<span style="background: rgba(255,179,0,0.18); color: #FFB300; padding: 2px 7px; border-radius: 4px; font-size: 11px; font-weight: 700;">${node.exposurePct.toFixed(1)}%</span>`
             : '';
 
-    // Spółki z giełd azjatyckich bez danych SEC (np. .KS) nie uruchamiają pełnego loadSecData, jeśli nie ma ich w Yahoo/SEC, albo normalnie pozwalają przejść
     const tickerChip = node.ticker
         ? `<button onclick="window.drillDownSupplyChain('${escapeSplcHtml(node.ticker)}')" title="Przejdź do analizy ${escapeSplcHtml(node.ticker)}"
               style="background: var(--search-bg); border: 1px solid var(--border-color); color: #448AFF; font-weight: 700; font-size: 12px; padding: 2px 7px; border-radius: 4px; cursor: pointer;">
@@ -8325,18 +8323,18 @@ function renderSplcNodeCard(node: any, role: 'supplier' | 'customer', centralTic
             </div>
 
             ${node.price != null ? `
-            <div style="display: flex; gap: 12px; font-size: 11px; color: var(--text-secondary); flex-wrap: wrap;">
-                <span>Cena: <strong style="color: var(--text-primary);">${node.price.toFixed(2)} ${escapeSplcHtml(node.currency || 'USD')}</strong> <span style="color: ${chgColor}; font-weight: 600;">${chgStr}</span></span>
+            <div style="display: flex; gap: 10px; font-size: 11px; color: var(--text-secondary); flex-wrap: wrap;">
+                <span><strong style="color: var(--text-primary);">${node.price.toFixed(2)} ${escapeSplcHtml(node.currency || 'USD')}</strong> <span style="color: ${chgColor}; font-weight: 600;">${chgStr}</span></span>
                 <span>MCap: <strong style="color: var(--text-primary);">${formatLargeNumber(node.marketCap)}</strong></span>
                 ${node.pe != null ? `<span>P/E: <strong style="color: var(--text-primary);">${node.pe.toFixed(1)}</strong></span>` : ''}
             </div>` : ''}
 
             ${node.exposureNote ? `<div style="font-size: 12px; color: var(--text-primary); line-height: 1.35;">${escapeSplcHtml(node.exposureNote)}</div>` : ''}
 
-            ${node.evidence ? `
+            ${node.evidence && node.sourceType !== 'MACROPLANE' ? `
             <div style="font-size: 11px; color: var(--text-secondary); background: rgba(150,150,150,0.06); padding: 6px 8px; border-radius: 4px; line-height: 1.35; display: flex; justify-content: space-between; gap: 8px; align-items: flex-start;">
                 <span style="font-style: italic;">„${escapeSplcHtml(node.evidence)}”</span>
-                ${node.filingUrl ? `<a href="${escapeSplcHtml(node.filingUrl)}" target="_blank" style="color: #448AFF; flex-shrink: 0;" title="Otwórz raport SEC"><i class="fa-solid fa-arrow-up-right-from-square"></i></a>` : ''}
+                ${node.filingUrl ? `<a href="${escapeSplcHtml(node.filingUrl)}" target="_blank" style="color: #448AFF; flex-shrink: 0;" title="Otwórz źródło"><i class="fa-solid fa-arrow-up-right-from-square"></i></a>` : ''}
             </div>` : ''}
         </div>
     `;
@@ -8357,17 +8355,18 @@ function renderSupplyChainTab() {
     const tk = currentLoadedTicker.toUpperCase();
     const llmConfig = loadSplcLlmConfig();
 
-    const activeLocalId = llmConfig.localModelId || 'gemma-3-4b';
     const providerLabelMap: Record<SplcUiLlmConfig['provider'], string> = {
-        none: 'Silnik TS',
-        local_llama: activeLocalId === 'gemma-3-4b' ? 'Gemma-3-4B (Local)' : 'Llama-3.2-3B (Local)',
-        gemini: 'Gemini',
-        ollama: 'Ollama',
-        openai: 'OpenAI'
+        macroplane: 'Macroplane.com',
+        none: 'Surowe dane TS',
+        local_llama: 'Llama-3.2-3B (Local)'
     };
 
-
     if (supplyChainLoading) {
+        const loadingSubtext =
+            llmConfig.provider === 'macroplane'
+                ? 'Pobieranie dostawców, klientów i partnerów z Macroplane.com...'
+                : (splcLlamaStatus.message || 'Pobieranie i skanowanie raportów SEC 10-K / Reverse 10-K / Web...');
+
         container.innerHTML = `
             <div style="text-align: center; padding: 64px 20px; color: var(--text-secondary); max-width: 520px; margin: 0 auto;">
                 <i class="fa-solid fa-circle-notch fa-spin" style="font-size: 22px; margin-bottom: 12px; display: block; color: var(--accent-color, #2962FF);"></i>
@@ -8375,7 +8374,7 @@ function renderSupplyChainTab() {
                     Analiza łańcucha dostaw dla ${escapeSplcHtml(tk)} (${providerLabelMap[llmConfig.provider]})
                 </div>
                 <div id="splc-llama-live-status" style="font-size: 12px; color: var(--text-secondary); margin-bottom: 10px;">
-                    ${escapeSplcHtml(splcLlamaStatus.message || 'Pobieranie i skanowanie raportów SEC 10-K / Reverse 10-K...')}
+                    ${escapeSplcHtml(loadingSubtext)}
                 </div>
                 ${splcLlamaStatus.downloading ? `
                 <div style="width: 100%; height: 7px; background: var(--bg-secondary); border-radius: 4px; overflow: hidden; border: 1px solid var(--border-color);">
@@ -8397,13 +8396,14 @@ function renderSupplyChainTab() {
         unnamedConcentrations: [],
         suppliers: [],
         customers: [],
+        partners: [],
         peers: []
     };
 
     const manualBucket = getManualBucket(tk);
     const hiddenSet = new Set(manualBucket.hiddenKeys || []);
 
-    const mapManual = (role: 'supplier' | 'customer') =>
+    const mapManual = (role: SplcRole) =>
         (manualBucket.entries || [])
             .filter(e => e.role === role)
             .map(e => {
@@ -8421,18 +8421,20 @@ function renderSupplyChainTab() {
                 };
             });
 
-    const mergeRole = (aiList: any[], role: 'supplier' | 'customer') => {
+    const mergeRole = (list: any[], role: SplcRole) => {
         const manualNodes = mapManual(role);
         const manualKeys = new Set(manualNodes.map(n => makeSplcNodeKey(role, n.name, n.ticker)));
-        const filteredAi = (aiList || []).filter(n => {
+        const filtered = (list || []).filter(n => {
             const key = makeSplcNodeKey(role, n.name, n.ticker);
             return !hiddenSet.has(key) && !manualKeys.has(key);
         });
-        return [...manualNodes, ...filteredAi];
+        return [...manualNodes, ...filtered];
     };
 
     const suppliers = mergeRole(d.suppliers, 'supplier');
     const customers = mergeRole(d.customers, 'customer');
+    const partners = mergeRole(d.partners, 'partner');
+    const totalFound = suppliers.length + customers.length + partners.length;
     const secFin = getCentralCompanySecFinancials();
 
     const trailHtml = supplyChainTrail.length > 1
@@ -8466,26 +8468,32 @@ function renderSupplyChainTab() {
            </div>`
         : '';
 
-    const peersHtml = (d.peers || []).length > 0
+    const peersChipsHtml = (d.peers || []).length > 0
         ? (d.peers || []).map((p: any) => {
             const c = p.changePercent;
             const cColor = c == null ? 'var(--text-secondary)' : c >= 0 ? 'var(--green, #3CD859)' : 'var(--red, #FF5252)';
             return `
-                <div onclick="window.drillDownSupplyChain('${escapeSplcHtml(p.ticker)}')"
-                     style="display: flex; justify-content: space-between; align-items: center; padding: 6px 8px; border-radius: 5px; cursor: pointer; border-bottom: 1px solid var(--border-color); font-size: 12px;">
-                    <div>
-                        <strong style="color: #448AFF;">${escapeSplcHtml(p.ticker)}</strong>
-                        <span style="color: var(--text-secondary); font-size: 11px; margin-left: 5px;">${escapeSplcHtml((p.name || '').slice(0, 18))}</span>
-                    </div>
-                    <div style="text-align: right; white-space: nowrap;">
-                        <span style="color: ${cColor}; font-weight: 600;">${c != null ? (c >= 0 ? '+' : '') + c.toFixed(1) + '%' : '—'}</span>
-                        ${p.pe != null ? `<span style="color: var(--text-secondary); font-size: 11px; margin-left: 6px;">P/E ${p.pe.toFixed(1)}</span>` : ''}
-                    </div>
-                </div>`;
+                <button onclick="window.drillDownSupplyChain('${escapeSplcHtml(p.ticker)}')"
+                     style="display: inline-flex; align-items: center; gap: 6px; padding: 4px 9px; border-radius: 5px; cursor: pointer; background: var(--search-bg); border: 1px solid var(--border-color); font-size: 11px;">
+                    <strong style="color: #448AFF;">${escapeSplcHtml(p.ticker)}</strong>
+                    <span style="color: ${cColor}; font-weight: 600;">${c != null ? (c >= 0 ? '+' : '') + c.toFixed(1) + '%' : '—'}</span>
+                    ${p.pe != null ? `<span style="color: var(--text-secondary);">P/E ${p.pe.toFixed(1)}</span>` : ''}
+                </button>`;
         }).join('')
-        : '<div style="font-size: 12px; color: var(--text-secondary); padding: 8px 0;">Brak danych o konkurentach.</div>';
+        : '<span style="font-size: 11px; color: var(--text-secondary);">Brak danych</span>';
 
-    // Modal dodawania ręcznego wpisu
+    const emptyMacroplaneBanner = llmConfig.provider === 'macroplane' && totalFound === 0
+        ? `<div style="background: rgba(68,138,255,0.10); border: 1px solid rgba(68,138,255,0.35); border-radius: 8px; padding: 12px 14px; display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap;">
+               <div style="font-size: 12px; color: var(--text-primary);">
+                   Brak danych dla <strong>${escapeSplcHtml(tk)}</strong> na Macroplane.com. Możesz jednorazowo uruchomić fallback (SEC 10-K + Web).
+               </div>
+               <div style="display: flex; gap: 8px;">
+                   <button id="splc-run-fb-ts" class="toggle-btn" style="font-size: 12px; padding: 5px 10px;">Uruchom fallback (TS)</button>
+                   <button id="splc-run-fb-llama" class="toggle-btn" style="font-size: 12px; padding: 5px 10px;">Uruchom fallback (Llama)</button>
+               </div>
+           </div>`
+        : '';
+
     const addModalHtml = splcShowAddModal ? `
         <div id="splc-add-modal-bg" style="position: fixed; inset: 0; background: rgba(0,0,0,0.55); z-index: 9999; display: flex; align-items: center; justify-content: center;">
             <div style="background: var(--bg-primary, #131722); border: 1px solid var(--border-color); border-radius: 10px; padding: 18px; width: 420px; max-width: 92vw; display: flex; flex-direction: column; gap: 12px;">
@@ -8498,6 +8506,7 @@ function renderSupplyChainTab() {
                     <select id="splc-add-role" style="flex: 1; padding: 7px; border-radius: 6px; border: 1px solid var(--border-color); background: var(--search-bg); color: var(--text-primary);">
                         <option value="supplier" ${splcAddDefaultRole === 'supplier' ? 'selected' : ''}>Dostawca (Supplier)</option>
                         <option value="customer" ${splcAddDefaultRole === 'customer' ? 'selected' : ''}>Klient (Customer)</option>
+                        <option value="partner" ${splcAddDefaultRole === 'partner' ? 'selected' : ''}>Partner (Partner)</option>
                     </select>
                     <select id="splc-add-crit" style="width: 130px; padding: 7px; border-radius: 6px; border: 1px solid var(--border-color); background: var(--search-bg); color: var(--text-primary);">
                         <option value="high">Krytyczny (High)</option>
@@ -8510,7 +8519,7 @@ function renderSupplyChainTab() {
                     style="padding: 8px 10px; border-radius: 6px; border: 1px solid var(--border-color); background: var(--search-bg); color: var(--text-primary);">
 
                 <div style="display: flex; gap: 8px;">
-                    <input id="splc-add-ticker" type="text" placeholder="Ticker (opcjonalnie, np. TSM, CDR.WA)"
+                    <input id="splc-add-ticker" type="text" placeholder="Ticker (opcjonalnie, np. TSM)"
                         style="flex: 1; padding: 8px 10px; border-radius: 6px; border: 1px solid var(--border-color); background: var(--search-bg); color: var(--text-primary);">
                     <input id="splc-add-pct" type="number" step="0.1" placeholder="Ekspozycja %"
                         style="width: 120px; padding: 8px 10px; border-radius: 6px; border: 1px solid var(--border-color); background: var(--search-bg); color: var(--text-primary);">
@@ -8526,47 +8535,52 @@ function renderSupplyChainTab() {
             </div>
         </div>` : '';
 
-    // Modal konfiguracji silnika LLM (w tym wbudowana Llama-3.2-3B pod 8 GB RAM)
     const settingsModalHtml = splcShowSettingsModal ? `
         <div id="splc-cfg-modal-bg" style="position: fixed; inset: 0; background: rgba(0,0,0,0.55); z-index: 9999; display: flex; align-items: center; justify-content: center;">
             <div style="background: var(--bg-primary, #131722); border: 1px solid var(--border-color); border-radius: 10px; padding: 18px; width: 470px; max-width: 92vw; display: flex; flex-direction: column; gap: 12px;">
                 <div style="display: flex; justify-content: space-between; align-items: center;">
-                    <h3 style="margin: 0; font-size: 15px;">Silnik analizy Supply Chain (Offline GGUF / API)</h3>
+                    <h3 style="margin: 0; font-size: 15px;">Źródło danych Supply Chain</h3>
                     <button id="splc-close-cfg" style="background: none; border: none; color: var(--text-secondary); cursor: pointer; font-size: 16px;">✕</button>
                 </div>
 
-                <label style="font-size: 12px; color: var(--text-secondary);">Tryb ekstrakcji:</label>
+                <label style="font-size: 12px; color: var(--text-secondary);">Wybierz tryb pobierania danych:</label>
                 <select id="splc-cfg-provider" style="padding: 8px; border-radius: 6px; border: 1px solid var(--border-color); background: var(--search-bg); color: var(--text-primary);">
-                    <option value="local_llama" ${llmConfig.provider === 'local_llama' ? 'selected' : ''}>Wbudowany model lokalny (Offline · Metal GPU)</option>
-                    <option value="none" ${llmConfig.provider === 'none' ? 'selected' : ''}>Tylko ulepszony silnik TS (Najszybszy · 0 MB RAM)</option>
-                    <option value="gemini" ${llmConfig.provider === 'gemini' ? 'selected' : ''}>Google Gemini API (Chmura)</option>
-                    <option value="ollama" ${llmConfig.provider === 'ollama' ? 'selected' : ''}>Zewnętrzna Ollama</option>
-                    <option value="openai" ${llmConfig.provider === 'openai' ? 'selected' : ''}>OpenAI / Groq kompatybilne API</option>
-                </select>
-
-                <label style="font-size: 12px; color: var(--text-secondary);">Model lokalny GGUF (pod 8 GB RAM):</label>
-                <select id="splc-cfg-local-model" style="padding: 8px; border-radius: 6px; border: 1px solid var(--border-color); background: var(--search-bg); color: var(--text-primary);">
-                    <option value="gemma-3-4b" ${activeLocalId === 'gemma-3-4b' ? 'selected' : ''}>Gemma-3-4B-IT Q4_K_M (~2.49 GB · płynny polski jak Gemini)</option>
-                    <option value="llama-3.2-3b" ${activeLocalId === 'llama-3.2-3b' ? 'selected' : ''}>Llama-3.2-3B-Instruct Q4_K_M (~2.02 GB · już na dysku)</option>
+                    <option value="macroplane" ${llmConfig.provider === 'macroplane' ? 'selected' : ''}>Macroplane.com (bez metod fallbackowych)</option>
+                    <option value="none" ${llmConfig.provider === 'none' ? 'selected' : ''}>Surowe dane z TS (Fallback: SEC 10-K + Web)</option>
+                    <option value="local_llama" ${llmConfig.provider === 'local_llama' ? 'selected' : ''}>Lokalna Llama-3.2-3B z surowymi danymi (Fallback)</option>
                 </select>
 
                 <div style="background: var(--bg-secondary); border: 1px solid var(--border-color); border-radius: 8px; padding: 10px 12px; font-size: 12px; display: flex; flex-direction: column; gap: 8px;">
+                    <label style="display: flex; align-items: center; gap: 8px; cursor: pointer; color: var(--text-primary);">
+                        <input type="checkbox" id="splc-cfg-autofb" ${llmConfig.autoFallback ? 'checked' : ''}>
+                        <span>Automatyczny fallback, gdy brak spółki na Macroplane.com</span>
+                    </label>
+                    <div style="display: flex; align-items: center; justify-content: space-between; gap: 8px;">
+                        <span style="color: var(--text-secondary);">Silnik fallbacku:</span>
+                        <select id="splc-cfg-fb-engine" style="padding: 5px 8px; border-radius: 6px; border: 1px solid var(--border-color); background: var(--search-bg); color: var(--text-primary); font-size: 12px;">
+                            <option value="none" ${llmConfig.fallbackEngine === 'none' ? 'selected' : ''}>Surowe dane z TS</option>
+                            <option value="local_llama" ${llmConfig.fallbackEngine === 'local_llama' ? 'selected' : ''}>Lokalna Llama-3.2-3B</option>
+                        </select>
+                    </div>
+                </div>
+
+                <div style="background: var(--bg-secondary); border: 1px solid var(--border-color); border-radius: 8px; padding: 10px 12px; font-size: 12px; display: flex; flex-direction: column; gap: 8px;">
                     <div style="display: flex; justify-content: space-between; align-items: center;">
-                        <span>Status wybranego pliku GGUF:</span>
+                        <span>Llama-3.2-3B-Instruct Q4_K_M (~2.02 GB):</span>
                         <strong style="color: ${splcLlamaStatus.downloaded ? '#3CD859' : '#FFB300'};">
-                            ${splcLlamaStatus.downloaded ? 'Pobrany na dysk' : 'Wymaga pobrania przy starcie'}
+                            ${splcLlamaStatus.downloaded ? 'Pobrana na dysk' : 'Niepobrana'}
                         </strong>
                     </div>
                     <div style="display: flex; justify-content: space-between; align-items: center;">
                         <span>Pamięć RAM (auto-zwolnienie po 3 min):</span>
                         <strong style="color: ${splcLlamaStatus.ramLoaded ? '#448AFF' : 'var(--text-secondary)'};">
-                            ${splcLlamaStatus.ramLoaded ? 'Załadowany w Metal GPU' : 'Zwolniony (0 MB)'}
+                            ${splcLlamaStatus.ramLoaded ? 'Załadowana (Metal GPU)' : 'Zwolniona (0 MB)'}
                         </strong>
                     </div>
                     <div style="display: flex; gap: 8px;">
                         ${!splcLlamaStatus.downloaded ? `
                             <button id="splc-dl-llama-btn" class="toggle-btn" style="flex: 1; padding: 6px 10px; font-size: 12px; color: #3CD859;">
-                                <i class="fa-solid fa-download" style="margin-right: 5px;"></i>Pobierz wybrany model
+                                <i class="fa-solid fa-download" style="margin-right: 5px;"></i>Pobierz Llama-3.2-3B
                             </button>
                         ` : ''}
                         ${splcLlamaStatus.ramLoaded ? `
@@ -8580,25 +8594,12 @@ function renderSupplyChainTab() {
                     </div>
                 </div>
 
-                <details style="font-size: 12px; color: var(--text-secondary);">
-                    <summary style="cursor: pointer; margin-bottom: 8px;">Ustawienia dla zewnętrznych API (Gemini / OpenAI / Ollama)</summary>
-                    <div style="display: flex; flex-direction: column; gap: 8px; padding-top: 6px;">
-                        <input id="splc-cfg-model" type="text" value="${escapeSplcHtml(llmConfig.model)}" placeholder="Model chmurowy (np. gemini-2.5-flash)"
-                            style="padding: 7px 10px; border-radius: 6px; border: 1px solid var(--border-color); background: var(--search-bg); color: var(--text-primary);">
-                        <input id="splc-cfg-key" type="password" value="${escapeSplcHtml(llmConfig.apiKey)}" placeholder="Klucz API (opcjonalny dla chmury)"
-                            style="padding: 7px 10px; border-radius: 6px; border: 1px solid var(--border-color); background: var(--search-bg); color: var(--text-primary);">
-                        <input id="splc-cfg-url" type="text" value="${escapeSplcHtml(llmConfig.baseUrl)}" placeholder="Base URL (dla Ollamy / Groq)"
-                            style="padding: 7px 10px; border-radius: 6px; border: 1px solid var(--border-color); background: var(--search-bg); color: var(--text-primary);">
-                    </div>
-                </details>
-
                 <div style="display: flex; justify-content: flex-end; gap: 8px; margin-top: 4px;">
                     <button id="splc-cancel-cfg" class="toggle-btn" style="padding: 7px 14px;">Anuluj</button>
                     <button id="splc-save-cfg" style="background: var(--accent-color); color: #fff; border: none; border-radius: 6px; padding: 7px 16px; font-weight: 600; cursor: pointer;">Zapisz i analizuj</button>
                 </div>
             </div>
         </div>` : '';
-
 
     container.innerHTML = `
         <div style="display: flex; flex-direction: column; gap: 16px;">
@@ -8609,8 +8610,8 @@ function renderSupplyChainTab() {
                         Supply Chain Analysis (SPLC) · <span style="color: var(--text-secondary); font-weight: 500;">${escapeSplcHtml(d.companyName)}</span>
                     </h2>
                     <div style="font-size: 12px; color: var(--text-secondary);">
-                        ${d.filing ? `Źródło: <a href="${escapeSplcHtml(d.filing.directUrl)}" target="_blank" style="color: #448AFF; text-decoration: none;">${escapeSplcHtml(d.filing.form)} (${escapeSplcHtml(d.filing.filingDate)})</a>` : 'Brak 10-K/20-F w SEC (tryb ręczny / poza USA)'}
-                        · Reverse 10-K: <strong>${d.reverseHitsCount}</strong>
+                        ${d.filing ? `Źródło: <a href="${escapeSplcHtml(d.filing.directUrl)}" target="_blank" style="color: #448AFF; text-decoration: none;">${escapeSplcHtml(d.filing.form)} (${escapeSplcHtml(d.filing.filingDate)})</a>` : 'Tryb ręczny / brak źródła'}
+                        ${d.reverseHitsCount > 0 ? ` · Reverse 10-K: <strong>${d.reverseHitsCount}</strong>` : ''}
                         · Tryb: <strong style="text-transform: uppercase;">${escapeSplcHtml(d.llmProviderUsed)}</strong>
                         ${hiddenSet.size > 0 ? ` · <button id="splc-restore-hidden" style="background: none; border: none; color: #448AFF; cursor: pointer; font-size: 12px; padding: 0;">Przywróć ukryte (${hiddenSet.size})</button>` : ''}
                     </div>
@@ -8627,7 +8628,7 @@ function renderSupplyChainTab() {
                         <i class="fa-solid fa-plus" style="margin-right: 5px;"></i>Dodaj relację
                     </button>
                     <button id="splc-open-cfg-btn" class="toggle-btn" style="font-size: 12px; padding: 6px 12px;">
-                        <i class="fa-solid fa-microchip" style="margin-right: 5px;"></i>${providerLabelMap[llmConfig.provider]}
+                        <i class="fa-solid fa-sliders" style="margin-right: 5px;"></i>${providerLabelMap[llmConfig.provider]}
                     </button>
                     <button id="splc-refresh-btn" class="toggle-btn" style="font-size: 12px; padding: 6px 12px;">
                         <i class="fa-solid fa-rotate-right" style="margin-right: 5px;"></i>Odśwież
@@ -8637,79 +8638,82 @@ function renderSupplyChainTab() {
 
             ${d.llmError ? `
             <div style="background: rgba(255,82,82,0.12); border: 1px solid rgba(255,82,82,0.35); color: #FF5252; border-radius: 6px; padding: 9px 12px; font-size: 12px;">
-                <strong>Uwaga silnika AI:</strong> ${escapeSplcHtml(d.llmError)} — wyświetlono oczyszczone wyniki z silnika TS.
+                <strong>Uwaga fallbacku:</strong> ${escapeSplcHtml(d.llmError)} — wyświetlono wyniki z silnika TS.
             </div>` : ''}
 
+            ${emptyMacroplaneBanner}
             ${concHtml}
 
-            <!-- 3-KOLUMNOWA SIATKA W STYLU BLOOMBERG SPLC -->
-            <div style="display: grid; grid-template-columns: minmax(270px, 1.25fr) minmax(230px, 0.85fr) minmax(270px, 1.25fr); gap: 16px; align-items: start;">
-                
-                <!-- LEWA KOLUMNA: DOSTAWCY (SUPPLIERS) -->
+            <!-- KOMPAKTOWY PANEL BADANEJ SPÓŁKI + PEERS -->
+            <div style="background: var(--bg-secondary); border: 1px solid var(--border-color); border-top: 2px solid var(--accent-color, #2962FF); border-radius: 8px; padding: 12px 14px; display: flex; flex-direction: column; gap: 10px;">
+                <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px;">
+                    <div style="display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap;">
+                        <span style="font-size: 18px; font-weight: 800; color: var(--text-primary);">${escapeSplcHtml(tk)}</span>
+                        <span style="font-size: 13px; color: var(--text-secondary);">${escapeSplcHtml(d.companyName)}</span>
+                    </div>
+                    <div style="display: flex; gap: 16px; flex-wrap: wrap; font-size: 12px;">
+                        <span>MCap: <strong>${formatLargeNumber(currentQuoteInfo?.marketCap ?? null)}</strong></span>
+                        ${secFin ? `
+                            <span>Rev (${secFin.year}): <strong>${formatLargeNumber(secFin.revenue)}</strong></span>
+                            <span>COGS: <strong>${formatLargeNumber(secFin.cogs)}</strong></span>
+                            <span>GM: <strong>${secFin.grossMargin != null ? secFin.grossMargin.toFixed(1) + '%' : '—'}</strong></span>
+                            <span>CapEx: <strong>${formatLargeNumber(secFin.capex)}</strong></span>
+                        ` : ''}
+                    </div>
+                </div>
+
+                ${d.summary ? `<div style="font-size: 12px; color: var(--text-secondary); line-height: 1.45;">${escapeSplcHtml(d.summary)}</div>` : ''}
+
+                <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap; border-top: 1px solid var(--border-color); padding-top: 8px;">
+                    <span style="font-size: 11px; font-weight: 700; text-transform: uppercase; color: var(--text-secondary);">Peers:</span>
+                    ${peersChipsHtml}
+                </div>
+            </div>
+
+            <!-- 3 KOLUMNY: SUPPLIERS | CUSTOMERS | PARTNERS -->
+            <div style="display: grid; grid-template-columns: repeat(3, minmax(240px, 1fr)); gap: 14px; align-items: start;">
+                <!-- KOLUMNA 1: SUPPLIERS -->
                 <div style="display: flex; flex-direction: column; gap: 10px;">
                     <div style="display: flex; justify-content: space-between; align-items: center; padding-bottom: 6px; border-bottom: 2px solid #448AFF;">
                         <span style="font-size: 13px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.4px;">
-                            Suppliers (Dostawcy) · ${suppliers.length}
+                            Suppliers · ${suppliers.length}
                         </span>
                         <button class="splc-quick-add" data-role="supplier" style="background: none; border: none; color: #448AFF; cursor: pointer; font-size: 12px;">+ Dodaj</button>
                     </div>
                     ${suppliers.length > 0
                         ? suppliers.map(s => renderSplcNodeCard(s, 'supplier', tk)).join('')
-                        : `<div style="background: var(--bg-secondary); border: 1px dashed var(--border-color); border-radius: 8px; padding: 24px 14px; text-align: center; font-size: 12px; color: var(--text-secondary);">
-                               Brak wykrytych dostawców w publicznych raportach 10-K. Włącz Llama-3.2-3B lub dodaj ich ręcznie.
+                        : `<div style="background: var(--bg-secondary); border: 1px dashed var(--border-color); border-radius: 8px; padding: 22px 12px; text-align: center; font-size: 12px; color: var(--text-secondary);">
+                               Brak wykrytych dostawców.
                            </div>`}
                 </div>
 
-                <!-- ŚRODEK: BADANA SPÓŁKA + PEERS -->
-                <div style="display: flex; flex-direction: column; gap: 12px; position: sticky; top: 10px;">
-                    <div style="background: var(--bg-secondary); border: 2px solid var(--accent-color, #2962FF); border-radius: 10px; padding: 14px; display: flex; flex-direction: column; gap: 10px;">
-                        <div style="text-align: center;">
-                            <div style="font-size: 20px; font-weight: 800; color: var(--text-primary);">${escapeSplcHtml(tk)}</div>
-                            <div style="font-size: 12px; color: var(--text-secondary); margin-top: 2px;">${escapeSplcHtml(d.companyName)}</div>
-                        </div>
-
-                        <div style="display: grid; grid-template-columns: 1fr auto; gap: 6px; font-size: 12px; border-top: 1px solid var(--border-color); padding-top: 10px;">
-                            <span style="color: var(--text-secondary);">Market Cap</span>
-                            <strong>${formatLargeNumber(currentQuoteInfo?.marketCap ?? null)}</strong>
-                            ${secFin ? `
-                                <span style="color: var(--text-secondary);">Revenue (${secFin.year})</span>
-                                <strong>${formatLargeNumber(secFin.revenue)}</strong>
-                                <span style="color: var(--text-secondary);">COGS (${secFin.year})</span>
-                                <strong>${formatLargeNumber(secFin.cogs)}</strong>
-                                <span style="color: var(--text-secondary);">Gross Margin</span>
-                                <strong>${secFin.grossMargin != null ? secFin.grossMargin.toFixed(1) + '%' : '—'}</strong>
-                                <span style="color: var(--text-secondary);">CapEx (${secFin.year})</span>
-                                <strong>${formatLargeNumber(secFin.capex)}</strong>
-                            ` : ''}
-                        </div>
-
-                        ${d.summary ? `
-                        <div style="border-top: 1px solid var(--border-color); padding-top: 10px; font-size: 12px; color: var(--text-secondary); line-height: 1.45;">
-                            ${escapeSplcHtml(d.summary)}
-                        </div>` : ''}
-                    </div>
-
-                    <!-- Peers / Competitors -->
-                    <div style="background: var(--bg-secondary); border: 1px solid var(--border-color); border-radius: 8px; padding: 12px;">
-                        <div style="font-size: 12px; font-weight: 700; text-transform: uppercase; color: var(--text-secondary); margin-bottom: 6px;">
-                            Peers / Competitors
-                        </div>
-                        ${peersHtml}
-                    </div>
-                </div>
-
-                <!-- PRAWA KOLUMNA: KLIENCI (CUSTOMERS) -->
+                <!-- KOLUMNA 2: CUSTOMERS -->
                 <div style="display: flex; flex-direction: column; gap: 10px;">
                     <div style="display: flex; justify-content: space-between; align-items: center; padding-bottom: 6px; border-bottom: 2px solid #3CD859;">
                         <span style="font-size: 13px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.4px;">
-                            Customers (Odbiorcy) · ${customers.length}
+                            Customers · ${customers.length}
                         </span>
                         <button class="splc-quick-add" data-role="customer" style="background: none; border: none; color: #3CD859; cursor: pointer; font-size: 12px;">+ Dodaj</button>
                     </div>
                     ${customers.length > 0
                         ? customers.map(c => renderSplcNodeCard(c, 'customer', tk)).join('')
-                        : `<div style="background: var(--bg-secondary); border: 1px dashed var(--border-color); border-radius: 8px; padding: 24px 14px; text-align: center; font-size: 12px; color: var(--text-secondary);">
-                               Brak nazwanych odbiorców (spółka B2C lub raportuje klientów anonimowo). Możesz dopisać ich ręcznie.
+                        : `<div style="background: var(--bg-secondary); border: 1px dashed var(--border-color); border-radius: 8px; padding: 22px 12px; text-align: center; font-size: 12px; color: var(--text-secondary);">
+                               Brak wykrytych odbiorców.
+                           </div>`}
+                </div>
+
+                <!-- KOLUMNA 3: PARTNERS -->
+                <div style="display: flex; flex-direction: column; gap: 10px;">
+                    <div style="display: flex; justify-content: space-between; align-items: center; padding-bottom: 6px; border-bottom: 2px solid #B388FF;">
+                        <span style="font-size: 13px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.4px;">
+                            Partners · ${partners.length}
+                        </span>
+                        <button class="splc-quick-add" data-role="partner" style="background: none; border: none; color: #B388FF; cursor: pointer; font-size: 12px;">+ Dodaj</button>
+                    </div>
+                    ${partners.length > 0
+                        ? partners.map(p => renderSplcNodeCard(p, 'partner', tk)).join('')
+                        : `<div style="background: var(--bg-secondary); border: 1px dashed var(--border-color); border-radius: 8px; padding: 22px 12px; text-align: center; font-size: 12px; color: var(--text-secondary);">
+                               Brak wykrytych partnerów.
                            </div>`}
                 </div>
             </div>
@@ -8720,6 +8724,14 @@ function renderSupplyChainTab() {
 
     // --- EVENT LISTENERY ---
     document.getElementById('splc-refresh-btn')?.addEventListener('click', () => loadAndRenderSupplyChainTab(true));
+
+    document.getElementById('splc-run-fb-ts')?.addEventListener('click', () => {
+        loadAndRenderSupplyChainTab(true, { provider: 'none', autoFallback: false, fallbackEngine: 'none' });
+    });
+
+    document.getElementById('splc-run-fb-llama')?.addEventListener('click', () => {
+        loadAndRenderSupplyChainTab(true, { provider: 'local_llama', autoFallback: false, fallbackEngine: 'local_llama' });
+    });
 
     document.getElementById('splc-header-unload-btn')?.addEventListener('click', async () => {
         await (window as any).electronAPI?.unloadLocalLlama?.();
@@ -8751,7 +8763,7 @@ function renderSupplyChainTab() {
 
     container.querySelectorAll('.splc-quick-add').forEach(btn => {
         btn.addEventListener('click', (e) => {
-            splcAddDefaultRole = ((e.currentTarget as HTMLElement).dataset.role as 'supplier' | 'customer') || 'supplier';
+            splcAddDefaultRole = ((e.currentTarget as HTMLElement).dataset.role as SplcRole) || 'supplier';
             splcShowAddModal = true;
             renderSupplyChainTab();
         });
@@ -8803,7 +8815,7 @@ function renderSupplyChainTab() {
         const name = (document.getElementById('splc-add-name') as HTMLInputElement)?.value.trim();
         if (!name) return;
 
-        const role = (document.getElementById('splc-add-role') as HTMLSelectElement).value as 'supplier' | 'customer';
+        const role = (document.getElementById('splc-add-role') as HTMLSelectElement).value as SplcRole;
         const criticality = (document.getElementById('splc-add-crit') as HTMLSelectElement).value as 'high' | 'medium' | 'low';
         const rawTicker = (document.getElementById('splc-add-ticker') as HTMLInputElement)?.value.trim().toUpperCase();
         const rawPct = parseFloat((document.getElementById('splc-add-pct') as HTMLInputElement)?.value || '');
@@ -8832,35 +8844,15 @@ function renderSupplyChainTab() {
     document.getElementById('splc-close-cfg')?.addEventListener('click', closeCfg);
     document.getElementById('splc-cancel-cfg')?.addEventListener('click', closeCfg);
 
-    document.getElementById('splc-cfg-local-model')?.addEventListener('change', async (e) => {
-        const picked = (e.currentTarget as HTMLSelectElement).value as 'gemma-3-4b' | 'llama-3.2-3b';
-        saveSplcLlmConfig({ ...loadSplcLlmConfig(), localModelId: picked });
-        await refreshLocalLlamaStatus();
-        renderSupplyChainTab();
-    });
-
-    document.getElementById('splc-dl-llama-btn')?.addEventListener('click', async () => {
-        try {
-            const picked = ((document.getElementById('splc-cfg-local-model') as HTMLSelectElement)?.value || activeLocalId) as 'gemma-3-4b' | 'llama-3.2-3b';
-            await (window as any).electronAPI?.downloadLocalLlama?.(picked);
-            await refreshLocalLlamaStatus();
-            renderSupplyChainTab();
-        } catch (err: any) {
-            alert(err?.message || 'Błąd pobierania modelu');
-        }
-    });
-
     document.getElementById('splc-save-cfg')?.addEventListener('click', () => {
         const provider = (document.getElementById('splc-cfg-provider') as HTMLSelectElement).value as SplcUiLlmConfig['provider'];
-        const localModelId = ((document.getElementById('splc-cfg-local-model') as HTMLSelectElement)?.value || 'gemma-3-4b') as 'gemma-3-4b' | 'llama-3.2-3b';
-        const model = (document.getElementById('splc-cfg-model') as HTMLInputElement)?.value.trim() || 'gemini-2.5-flash';
-        const apiKey = (document.getElementById('splc-cfg-key') as HTMLInputElement)?.value.trim() || '';
-        const baseUrl = (document.getElementById('splc-cfg-url') as HTMLInputElement)?.value.trim() || '';
+        const autoFallback = (document.getElementById('splc-cfg-autofb') as HTMLInputElement)?.checked ?? false;
+        const fallbackEngine = ((document.getElementById('splc-cfg-fb-engine') as HTMLSelectElement)?.value === 'local_llama'
+            ? 'local_llama'
+            : 'none') as 'none' | 'local_llama';
 
-        saveSplcLlmConfig({ provider, localModelId, model, apiKey, baseUrl });
+        saveSplcLlmConfig({ provider, autoFallback, fallbackEngine });
         splcShowSettingsModal = false;
         loadAndRenderSupplyChainTab(true);
     });
-
 }
-
