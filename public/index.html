@@ -137,8 +137,15 @@
 
                 </div>
 
+                <div id="supplychain-container" style="display: none;"></div>
+
+
                 <div id="calendar-container" style="display: none; padding: 16px;"></div>
                 <div id="screener-container" style="display: none; padding-top: 15px; padding-bottom: 30px;"></div>
+
+                <div id="anr-container" style="display: none; padding-top: 15px; padding-bottom: 30px;"></div>
+                <div id="ownership-container" style="display: none; padding-top: 15px; padding-bottom: 30px;"></div>
+                <div id="filings-container" style="display: none; padding-top: 15px; padding-bottom: 30px;"></div>
 
 
                 <!-- NOWY KONTENER: EARNINGS (Zyski na akcję) -->
@@ -311,7 +318,7 @@
 
 
 
-            <div class="main-tabs" id="main-tabs">
+            <div class="main-tabs" id="main-tabs" style="flex-wrap: wrap;">
                 <button class="main-tab-btn active" data-maintab="overview">
                     <i class="fa-solid fa-table-cells-large"></i> 
                     <span>Overview</span>
@@ -339,22 +346,48 @@
                     <span>Forecast</span>
                 </button>
 
+                <button class="main-tab-btn" data-maintab="anr">
+                    <i class="fa-solid fa-user-tie"></i>
+                    <span>Analyst Recs</span>
+                </button>
+
+
                 <button class="main-tab-btn" data-maintab="comps">                    
                     <i class="fa-solid fa-chart-bar"></i> 
                     <span>Comps</span>
                 </button>
 
-                <button class="main-tab-btn" data-maintab="calendar">Calendar</button>
+                <button class="main-tab-btn" data-maintab="calendar">
+                    <i class="fa-solid fa-calendar-days"></i>                   
+                    <span>Calendar</span>
+                </button>
                 <button class="main-tab-btn" data-maintab="screener">
                     <i class="fa-solid fa-filter"></i>
                     <span>Screener</span>
                 </button>
 
+                <button class="main-tab-btn" data-maintab="ownership">
+                    <i class="fa-solid fa-building-columns"></i>
+                    <span>Ownership</span>
+                </button>
 
+                <button class="main-tab-btn">
+                    <i class="fa-solid fa-bars"></i>
+                    <span>Menu</span>
+                </button>
 
                 <button class="main-tab-btn" data-maintab="macro">
                     <i class="fa-solid fa-globe"></i> 
                     <span>Macroeconomics</span>
+                </button>
+                <button class="main-tab-btn" data-maintab="filings">
+                    <i class="fa-solid fa-file-invoice"></i>
+                    <span>Documents</span>
+                </button>
+
+                <button class="main-tab-btn" data-maintab="supplychain">
+                    <i class="fa-solid fa-truck-arrow-right"></i>
+                    <span>Supply Chain</span>
                 </button>
 
             </div>

@@ -39,6 +39,7 @@
   },
   "dependencies": {
     "cheerio": "^1.2.0",
+    "node-llama-cpp": "^3.22.4",
     "sqlite": "^5.1.1",
     "sqlite3": "^6.0.1",
     "yahoo-finance2": "^4.0.2"

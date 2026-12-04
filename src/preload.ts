@@ -23,6 +23,26 @@ contextBridge.exposeInMainWorld('electronAPI', {
     getCalendarMacro: (params: { fromIso: string; toIso: string; countries: string[]; forceRefresh?: boolean }) =>
         ipcRenderer.invoke('get-calendar-macro', params),
     runEquityScreener: (params: any) => ipcRenderer.invoke('run-equity-screener', params),
+    getAnalystRecommendations: (ticker: string) =>
+    ipcRenderer.invoke('get-analyst-recommendations', ticker),
+    getSecurityOwnership: (ticker: string) =>
+    ipcRenderer.invoke('get-security-ownership', ticker),
+    getSecFilings: (ticker: string) => ipcRenderer.invoke('get-sec-filings', ticker),
+    getSupplyChain: (params: { ticker: string; llmConfig?: any; forceRefresh?: boolean }) =>
+        ipcRenderer.invoke('get-supply-chain', params),
+    getSupplyChainQuotes: (tickers: string[]) =>
+        ipcRenderer.invoke('get-supply-chain-quotes', tickers),
+    getLocalLlamaStatus: () =>
+        ipcRenderer.invoke('splc-llama-status-get'),
+    downloadLocalLlama: () =>
+        ipcRenderer.invoke('splc-llama-download'),
+    unloadLocalLlama: () =>
+        ipcRenderer.invoke('splc-llama-unload'),
+    onLocalLlamaProgress: (callback: (data: any) => void) => {
+        const listener = (_event: any, data: any) => callback(data);
+        ipcRenderer.on('splc-llama-progress', listener);
+        return () => ipcRenderer.removeListener('splc-llama-progress', listener);
+    },
 
 });
 

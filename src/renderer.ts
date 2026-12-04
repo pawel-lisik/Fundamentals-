@@ -282,12 +282,19 @@ const METRICS_MAP: Record<string, MetricDef[]> = {
 };
 
 // Zmienne stanu (State)
-let currentMainTab: 'overview' | 'statements' | 'indicators' | 'dividends' | 'macro' | 'earnings' | 'ta' | 'calendar' | 'screener' = 'overview';
+let currentMainTab: 'overview' | 'statements' | 'indicators' | 'dividends' | 'macro' | 'earnings' | 'ta' | 'calendar' | 'screener' | 'anr' | 'ownership' | 'filings' | 'supplychain' = 'overview';
 let currentTab: 'income' | 'balance' | 'cashflow' = 'income'; // Podzakładka aktywna tylko w statements
 let currentPeriod: 'annual' | 'quarterly' = 'annual';
 
 let lastSecLoadedTicker: string | null = null;
 let pendingSecTicker: string | null = null;
+
+let currentAnrData: any = null;
+let anrRange: '6M' | '1Y' | '2Y' | '5Y' | 'MAX' = '2Y';
+let anrFilterMode: 'latest_per_firm' | 'all' = 'latest_per_firm';
+let anrSearchFirm = '';
+let anrMainChartInstance: any = null;
+let anrSpreadChartInstance: any = null;
 
 function postToTa(payload: any) {
     const frame = document.getElementById('ta-frame') as HTMLIFrameElement | null;
@@ -863,6 +870,112 @@ function updateWatchlistButtonState() {
 
 // Podpięcie logiki dla GŁÓWNYCH zakładek
 // ZBIORCZA INICJALIZACJA INTERFEJSU (Zastępuje stare, luźne event listenery)
+type MainTab =
+    | 'overview'
+    | 'statements'
+    | 'indicators'
+    | 'dividends'
+    | 'macro'
+    | 'earnings'
+    | 'ta'
+    | 'calendar'
+    | 'screener'
+    | 'anr'
+    | 'ownership'
+    | 'filings'
+    | 'supplychain';
+
+const VIEW_CONTAINERS = [
+    'overview-info-container',
+    'table-container',
+    'chart-wrapper',
+    'no-data-msg',
+    'dividend-table-container',
+    'earnings-container',
+    'macro-container',
+    'calendar-container',
+    'screener-container',
+    'anr-container',
+    'ownership-container',
+    'filings-container',
+    'supplychain-container',
+] as const;
+
+const TAB_LAYOUT: Record<MainTab, {
+    show?: string[];
+    subTabs?: boolean;
+    periodToggle?: boolean;
+    statementsInfo?: boolean;
+    dupontBtn?: boolean;
+    standalone?: boolean; // zakładki niezależne od wybranej spółki (nie czekają na SEC)
+}> = {
+    overview:   { show: ['overview-info-container'] },
+    statements: { show: ['table-container'], subTabs: true, periodToggle: true, statementsInfo: true },
+    indicators: { show: ['table-container'], periodToggle: true, dupontBtn: true },
+    dividends:  { show: ['table-container', 'dividend-table-container'], periodToggle: true },
+    earnings:   { show: ['earnings-container'] },
+    anr:        { show: ['anr-container'] },
+    macro:      { show: ['macro-container'], standalone: true },
+    calendar:   { show: ['calendar-container'], standalone: true },
+    screener:   { show: ['screener-container'], standalone: true },
+    ta:         { standalone: true },
+    ownership: { show: ['ownership-container'] },
+    filings: { show: ['filings-container'] },
+    supplychain: { show: ['supplychain-container'] },
+
+
+
+};
+
+function setDisplay(id: string, display: string) {
+    const el = document.getElementById(id);
+    if (el) el.style.display = display;
+}
+
+function syncMainTabLayout(tab: MainTab) {
+    const isTa = tab === 'ta';
+    setDisplay('main-content', isTa ? 'none' : 'block');
+    setDisplay('ta-container', isTa ? 'block' : 'none');
+
+    if (isTa) {
+        postToTa({ type: 'TA_VISIBLE', ticker: currentLoadedTicker });
+        syncSidebarStateToTa();
+        return;
+    }
+
+    postToTa({ type: 'TA_HIDDEN' });
+
+    // 1. Twardy reset wszystkich kontenerów widoków
+    VIEW_CONTAINERS.forEach(id => setDisplay(id, 'none'));
+
+    // 2. Włączenie tylko kontenerów i kontrolek przypisanych do aktywnej zakładki
+    const cfg = TAB_LAYOUT[tab];
+    (cfg.show || []).forEach(id => setDisplay(id, 'block'));
+
+    setDisplay('sub-tabs-container', cfg.subTabs ? 'flex' : 'none');
+    setDisplay('period-toggle-btn', cfg.periodToggle ? 'flex' : 'none');
+    setDisplay('statements-info-label', cfg.statementsInfo ? 'block' : 'none');
+    setDisplay('show-dupont-piramid', cfg.dupontBtn ? 'flex' : 'none');
+}
+
+function renderActiveTab() {
+    if (currentMainTab === 'ta') return;
+    if (currentMainTab === 'macro') { loadMacroTab(); return; }
+    if (currentMainTab === 'calendar') { loadCalendarTab(); return; }
+    if (currentMainTab === 'screener') { initAndRenderScreener(); return; }
+    if (currentMainTab === 'earnings') { renderEarnings(); return; }
+    if (currentMainTab === 'anr') { renderAnrTab(); return; }
+    if (currentMainTab === 'ownership') { loadAndRenderOwnershipTab(); return; }
+    if (currentMainTab === 'filings') { loadAndRenderFilingsTab(); return; }
+    if (currentMainTab === 'supplychain') { loadAndRenderSupplyChainTab(); return; }
+    if (rawSecData) {
+        renderData();
+    } else {
+        setDisplay('no-data-msg', 'block');
+    }
+}
+
+
 document.addEventListener('DOMContentLoaded', () => {
 
 
@@ -896,108 +1009,30 @@ document.addEventListener('DOMContentLoaded', () => {
     
     // 1. Główne zakładki (Statements, Indicators, Dividends)
 
-    // 1. Główne zakładki (Statements, Indicators, Dividends, Macro, Earnings)
-    // 1. Główne zakładki (Statements, Indicators, Dividends, Macro, Earnings, TA)
     document.querySelectorAll('.main-tab-btn').forEach(btn => {
         btn.addEventListener('click', (e) => {
-            document.querySelectorAll('.main-tab-btn').forEach(b => b.classList.remove('active'));
             const target = e.currentTarget as HTMLButtonElement;
+            const nextTab = target.dataset.maintab as MainTab;
+            if (!nextTab || !(nextTab in TAB_LAYOUT)) return;
+
+            document.querySelectorAll('.main-tab-btn').forEach(b => b.classList.remove('active'));
             target.classList.add('active');
-            currentMainTab = target.dataset.maintab as typeof currentMainTab;
+            currentMainTab = nextTab;
 
-            const mainContent = document.getElementById('main-content');
-            const taContainer = document.getElementById('ta-container');
+            syncMainTabLayout(currentMainTab);
 
-            // Przełączenie na/z zakładki Technical (TA)
-            if (currentMainTab === 'ta') {
-                if (mainContent) mainContent.style.display = 'none';
-                if (taContainer) taContainer.style.display = 'block';
-                postToTa({ type: 'TA_VISIBLE', ticker: currentLoadedTicker });
-                syncSidebarStateToTa();
-                return;
-            } else {
-                if (mainContent) mainContent.style.display = 'block';
-                if (taContainer) taContainer.style.display = 'none';
-                postToTa({ type: 'TA_HIDDEN' });
-            }
-
-            // KONTROLA WIDOCZNOŚCI
-            const statementsInfoLabel = document.getElementById('statements-info-label');
-            const macroContainer = document.getElementById('macro-container');
-            const earningsContainer = document.getElementById('earnings-container');
-            const subTabsContainer = document.getElementById('sub-tabs-container');
-            const periodToggle = document.getElementById('period-toggle-btn');
-            const calendarContainer = document.getElementById('calendar-container');
-            const screenerContainer = document.getElementById('screener-container');
-
-            const otherContainers = [
-                document.getElementById('overview-info-container'),
-                document.getElementById('table-container'),
-                document.getElementById('chart-wrapper'),
-                document.getElementById('sub-tabs-container'),
-                document.getElementById('no-data-msg'),
-                document.getElementById('dividend-table-container'),
-                earningsContainer,
-                macroContainer,
-                calendarContainer,
-                screenerContainer
-            ];
-
-            // 1. Reset widoczności wszystkich modułów
-            otherContainers.forEach(el => { if (el) el.style.display = 'none'; });
-            if (subTabsContainer) subTabsContainer.style.display = 'none';
-            if (periodToggle) periodToggle.style.display = 'none';
-            if (statementsInfoLabel) statementsInfoLabel.style.display = 'none';
-
-            // 2. Warunkowe aktywowanie wybranego widoku
-            if (currentMainTab === 'macro') {
-                if (macroContainer) macroContainer.style.display = 'block';
-                loadMacroTab();
-                return;
-            }
-            if (currentMainTab === 'calendar') {
-                if (calendarContainer) calendarContainer.style.display = 'block';
-                loadCalendarTab();
-                return;
-            }
-            if (currentMainTab === 'screener') {
-                if (screenerContainer) screenerContainer.style.display = 'block';
-                initAndRenderScreener();
-                return;
-            }
-
-
-            if (currentMainTab === 'earnings') {
-                if (earningsContainer) earningsContainer.style.display = 'block';
-            } else {
-                if (currentMainTab === 'statements' && statementsInfoLabel) {
-                    statementsInfoLabel.style.display = 'block';
-                }
-                if (currentMainTab === 'indicators' || currentMainTab === 'statements' || currentMainTab === 'dividends') {
-                    if (periodToggle) periodToggle.style.display = 'block';
-                }
-                if (subTabsContainer) {
-                    subTabsContainer.style.display = currentMainTab === 'statements' ? 'flex' : 'none';
-                }
-            }
-
-            // Jeśli na zakładce TA wybrano nową spółkę, doładuj jej dane fundamentalne dopiero teraz
-            if (pendingSecTicker && pendingSecTicker !== lastSecLoadedTicker) {
+            // Jeśli na TA zmieniono spółkę, dociągnij jej dane przy powrocie na zakładkę spółkową
+            if (!TAB_LAYOUT[currentMainTab].standalone && pendingSecTicker && pendingSecTicker !== lastSecLoadedTicker) {
                 const tickerToLoad = pendingSecTicker;
                 pendingSecTicker = null;
-                loadSecData(tickerToLoad).then(() => {
-                    if (currentMainTab === 'earnings') renderEarnings();
-                });
+                loadSecData(tickerToLoad);
                 return;
             }
 
-            if (currentMainTab === 'earnings') {
-                renderEarnings();
-            } else if (rawSecData) {
-                renderData();
-            }
+            renderActiveTab();
         });
     });
+
 
 
     // 2. Podzakładki (Income, Balance, Cashflow)
@@ -1536,6 +1571,15 @@ async function loadSecData(ticker: string) {
 
     // 1. ZRESETOJ STAN FINVIZ (aby nie pokazywało starej spółki)
     currentFinvizData = null;
+    currentOwnershipData = null;
+    ownershipLoadedTicker = null;
+    currentFilingsData = null;
+    filingsLoadedTicker = null;
+    currentSupplyChainData = null;
+    supplyChainLoadedTicker = null;
+
+
+
     const finvizWrapper = document.getElementById('finviz-row-wrapper');
     if (finvizWrapper) {
         finvizWrapper.style.display = 'block';
@@ -1545,7 +1589,7 @@ async function loadSecData(ticker: string) {
 
     try {
         // POBIERANIE RÓWNOLEGŁE (Dodane getSplits)
-        const [secRes, priceRes, quoteRes, newsRes, similarRes, earningsRes, splitsRes, fallbackRes, dividendsRes, normIncomeRes] = await Promise.all([
+        const [secRes, priceRes, quoteRes, newsRes, similarRes, earningsRes, splitsRes, fallbackRes, dividendsRes, normIncomeRes, anrRes] = await Promise.all([
             (window as any).electronAPI.fetchSecData(ticker),
             (window as any).electronAPI.getHistoricalPrices(ticker),
             (window as any).electronAPI.getYahooQuote(ticker),
@@ -1557,6 +1601,7 @@ async function loadSecData(ticker: string) {
             (window as any).electronAPI.getFallbackEps(ticker),
             (window as any).electronAPI.getDividends ? (window as any).electronAPI.getDividends(ticker) : Promise.resolve([]),
             (window as any).electronAPI.getNormalizedIncome ? (window as any).electronAPI.getNormalizedIncome(ticker) : Promise.resolve({ annualValues: [], quarterlyValues: [], ttm: null }),
+            (window as any).electronAPI.getAnalystRecommendations ? (window as any).electronAPI.getAnalystRecommendations(ticker).catch(() => null) : Promise.resolve(null),
 
             
         ]);
@@ -1571,6 +1616,7 @@ async function loadSecData(ticker: string) {
         fallbackEpsData = fallbackRes;
         rawDividendsData = dividendsRes || [];
         rawNormalizedIncomeData = normIncomeRes || { annualValues: [], quarterlyValues: [], ttm: null };
+        currentAnrData = anrRes;
 
 
 
@@ -1583,7 +1629,9 @@ async function loadSecData(ticker: string) {
             sectorPriceData = null;
         }
         
-        renderData();
+        syncMainTabLayout(currentMainTab);
+        renderActiveTab();
+
         updateWatchlistButtonState();
 
         // =========================================================================
@@ -6196,3 +6244,2623 @@ function renderScreenerView() {
         });
     });
 }
+
+
+
+// ==========================================
+// --- MODUŁ ANALYST RECOMMENDATIONS (ANR) ---
+// ==========================================
+
+function formatAnrDate(iso: string): string {
+    const d = new Date(iso);
+    if (isNaN(d.getTime())) return '—';
+    return d.toLocaleDateString('pl-PL', { day: '2-digit', month: '2-digit', year: '2-digit' });
+}
+
+function getAnrPriceOnOrAfter(targetMs: number): { price: number; time: number } | null {
+    if (!rawPriceData || rawPriceData.length === 0) return null;
+    for (let i = 0; i < rawPriceData.length; i++) {
+        const q = rawPriceData[i];
+        const t = new Date(q.date).getTime();
+        if (t >= targetMs && (q.close ?? q.adjClose) != null) {
+            return { price: Number(q.adjClose ?? q.close), time: t };
+        }
+    }
+    return null;
+}
+
+function getAnrPriceOnOrBefore(targetMs: number): { price: number; time: number } | null {
+    if (!rawPriceData || rawPriceData.length === 0) return null;
+    for (let i = rawPriceData.length - 1; i >= 0; i--) {
+        const q = rawPriceData[i];
+        const t = new Date(q.date).getTime();
+        if (t <= targetMs && (q.close ?? q.adjClose) != null) {
+            return { price: Number(q.adjClose ?? q.close), time: t };
+        }
+    }
+    return null;
+}
+
+function calcAnr1YrReturn(dateIso: string): { pct: number | null; isPartial: boolean } {
+    if (!rawPriceData || rawPriceData.length === 0) return { pct: null, isPartial: false };
+    const startMs = new Date(dateIso).getTime();
+    if (isNaN(startMs)) return { pct: null, isPartial: false };
+
+    const startPt = getAnrPriceOnOrAfter(startMs) ?? getAnrPriceOnOrBefore(startMs);
+    if (!startPt || startPt.price <= 0) return { pct: null, isPartial: false };
+
+    const latestQ = rawPriceData[rawPriceData.length - 1];
+    const latestMs = new Date(latestQ.date).getTime();
+    const latestPrice = Number(latestQ.adjClose ?? latestQ.close);
+    const oneYrMs = startMs + 365 * 86400000;
+
+    if (latestMs >= oneYrMs) {
+        const endPt = getAnrPriceOnOrBefore(oneYrMs);
+        if (!endPt) return { pct: null, isPartial: false };
+        return { pct: ((endPt.price - startPt.price) / startPt.price) * 100, isPartial: false };
+    }
+
+    // Rekomendacja młodsza niż 1 rok -> zwrot od daty rekomendacji do dziś
+    if (!Number.isFinite(latestPrice)) return { pct: null, isPartial: true };
+    return { pct: ((latestPrice - startPt.price) / startPt.price) * 100, isPartial: true };
+}
+
+function calcAnrLtmReturn(): number | null {
+    if (!rawPriceData || rawPriceData.length < 2) return null;
+    const latestQ = rawPriceData[rawPriceData.length - 1];
+    const latestPrice = Number(latestQ.adjClose ?? latestQ.close);
+    const targetMs = new Date(latestQ.date).getTime() - 365 * 86400000;
+    const oldPt = getAnrPriceOnOrBefore(targetMs);
+    if (!oldPt || oldPt.price <= 0 || !Number.isFinite(latestPrice)) return null;
+    return ((latestPrice - oldPt.price) / oldPt.price) * 100;
+}
+
+function buildAnrTimeSeries(data: any, range: typeof anrRange) {
+    if (!rawPriceData || rawPriceData.length === 0) {
+        return { labels: [], pctBuy: [], pctHold: [], pctSell: [], prices: [], targets: [], spreads: [] };
+    }
+
+    const latestQ = rawPriceData[rawPriceData.length - 1];
+    const latestMs = new Date(latestQ.date).getTime();
+
+    let minMs = 0;
+    if (range === '6M') minMs = latestMs - 183 * 86400000;
+    else if (range === '1Y') minMs = latestMs - 365 * 86400000;
+    else if (range === '2Y') minMs = latestMs - 730 * 86400000;
+    else if (range === '5Y') minMs = latestMs - 1826 * 86400000;
+
+    // Próbkowanie miesięczne (lub co 2 tyg. dla 6M) z notowań historycznych
+    const filteredQuotes = rawPriceData.filter((q: any) => new Date(q.date).getTime() >= minMs);
+    const sampled: { label: string; ms: number; price: number }[] = [];
+    const seenKeys = new Set<string>();
+
+    for (let i = 0; i < filteredQuotes.length; i++) {
+        const q = filteredQuotes[i];
+        const d = new Date(q.date);
+        const price = Number(q.close ?? q.adjClose);
+        if (!Number.isFinite(price)) continue;
+
+        const key = range === '6M'
+            ? `${d.getFullYear()}-${d.getMonth()}-${d.getDate() <= 15 ? '1' : '2'}`
+            : `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+
+        if (!seenKeys.has(key) || i === filteredQuotes.length - 1) {
+            seenKeys.add(key);
+            const lbl = d.toLocaleDateString('en-US', { month: 'short', year: '2-digit' });
+            sampled.push({ label: lbl, ms: d.getTime(), price });
+        }
+    }
+
+    // Posortowana rosnąco historia ocen domów maklerskich
+    const ascHistory = [...(data.history || [])]
+        .filter((h: any) => h?.dateIso && h?.firm)
+        .sort((a: any, b: any) => a.dateIso.localeCompare(b.dateIso));
+
+    const trendMap = new Map<string, any>();
+    for (const t of data.trend || []) {
+        trendMap.set(t.period, t);
+    }
+
+    const labels: string[] = [];
+    const pctBuy: (number | null)[] = [];
+    const pctHold: (number | null)[] = [];
+    const pctSell: (number | null)[] = [];
+    const prices: number[] = [];
+    const targets: (number | null)[] = [];
+    const spreads: (number | null)[] = [];
+
+    const STALE_WINDOW_MS = 540 * 86400000; // 18 mies. ważności pojedynczej rekomendacji
+    let lastKnownTarget: number | null = null;
+
+    sampled.forEach((pt, idx) => {
+        labels.push(pt.label);
+        prices.push(pt.price);
+
+        // Aktywne oceny per dom maklerski na moment pt.ms
+        const latestByFirm = new Map<string, any>();
+        for (const h of ascHistory) {
+            const hMs = new Date(h.dateIso).getTime();
+            if (hMs > pt.ms) break;
+            if (pt.ms - hMs <= STALE_WINDOW_MS) {
+                latestByFirm.set(h.firm.toLowerCase(), h);
+            }
+        }
+
+        let b = 0, hld = 0, s = 0;
+        const activeTargets: number[] = [];
+
+        latestByFirm.forEach((rec) => {
+            if (rec.bucket === 'buy') b++;
+            else if (rec.bucket === 'sell') s++;
+            else hld++;
+            if (rec.targetPrice != null && Number.isFinite(rec.targetPrice)) {
+                activeTargets.push(rec.targetPrice);
+            }
+        });
+
+        // Dla ostatnich 4 miesięcy używamy oficjalnego recommendationTrend z Yahoo (jeśli dostępny)
+        const monthsFromEnd = sampled.length - 1 - idx;
+        if (range !== '6M' && monthsFromEnd <= 3) {
+            const pKey = monthsFromEnd === 0 ? '0m' : `-${monthsFromEnd}m`;
+            const tr = trendMap.get(pKey);
+            if (tr) {
+                b = tr.strongBuy + tr.buy;
+                hld = tr.hold;
+                s = tr.sell + tr.strongSell;
+            }
+        }
+
+        const total = b + hld + s;
+        if (total > 0) {
+            pctBuy.push(Number(((b / total) * 100).toFixed(1)));
+            pctHold.push(Number(((hld / total) * 100).toFixed(1)));
+            pctSell.push(Number(((s / total) * 100).toFixed(1)));
+        } else {
+            pctBuy.push(null);
+            pctHold.push(null);
+            pctSell.push(null);
+        }
+
+        // Średnia cena docelowa 12M (ostatni punkt kotwiczymy do oficjalnego targetMean Yahoo)
+        let avgTgt: number | null = null;
+        if (idx === sampled.length - 1 && data.targetMean != null) {
+            avgTgt = Number(data.targetMean);
+        } else if (activeTargets.length > 0) {
+            avgTgt = activeTargets.reduce((acc, v) => acc + v, 0) / activeTargets.length;
+        } else if (lastKnownTarget != null) {
+            avgTgt = lastKnownTarget;
+        }
+
+        if (avgTgt != null) lastKnownTarget = avgTgt;
+
+        targets.push(avgTgt != null ? Number(avgTgt.toFixed(2)) : null);
+        spreads.push(avgTgt != null ? Number((avgTgt - pt.price).toFixed(2)) : null);
+    });
+
+    return { labels, pctBuy, pctHold, pctSell, prices, targets, spreads };
+}
+
+function renderAnrCharts(series: ReturnType<typeof buildAnrTimeSeries>, currency: string) {
+    if (anrMainChartInstance) {
+        anrMainChartInstance.destroy();
+        anrMainChartInstance = null;
+    }
+    if (anrSpreadChartInstance) {
+        anrSpreadChartInstance.destroy();
+        anrSpreadChartInstance = null;
+    }
+
+    const mainCtx = document.getElementById('anr-main-chart') as HTMLCanvasElement | null;
+    if (mainCtx && series.labels.length > 0) {
+        anrMainChartInstance = new Chart(mainCtx, {
+            type: 'bar',
+            data: {
+                labels: series.labels,
+                datasets: [
+                    {
+                        type: 'line',
+                        label: '12M Tgt Px',
+                        data: series.targets,
+                        borderColor: '#448AFF',
+                        backgroundColor: '#448AFF',
+                        borderWidth: 2,
+                        pointRadius: 0,
+                        tension: 0.15,
+                        spanGaps: true,
+                        yAxisID: 'yPrice',
+                        order: 1
+                    },
+                    {
+                        type: 'line',
+                        label: 'Price',
+                        data: series.prices,
+                        borderColor: '#00E676',
+                        backgroundColor: '#00E676',
+                        borderWidth: 2,
+                        pointRadius: 0,
+                        tension: 0.15,
+                        yAxisID: 'yPrice',
+                        order: 2
+                    },
+                    {
+                        type: 'bar',
+                        label: '%Buy',
+                        data: series.pctBuy,
+                        backgroundColor: 'rgba(60, 216, 89, 0.35)',
+                        borderWidth: 0,
+                        stack: 'recs',
+                        yAxisID: 'yPct',
+                        barPercentage: 0.96,
+                        categoryPercentage: 0.96,
+                        order: 3
+                    },
+                    {
+                        type: 'bar',
+                        label: '%Hold',
+                        data: series.pctHold,
+                        backgroundColor: 'rgba(255, 179, 0, 0.35)',
+                        borderWidth: 0,
+                        stack: 'recs',
+                        yAxisID: 'yPct',
+                        barPercentage: 0.96,
+                        categoryPercentage: 0.96,
+                        order: 3
+                    },
+                    {
+                        type: 'bar',
+                        label: '%Sell',
+                        data: series.pctSell,
+                        backgroundColor: 'rgba(255, 82, 82, 0.35)',
+                        borderWidth: 0,
+                        stack: 'recs',
+                        yAxisID: 'yPct',
+                        barPercentage: 0.96,
+                        categoryPercentage: 0.96,
+                        order: 3
+                    }
+                ]
+            },
+            options: {
+                responsive: true,
+                maintainAspectRatio: false,
+                interaction: { mode: 'index', intersect: false },
+                plugins: {
+                    legend: {
+                        display: true,
+                        position: 'top',
+                        labels: { usePointStyle: true, boxWidth: 8, color: 'var(--text-primary)' }
+                    },
+                    tooltip: {
+                        callbacks: {
+                            label: (ctx: any) => {
+                                const v = ctx.parsed.y;
+                                if (v == null) return null;
+                                if (ctx.dataset.yAxisID === 'yPct') return `${ctx.dataset.label}: ${v.toFixed(1)}%`;
+                                return `${ctx.dataset.label}: ${v.toFixed(2)} ${currency}`;
+                            }
+                        }
+                    }
+                },
+                scales: {
+                    x: {
+                        stacked: true,
+                        grid: { display: false },
+                        ticks: { maxTicksLimit: 10, color: 'var(--text-secondary)', font: { size: 11 } }
+                    },
+                    yPct: {
+                        stacked: true,
+                        position: 'left',
+                        min: 0,
+                        max: 100,
+                        grid: { color: 'rgba(150, 150, 150, 0.08)' },
+                        ticks: {
+                            color: 'var(--text-secondary)',
+                            font: { size: 11 },
+                            callback: (v: any) => `${v}%`
+                        }
+                    },
+                    yPrice: {
+                        position: 'right',
+                        grid: { drawOnChartArea: false },
+                        ticks: { color: 'var(--text-secondary)', font: { size: 11 } }
+                    }
+                }
+            }
+        });
+    }
+
+    const spreadCtx = document.getElementById('anr-spread-chart') as HTMLCanvasElement | null;
+    if (spreadCtx && series.labels.length > 0) {
+        anrSpreadChartInstance = new Chart(spreadCtx, {
+            type: 'line',
+            data: {
+                labels: series.labels,
+                datasets: [{
+                    label: 'Price Spread (Tgt - Px)',
+                    data: series.spreads,
+                    borderColor: '#448AFF',
+                    borderWidth: 1.5,
+                    pointRadius: 0,
+                    tension: 0.15,
+                    spanGaps: true,
+                    fill: {
+                        target: 'origin',
+                        above: 'rgba(60, 216, 89, 0.25)',
+                        below: 'rgba(255, 82, 82, 0.25)'
+                    }
+                }]
+            },
+            options: {
+                responsive: true,
+                maintainAspectRatio: false,
+                interaction: { mode: 'index', intersect: false },
+                plugins: {
+                    legend: { display: false },
+                    tooltip: {
+                        callbacks: {
+                            label: (ctx: any) => {
+                                const v = ctx.parsed.y;
+                                if (v == null) return null;
+                                const sign = v >= 0 ? '+' : '';
+                                return `Spread (Tgt - Px): ${sign}${v.toFixed(2)} ${currency}`;
+                            }
+                        }
+                    }
+                },
+                scales: {
+                    x: {
+                        grid: { display: false },
+                        ticks: { maxTicksLimit: 10, color: 'var(--text-secondary)', font: { size: 10 } }
+                    },
+                    y: {
+                        position: 'right',
+                        grid: { color: 'rgba(150, 150, 150, 0.1)' },
+                        ticks: { color: 'var(--text-secondary)', font: { size: 10 } }
+                    }
+                }
+            }
+        });
+    }
+}
+
+function renderAnrTab() {
+    const container = document.getElementById('anr-container');
+    if (!container) return;
+
+    if (!currentLoadedTicker) {
+        container.innerHTML = `
+            <div style="text-align: center; padding: 60px 20px; color: var(--text-secondary);">
+                Wybierz spółkę z watchlisty lub wyszukiwarki, aby wyświetlić rekomendacje analityków (ANR).
+            </div>`;
+        return;
+    }
+
+    if (!currentAnrData) {
+        container.innerHTML = `
+            <div style="text-align: center; padding: 60px 20px; color: var(--text-secondary);">
+                Brak danych rekomendacji analityków dla <strong>${currentLoadedTicker}</strong>.
+            </div>`;
+        return;
+    }
+
+    const d = currentAnrData;
+    const latestTrend = (d.trend || []).find((t: any) => t.period === '0m') || (d.trend || [])[0] || null;
+
+    // 1. Podsumowanie Buy / Hold / Sell + Bloomberg Consensus Rating (1.0 - 5.0, gdzie 5 = Buy)
+    const buys = latestTrend ? latestTrend.strongBuy + latestTrend.buy : 0;
+    const holds = latestTrend ? latestTrend.hold : 0;
+    const sells = latestTrend ? latestTrend.sell + latestTrend.strongSell : 0;
+    const totalTrend = buys + holds + sells;
+
+    const pctBuy = totalTrend > 0 ? (buys / totalTrend) * 100 : null;
+    const pctHold = totalTrend > 0 ? (holds / totalTrend) * 100 : null;
+    const pctSell = totalTrend > 0 ? (sells / totalTrend) * 100 : null;
+
+    let consensusBloomberg: number | null = null;
+    if (totalTrend > 0) {
+        consensusBloomberg = (buys * 5 + holds * 3 + sells * 1) / totalTrend;
+    } else if (d.recommendationMeanYahoo != null) {
+        consensusBloomberg = Math.max(1, Math.min(5, 6 - Number(d.recommendationMeanYahoo)));
+    }
+
+    const lastPrice = d.lastPrice ?? currentQuoteInfo?.price ?? null;
+    const targetMean = d.targetMean ?? null;
+    const returnPotential = (lastPrice && targetMean)
+        ? ((targetMean - lastPrice) / lastPrice) * 100
+        : null;
+    const ltmReturn = calcAnrLtmReturn();
+    const currentSpread = (lastPrice != null && targetMean != null) ? targetMean - lastPrice : null;
+
+    // 2. Filtrowanie tabeli (najnowsza ocena per dom maklerski vs pełna historia)
+    const allHistory: any[] = d.history || [];
+    const uniqueLatestList: any[] = [];
+    const seenFirms = new Set<string>();
+    for (const row of allHistory) {
+        const key = (row.firm || '').toLowerCase().trim();
+        if (!seenFirms.has(key)) {
+            seenFirms.add(key);
+            uniqueLatestList.push(row);
+        }
+    }
+
+    const baseList = anrFilterMode === 'latest_per_firm' ? uniqueLatestList : allHistory;
+    const filteredList = anrSearchFirm.trim()
+        ? baseList.filter(r => r.firm.toLowerCase().includes(anrSearchFirm.trim().toLowerCase()))
+        : baseList;
+
+    const firmsWithTarget = uniqueLatestList.filter(r => r.targetPrice != null).length;
+    const targetCountRatio = d.numberOfAnalysts
+        ? `${d.numberOfAnalysts}${totalTrend ? '/' + totalTrend : ''}`
+        : (firmsWithTarget > 0 ? `${firmsWithTarget}/${uniqueLatestList.length}` : '—');
+
+    const getGradeColor = (bucket: string) =>
+        bucket === 'buy' ? 'var(--green, #3CD859)' : bucket === 'sell' ? 'var(--red, #FF5252)' : '#FFB300';
+
+    const getActionBadge = (action: string) => {
+        const a = (action || '').toLowerCase();
+        if (a.includes('up')) return `<span style="background: rgba(60,216,89,0.16); color: #3CD859; padding: 2px 6px; border-radius: 4px; font-size: 10px; font-weight: 700;">UPGRADE</span>`;
+        if (a.includes('down')) return `<span style="background: rgba(255,82,82,0.16); color: #FF5252; padding: 2px 6px; border-radius: 4px; font-size: 10px; font-weight: 700;">DOWNGRADE</span>`;
+        if (a.includes('init')) return `<span style="background: rgba(68,138,255,0.16); color: #448AFF; padding: 2px 6px; border-radius: 4px; font-size: 10px; font-weight: 700;">INIT</span>`;
+        return `<span style="background: rgba(150,150,150,0.14); color: var(--text-secondary); padding: 2px 6px; border-radius: 4px; font-size: 10px; font-weight: 600;">${(action || 'MAIN').toUpperCase().slice(0, 6)}</span>`;
+    };
+
+    const rowsHtml = filteredList.length === 0
+        ? `<tr><td colspan="8" style="text-align: center; padding: 32px; color: var(--text-secondary);">Brak pojedynczych rekomendacji domów maklerskich dla tej spółki.</td></tr>`
+        : filteredList.slice(0, 80).map((r: any, idx: number) => {
+            const ret1y = calcAnr1YrReturn(r.dateIso);
+            const ret1yStr = ret1y.pct != null
+                ? `${ret1y.pct >= 0 ? '+' : ''}${ret1y.pct.toFixed(2)}%${ret1y.isPartial ? '*' : ''}`
+                : '—';
+            const ret1yColor = ret1y.pct == null
+                ? 'var(--text-secondary)'
+                : ret1y.pct >= 0 ? 'var(--green, #3CD859)' : 'var(--red, #FF5252)';
+
+            const impliedUpside = (r.targetPrice != null && lastPrice != null && lastPrice > 0)
+                ? ((r.targetPrice - lastPrice) / lastPrice) * 100
+                : null;
+            const upsideStr = impliedUpside != null
+                ? `${impliedUpside >= 0 ? '+' : ''}${impliedUpside.toFixed(1)}%`
+                : '—';
+            const upsideColor = impliedUpside == null
+                ? 'var(--text-secondary)'
+                : impliedUpside >= 0 ? 'var(--green, #3CD859)' : 'var(--red, #FF5252)';
+
+            const tgtStr = r.targetPrice != null
+                ? (r.priorTargetPrice != null && r.priorTargetPrice !== r.targetPrice
+                    ? `<span style="color: var(--text-secondary); font-size: 11px;">${r.priorTargetPrice.toFixed(0)} → </span><strong>${r.targetPrice.toFixed(2)}</strong>`
+                    : `<strong>${r.targetPrice.toFixed(2)}</strong>`)
+                : '—';
+
+            const gradeText = r.fromGrade && r.fromGrade !== r.toGrade
+                ? `<span style="color: var(--text-secondary); font-size: 11px;">${r.fromGrade} → </span><span style="color: ${getGradeColor(r.bucket)}; font-weight: 600;">${r.toGrade || '—'}</span>`
+                : `<span style="color: ${getGradeColor(r.bucket)}; font-weight: 600;">${r.toGrade || '—'}</span>`;
+
+            return `
+                <tr class="row-normal">
+                    <td style="text-align: right; color: var(--text-secondary); width: 34px;">${idx + 1})</td>
+                    <td style="text-align: left; font-weight: 600; color: var(--text-primary);">${r.firm}</td>
+                    <td style="text-align: left;">${getActionBadge(r.action)}</td>
+                    <td style="text-align: left;">${gradeText}</td>
+                    <td style="text-align: right; color: var(--text-primary); white-space: nowrap;">${tgtStr}</td>
+                    <td style="text-align: right; color: var(--text-secondary); white-space: nowrap;">${formatAnrDate(r.dateIso)}</td>
+                    <td style="text-align: right; color: ${ret1yColor}; font-weight: 600; white-space: nowrap;" title="${ret1y.isPartial ? 'Zwrot od daty rekomendacji do dziś (< 1 rok)' : 'Zwrot 12M od daty rekomendacji'}">${ret1yStr}</td>
+                    <td style="text-align: right; color: ${upsideColor}; white-space: nowrap;">${upsideStr}</td>
+                </tr>`;
+        }).join('');
+
+    const rangeButtons = (['6M', '1Y', '2Y', '5Y', 'MAX'] as const).map(r => `
+        <button class="toggle-btn anr-range-btn ${anrRange === r ? 'active' : ''}" data-range="${r}" style="font-size: 11px; padding: 4px 10px;">
+            ${r}
+        </button>
+    `).join('');
+
+    const todayStr = new Date().toLocaleDateString('pl-PL');
+
+    container.innerHTML = `
+        <div style="display: flex; flex-direction: column; gap: 18px;">
+            <!-- Nagłówek -->
+            <div style="display: flex; justify-content: space-between; align-items: baseline; flex-wrap: wrap; gap: 10px;">
+                <div>
+                    <h2 style="margin: 0; font-size: 18px; color: var(--text-primary);">
+                        Analyst Recommendations (ANR) · <span style="color: var(--text-secondary); font-weight: 500;">${d.name}</span>
+                    </h2>
+                </div>
+                <div style="font-size: 12px; color: var(--text-secondary);">
+                    As of <strong style="color: var(--text-primary);">${todayStr}</strong>
+                </div>
+            </div>
+
+            <!-- Górny panel 2-kolumnowy jak w Bloomberg ANR -->
+            <div style="display: grid; grid-template-columns: minmax(280px, 340px) minmax(0, 1fr); gap: 16px; align-items: stretch;">
+                <!-- LEWA KARTA: Konsensus i metryki cenowe -->
+                <div style="background: var(--bg-secondary); border: 1px solid var(--border-color); border-radius: 8px; padding: 16px; display: flex; flex-direction: column; gap: 10px; font-size: 13px;">
+                    <div style="display: flex; justify-content: space-between; align-items: center; padding-bottom: 8px; border-bottom: 1px solid var(--border-color);">
+                        <span style="color: var(--text-secondary); font-weight: 600;">Consensus Rating (1–5)</span>
+                        <span style="font-size: 18px; font-weight: 700; color: var(--text-primary);" title="Skala Bloomberga: 5.0 = Strong Buy, 3.0 = Hold, 1.0 = Sell">
+                            ${consensusBloomberg != null ? consensusBloomberg.toFixed(2) : '—'}
+                        </span>
+                    </div>
+
+                    <div style="display: grid; grid-template-columns: 1fr auto 42px; row-gap: 6px; column-gap: 12px; align-items: center;">
+                        <span style="color: var(--text-primary);">Buys</span>
+                        <span style="color: var(--green, #3CD859); font-weight: 600; text-align: right;">${pctBuy != null ? pctBuy.toFixed(1) + '%' : '—'}</span>
+                        <span style="color: var(--green, #3CD859); font-weight: 700; text-align: right;">${buys}</span>
+
+                        <span style="color: var(--text-primary);">Holds</span>
+                        <span style="color: #FFB300; font-weight: 600; text-align: right;">${pctHold != null ? pctHold.toFixed(1) + '%' : '—'}</span>
+                        <span style="color: #FFB300; font-weight: 700; text-align: right;">${holds}</span>
+
+                        <span style="color: var(--text-primary);">Sells</span>
+                        <span style="color: var(--red, #FF5252); font-weight: 600; text-align: right;">${pctSell != null ? pctSell.toFixed(1) + '%' : '—'}</span>
+                        <span style="color: var(--red, #FF5252); font-weight: 700; text-align: right;">${sells}</span>
+                    </div>
+
+                    <!-- Pasek rozkładu -->
+                    ${totalTrend > 0 ? `
+                    <div style="display: flex; height: 8px; border-radius: 4px; overflow: hidden; margin: 4px 0;">
+                        <div style="width: ${pctBuy}%; background: var(--green, #3CD859);"></div>
+                        <div style="width: ${pctHold}%; background: #FFB300;"></div>
+                        <div style="width: ${pctSell}%; background: var(--red, #FF5252);"></div>
+                    </div>` : ''}
+
+                    <div style="height: 1px; background: var(--border-color); margin: 4px 0;"></div>
+
+                    <div style="display: grid; grid-template-columns: 1fr auto; row-gap: 7px; column-gap: 10px;">
+                        <span style="color: var(--text-secondary);">12M Tgt Px <small style="opacity: 0.75;">(${targetCountRatio})</small></span>
+                        <span style="font-weight: 700; color: var(--text-primary); text-align: right;">
+                            ${targetMean != null ? targetMean.toFixed(2) : '—'}
+                        </span>
+
+                        ${(d.targetLow != null && d.targetHigh != null) ? `
+                        <span style="color: var(--text-secondary); font-size: 12px;">Target Range (Low – High)</span>
+                        <span style="color: var(--text-secondary); font-size: 12px; text-align: right;">
+                            ${d.targetLow.toFixed(2)} – ${d.targetHigh.toFixed(2)}
+                        </span>` : ''}
+
+                        <span style="color: var(--text-secondary);">Last Price</span>
+                        <span style="font-weight: 600; color: var(--text-primary); text-align: right;">
+                            ${lastPrice != null ? lastPrice.toFixed(2) : '—'}
+                        </span>
+
+                        <span style="color: var(--text-secondary);">Pricing Currency</span>
+                        <span style="color: var(--text-primary); text-align: right;">${d.currency || 'USD'}</span>
+
+                        <span style="color: var(--text-secondary);">Return Potential</span>
+                        <span style="font-weight: 700; text-align: right; color: ${returnPotential == null ? 'var(--text-secondary)' : returnPotential >= 0 ? 'var(--green, #3CD859)' : 'var(--red, #FF5252)'};">
+                            ${returnPotential != null ? (returnPotential >= 0 ? '+' : '') + returnPotential.toFixed(1) + '%' : '—'}
+                        </span>
+
+                        <span style="color: var(--text-secondary);">LTM Return</span>
+                        <span style="font-weight: 600; text-align: right; color: ${ltmReturn == null ? 'var(--text-secondary)' : ltmReturn >= 0 ? 'var(--green, #3CD859)' : 'var(--red, #FF5252)'};">
+                            ${ltmReturn != null ? (ltmReturn >= 0 ? '+' : '') + ltmReturn.toFixed(1) + '%' : '—'}
+                        </span>
+                    </div>
+                </div>
+
+                <!-- PRAWA KARTA: Wykres główny + sub-wykres Price Spread -->
+                <div style="background: var(--bg-secondary); border: 1px solid var(--border-color); border-radius: 8px; padding: 14px; display: flex; flex-direction: column; gap: 10px;">
+                    <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px;">
+                        <div style="display: flex; gap: 4px;">${rangeButtons}</div>
+                        <span style="font-size: 11px; color: var(--text-secondary);">
+                            %Buy / %Hold / %Sell (lewa oś) · Cena i 12M Target (prawa oś)
+                        </span>
+                    </div>
+
+                    <div style="height: 220px; width: 100%; position: relative;">
+                        <canvas id="anr-main-chart"></canvas>
+                    </div>
+
+                    <div style="border-top: 1px solid var(--border-color); padding-top: 8px;">
+                        <div style="font-size: 11px; color: var(--text-secondary); margin-bottom: 4px; display: flex; justify-content: space-between;">
+                            <span>Price Spread (Tgt - Px)</span>
+                            <strong style="color: ${currentSpread == null ? 'var(--text-secondary)' : currentSpread >= 0 ? 'var(--green, #3CD859)' : 'var(--red, #FF5252)'};">
+                                ${currentSpread != null ? (currentSpread >= 0 ? '+' : '') + currentSpread.toFixed(2) + ' ' + (d.currency || '') : '—'}
+                            </strong>
+                        </div>
+                        <div style="height: 85px; width: 100%; position: relative;">
+                            <canvas id="anr-spread-chart"></canvas>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- DOLNA SEKCJA: Tabela rekomendacji domów maklerskich -->
+            <div style="display: flex; flex-direction: column; gap: 10px;">
+                <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px;">
+                    <div style="font-size: 13px; color: var(--text-secondary);">
+                        Showing <strong style="color: var(--text-primary);">${Math.min(filteredList.length, 80)}</strong> of
+                        <strong style="color: var(--text-primary);">${baseList.length}</strong> sources
+                        <span style="font-size: 11px; opacity: 0.75; margin-left: 8px;">(* zwrot cząstkowy &lt; 1 rok)</span>
+                    </div>
+
+                    <div style="display: flex; gap: 8px; align-items: center; flex-wrap: wrap;">
+                        <input id="anr-firm-search" type="text" value="${anrSearchFirm}" placeholder="Filtruj firmę..."
+                            style="padding: 5px 10px; border-radius: 6px; border: 1px solid var(--border-color); background: var(--search-bg); color: var(--text-primary); font-size: 12px; outline: none; width: 170px;">
+                        <button class="toggle-btn anr-mode-btn ${anrFilterMode === 'latest_per_firm' ? 'active' : ''}" data-mode="latest_per_firm" style="font-size: 12px; padding: 5px 10px;">
+                            Najnowsze (1 / firma)
+                        </button>
+                        <button class="toggle-btn anr-mode-btn ${anrFilterMode === 'all' ? 'active' : ''}" data-mode="all" style="font-size: 12px; padding: 5px 10px;">
+                            Pełna historia
+                        </button>
+                    </div>
+                </div>
+
+                <div style="overflow-x: auto; border-radius: 8px; border: 1px solid var(--border-color);">
+                    <table class="tv-table" style="width: 100%; margin-bottom: 0;">
+                        <thead>
+                            <tr>
+                                <th style="text-align: right; width: 34px;">#</th>
+                                <th style="text-align: left;">Firm</th>
+                                <th style="text-align: left;">Action</th>
+                                <th style="text-align: left;">Recommendation</th>
+                                <th style="text-align: right;">Tgt Px</th>
+                                <th style="text-align: right;">Date</th>
+                                <th style="text-align: right;">1 Yr Rtn</th>
+                                <th style="text-align: right;">vs Last Px</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            ${rowsHtml}
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+        </div>
+    `;
+
+    // Rysowanie wykresów
+    const series = buildAnrTimeSeries(d, anrRange);
+    renderAnrCharts(series, d.currency || 'USD');
+
+    // Event listenery kontrolek
+    container.querySelectorAll('.anr-range-btn').forEach(btn => {
+        btn.addEventListener('click', (e) => {
+            anrRange = (e.currentTarget as HTMLElement).dataset.range as typeof anrRange;
+            renderAnrTab();
+        });
+    });
+
+    container.querySelectorAll('.anr-mode-btn').forEach(btn => {
+        btn.addEventListener('click', (e) => {
+            anrFilterMode = (e.currentTarget as HTMLElement).dataset.mode as typeof anrFilterMode;
+            renderAnrTab();
+        });
+    });
+
+    const searchInput = document.getElementById('anr-firm-search') as HTMLInputElement | null;
+    searchInput?.addEventListener('input', (e) => {
+        anrSearchFirm = (e.currentTarget as HTMLInputElement).value;
+        renderAnrTab();
+        const freshInput = document.getElementById('anr-firm-search') as HTMLInputElement | null;
+        if (freshInput) {
+            freshInput.focus();
+            freshInput.setSelectionRange(freshInput.value.length, freshInput.value.length);
+        }
+    });
+}
+
+
+// ==========================================
+// --- MODUŁ SECURITY OWNERSHIP (13F / F4) ---
+// ==========================================
+
+let currentOwnershipData: any = null;
+let ownershipLoadedTicker: string | null = null;
+let ownershipLoading = false;
+
+let ownershipSharePeriod: 'annual' | 'quarterly' = 'annual';
+let ownershipHoldersTab: 'institutions' | 'funds' = 'institutions';
+let ownershipInsiderMode: 'open_market' | 'all' = 'open_market';
+let ownershipHide10b51 = false;
+let ownershipInsiderSearch = '';
+
+let ownershipSharesChartInstance: any = null;
+let ownershipBuybackChartInstance: any = null;
+
+const OWNERSHIP_SBC_BUYBACK_METRICS: MetricDef[] = [
+    {
+        label: 'Buybacks',
+        tags: [
+            'PaymentsForRepurchaseOfCommonStock',
+            'StockRepurchasedAndRetiredDuringPeriodValue',
+            'PaymentsForRepurchaseOfEquity'
+        ],
+        style: 'normal'
+    },
+    {
+        label: 'SBC',
+        tags: [
+            'ShareBasedCompensation',
+            'AllocatedShareBasedCompensationExpense',
+            'EmployeeBenefitsAndShareBasedCompensation'
+        ],
+        style: 'normal'
+    }
+];
+
+async function loadAndRenderOwnershipTab(forceRefresh = false) {
+    if (!currentLoadedTicker) {
+        renderOwnershipTab();
+        return;
+    }
+
+    const tk = currentLoadedTicker.toUpperCase();
+    if (!forceRefresh && ownershipLoadedTicker === tk && currentOwnershipData) {
+        renderOwnershipTab();
+        return;
+    }
+
+    ownershipLoading = true;
+    renderOwnershipTab();
+
+    try {
+        const api = (window as any).electronAPI;
+        const res = api?.getSecurityOwnership
+            ? await api.getSecurityOwnership(tk)
+            : null;
+
+        if (currentLoadedTicker?.toUpperCase() === tk) {
+            currentOwnershipData = res;
+            ownershipLoadedTicker = tk;
+        }
+    } catch (err) {
+        console.error('Błąd ładowania Security Ownership:', err);
+        if (currentLoadedTicker?.toUpperCase() === tk) {
+            currentOwnershipData = null;
+        }
+    } finally {
+        ownershipLoading = false;
+        if (currentMainTab === 'ownership') {
+            renderOwnershipTab();
+        }
+    }
+}
+
+function formatSharesCount(val: number | null): string {
+    if (val == null || !Number.isFinite(val)) return '—';
+    const abs = Math.abs(val);
+    if (abs >= 1e9) return (val / 1e9).toFixed(2) + 'B';
+    if (abs >= 1e6) return (val / 1e6).toFixed(2) + 'M';
+    if (abs >= 1e3) return (val / 1e3).toFixed(1) + 'K';
+    return val.toLocaleString('en-US', { maximumFractionDigits: 0 });
+}
+
+function formatUsdCompact(val: number | null): string {
+    if (val == null || !Number.isFinite(val)) return '—';
+    const sign = val < 0 ? '-' : '';
+    const abs = Math.abs(val);
+    if (abs >= 1e12) return `${sign}$${(abs / 1e12).toFixed(2)}T`;
+    if (abs >= 1e9) return `${sign}$${(abs / 1e9).toFixed(2)}B`;
+    if (abs >= 1e6) return `${sign}$${(abs / 1e6).toFixed(2)}M`;
+    if (abs >= 1e3) return `${sign}$${(abs / 1e3).toFixed(1)}K`;
+    return `${sign}$${abs.toFixed(0)}`;
+}
+
+function buildShareCountAndBuybackSeries() {
+    if (!rawSecData) {
+        return {
+            shareLabels: [] as string[],
+            dilutedSharesM: [] as (number | null)[],
+            annualLabels: [] as string[],
+            buybacksM: [] as (number | null)[],
+            sbcM: [] as (number | null)[],
+            latestShares: null as number | null,
+            change1Y: null as number | null,
+            change5Y: null as number | null,
+            change10Y: null as number | null,
+            sum5YBuybacks: 0,
+            sum5YSbc: 0
+        };
+    }
+
+    // 1. Trend liczby akcji rozwodnionych (roczny lub kwartalny)
+    const rawCols = ownershipSharePeriod === 'annual' ? getAnnualColumns() : getQuarterlyColumns();
+    const incRows = processSecData(METRICS_MAP.income, rawCols, ownershipSharePeriod === 'quarterly');
+    const dilRow = incRows.find(r => r.label === 'Shares (Diluted)');
+    const basRow = incRows.find(r => r.label === 'Shares (Basic)');
+    const niRow = incRows.find(r => r.label === 'Net Income');
+    const epsRow = incRows.find(r => r.label === 'Diluted') ?? incRows.find(r => r.label === 'Basic');
+
+    const getSharesAt = (col: string): number | null => {
+        const d = dilRow?.values?.[col];
+        if (d != null && d > 0) return Number(d);
+        const b = basRow?.values?.[col];
+        if (b != null && b > 0) return Number(b);
+        const ni = niRow?.values?.[col];
+        const eps = epsRow?.values?.[col];
+        if (ni != null && eps != null && eps !== 0) return Math.abs(ni / eps);
+        return null;
+    };
+
+    const orderedCols = rawCols
+        .filter(c => parseInt(c.substring(0, 4), 10) >= 2009)
+        .reverse();
+
+    const shareLabels: string[] = [];
+    const dilutedSharesM: (number | null)[] = [];
+    for (const col of orderedCols) {
+        const sh = getSharesAt(col);
+        if (sh != null) {
+            shareLabels.push(col);
+            dilutedSharesM.push(Number((sh / 1e6).toFixed(2)));
+        }
+    }
+
+    // 2. Roczne KPI zmian liczby akcji + roczne Buybacks vs SBC
+    const aColsDesc = getAnnualColumns();
+    const aInc = processSecData(METRICS_MAP.income, aColsDesc, false);
+    const aFlow = processSecData(OWNERSHIP_SBC_BUYBACK_METRICS, aColsDesc, false);
+
+    const aDilRow = aInc.find(r => r.label === 'Shares (Diluted)');
+    const aBasRow = aInc.find(r => r.label === 'Shares (Basic)');
+    const buybackRow = aFlow.find(r => r.label === 'Buybacks');
+    const sbcRow = aFlow.find(r => r.label === 'SBC');
+
+    const annualValidShares: { year: number; shares: number }[] = [];
+    for (const col of aColsDesc) {
+        const s = aDilRow?.values?.[col] ?? aBasRow?.values?.[col];
+        if (s != null && s > 0) {
+            annualValidShares.push({ year: parseInt(col, 10), shares: Number(s) });
+        }
+    }
+
+    const latestA = annualValidShares[0] || null;
+    const findNYearsBack = (n: number) => {
+        if (!latestA) return null;
+        return annualValidShares.find(x => x.year <= latestA.year - n) || null;
+    };
+    const pctDiff = (curr: number | null, prev: number | null) =>
+        curr != null && prev != null && prev > 0 ? ((curr - prev) / prev) * 100 : null;
+
+    const y1 = findNYearsBack(1);
+    const y5 = findNYearsBack(5);
+    const y10 = findNYearsBack(10);
+
+    const aColsAsc = aColsDesc.filter(c => parseInt(c, 10) >= 2012).reverse();
+    const annualLabels: string[] = [];
+    const buybacksM: (number | null)[] = [];
+    const sbcM: (number | null)[] = [];
+
+    for (const col of aColsAsc) {
+        const bb = buybackRow?.values?.[col];
+        const sbc = sbcRow?.values?.[col];
+        if (bb != null || sbc != null) {
+            annualLabels.push(col);
+            buybacksM.push(bb != null ? Number((Math.abs(bb) / 1e6).toFixed(1)) : 0);
+            sbcM.push(sbc != null ? Number((Math.abs(sbc) / 1e6).toFixed(1)) : 0);
+        }
+    }
+
+    const sum5YBuybacks = buybacksM.slice(-5).reduce<number>((acc, v) => acc + (v ?? 0), 0);
+    const sum5YSbc = sbcM.slice(-5).reduce<number>((acc, v) => acc + (v ?? 0), 0);
+
+
+    return {
+        shareLabels,
+        dilutedSharesM,
+        annualLabels,
+        buybacksM,
+        sbcM,
+        latestShares: latestA?.shares ?? null,
+        change1Y: pctDiff(latestA?.shares ?? null, y1?.shares ?? null),
+        change5Y: pctDiff(latestA?.shares ?? null, y5?.shares ?? null),
+        change10Y: pctDiff(latestA?.shares ?? null, y10?.shares ?? null),
+        sum5YBuybacks,
+        sum5YSbc
+    };
+}
+
+function renderOwnershipCharts(sc: ReturnType<typeof buildShareCountAndBuybackSeries>) {
+    if (ownershipSharesChartInstance) {
+        ownershipSharesChartInstance.destroy();
+        ownershipSharesChartInstance = null;
+    }
+    if (ownershipBuybackChartInstance) {
+        ownershipBuybackChartInstance.destroy();
+        ownershipBuybackChartInstance = null;
+    }
+
+    const sharesCtx = document.getElementById('ownership-shares-chart') as HTMLCanvasElement | null;
+    if (sharesCtx && sc.shareLabels.length > 0) {
+        const isShrinking =
+            sc.dilutedSharesM.length >= 2 &&
+            (sc.dilutedSharesM[sc.dilutedSharesM.length - 1] ?? 0) <= (sc.dilutedSharesM[0] ?? 0);
+        const lineColor = isShrinking ? '#3CD859' : '#FF5252';
+
+        ownershipSharesChartInstance = new Chart(sharesCtx, {
+            type: 'line',
+            data: {
+                labels: sc.shareLabels,
+                datasets: [{
+                    label: 'Diluted Shares (M)',
+                    data: sc.dilutedSharesM,
+                    borderColor: lineColor,
+                    backgroundColor: isShrinking ? 'rgba(60, 216, 89, 0.14)' : 'rgba(255, 82, 82, 0.14)',
+                    borderWidth: 2,
+                    pointRadius: ownershipSharePeriod === 'annual' ? 3 : 0,
+                    fill: true,
+                    tension: 0.2
+                }]
+            },
+            options: {
+                responsive: true,
+                maintainAspectRatio: false,
+                interaction: { mode: 'index', intersect: false },
+                plugins: {
+                    legend: { display: false },
+                    tooltip: {
+                        callbacks: {
+                            label: (ctx: any) => `Akcje rozwodnione: ${Number(ctx.parsed.y).toLocaleString('en-US', { maximumFractionDigits: 2 })} M`
+                        }
+                    }
+                },
+                scales: {
+                    x: { grid: { display: false }, ticks: { maxTicksLimit: 10, color: 'var(--text-secondary)', font: { size: 11 } } },
+                    y: {
+                        grid: { color: 'rgba(150, 150, 150, 0.1)' },
+                        ticks: {
+                            color: 'var(--text-secondary)',
+                            font: { size: 11 },
+                            callback: (v: any) => `${v}M`
+                        }
+                    }
+                }
+            }
+        });
+    }
+
+    const bbCtx = document.getElementById('ownership-buyback-sbc-chart') as HTMLCanvasElement | null;
+    if (bbCtx && sc.annualLabels.length > 0) {
+        ownershipBuybackChartInstance = new Chart(bbCtx, {
+            type: 'bar',
+            data: {
+                labels: sc.annualLabels,
+                datasets: [
+                    {
+                        label: 'Share Buybacks ($M)',
+                        data: sc.buybacksM,
+                        backgroundColor: 'rgba(60, 216, 89, 0.78)',
+                        borderRadius: 3
+                    },
+                    {
+                        label: 'Stock-Based Comp ($M)',
+                        data: sc.sbcM,
+                        backgroundColor: 'rgba(255, 82, 82, 0.78)',
+                        borderRadius: 3
+                    }
+                ]
+            },
+            options: {
+                responsive: true,
+                maintainAspectRatio: false,
+                interaction: { mode: 'index', intersect: false },
+                plugins: {
+                    legend: {
+                        display: true,
+                        position: 'top',
+                        labels: { usePointStyle: true, boxWidth: 8, color: 'var(--text-primary)', font: { size: 11 } }
+                    },
+                    tooltip: {
+                        callbacks: {
+                            label: (ctx: any) => `${ctx.dataset.label}: $${Number(ctx.parsed.y).toLocaleString('en-US', { maximumFractionDigits: 1 })}M`
+                        }
+                    }
+                },
+                scales: {
+                    x: { grid: { display: false }, ticks: { color: 'var(--text-secondary)', font: { size: 11 } } },
+                    y: {
+                        grid: { color: 'rgba(150, 150, 150, 0.1)' },
+                        ticks: {
+                            color: 'var(--text-secondary)',
+                            font: { size: 11 },
+                            callback: (v: any) => `$${v}M`
+                        }
+                    }
+                }
+            }
+        });
+    }
+}
+
+function getForm4CodeBadge(code: string, adCode: string): string {
+    if (code === 'P') {
+        return `<span style="background: rgba(60,216,89,0.18); color: #3CD859; padding: 2px 7px; border-radius: 4px; font-size: 10px; font-weight: 700;">BUY (P)</span>`;
+    }
+    if (code === 'S') {
+        return `<span style="background: rgba(255,82,82,0.18); color: #FF5252; padding: 2px 7px; border-radius: 4px; font-size: 10px; font-weight: 700;">SELL (S)</span>`;
+    }
+    const labels: Record<string, string> = {
+        M: 'OPTION (M)',
+        A: 'AWARD (A)',
+        F: 'TAX (F)',
+        G: 'GIFT (G)',
+        C: 'CONV (C)',
+        J: 'OTHER (J)'
+    };
+    const lbl = labels[code] || `${code} (${adCode || '?'})`;
+    return `<span style="background: rgba(150,150,150,0.16); color: var(--text-secondary); padding: 2px 7px; border-radius: 4px; font-size: 10px; font-weight: 600;">${lbl}</span>`;
+}
+
+function renderOwnershipTab() {
+    const container = document.getElementById('ownership-container');
+    if (!container) return;
+
+    if (!currentLoadedTicker) {
+        container.innerHTML = `
+            <div style="text-align: center; padding: 60px 20px; color: var(--text-secondary);">
+                Wybierz spółkę z watchlisty lub wyszukiwarki, aby zobaczyć strukturę akcjonariatu, Short Interest i transakcje insiderów (SEC Form 4).
+            </div>`;
+        return;
+    }
+
+    if (ownershipLoading) {
+        container.innerHTML = `
+            <div style="text-align: center; padding: 60px 20px; color: var(--text-secondary);">
+                <i class="fa-solid fa-circle-notch fa-spin" style="margin-right: 8px;"></i>
+                Pobieranie SEC Form 4, akcjonariatu 13F i Short Interest dla <strong>${currentLoadedTicker}</strong>...
+            </div>`;
+        return;
+    }
+
+    const d = currentOwnershipData;
+    const sc = buildShareCountAndBuybackSeries();
+
+    // --- Werdykt Buybacks vs SBC ---
+    let dilutionBadge = `<span style="background: rgba(150,150,150,0.16); color: var(--text-secondary); padding: 3px 8px; border-radius: 4px; font-size: 11px; font-weight: 700;">BRAK DANYCH SEC</span>`;
+    if (sc.change5Y != null) {
+        if (sc.change5Y <= -3) {
+            dilutionBadge = `<span style="background: rgba(60,216,89,0.18); color: #3CD859; padding: 3px 8px; border-radius: 4px; font-size: 11px; font-weight: 700;">NET BUYBACK (CANNIBAL)</span>`;
+        } else if (sc.change5Y >= 3) {
+            dilutionBadge = `<span style="background: rgba(255,82,82,0.18); color: #FF5252; padding: 3px 8px; border-radius: 4px; font-size: 11px; font-weight: 700;">ROZWODNIENIE (DILUTER)</span>`;
+        } else {
+            dilutionBadge = `<span style="background: rgba(255,179,0,0.18); color: #FFB300; padding: 3px 8px; border-radius: 4px; font-size: 11px; font-weight: 700;">NEUTRALNY (OFFSET SBC)</span>`;
+        }
+    }
+
+    const fmtShareDelta = (v: number | null) => {
+        if (v == null) return '<span style="color: var(--text-secondary);">—</span>';
+        const color = v <= 0 ? 'var(--green, #3CD859)' : 'var(--red, #FF5252)';
+        const sign = v > 0 ? '+' : '';
+        return `<span style="color: ${color}; font-weight: 700;">${sign}${v.toFixed(1)}%</span>`;
+    };
+
+    // --- Sekcja 13F + Short Interest ---
+    const mh = d?.majorHolders || {};
+    const si = d?.shortInterest || {};
+    const instPct = mh.institutionsPct ?? null;
+    const insPct = mh.insidersPct ?? null;
+    const otherPct = instPct != null || insPct != null
+        ? Math.max(0, 100 - (instPct ?? 0) - (insPct ?? 0))
+        : null;
+
+    const holdersList: any[] = ownershipHoldersTab === 'institutions'
+        ? (d?.institutions || [])
+        : (d?.funds || []);
+
+    const holdersRowsHtml = holdersList.length === 0
+        ? `<tr><td colspan="6" style="text-align: center; padding: 28px; color: var(--text-secondary);">Brak danych o akcjonariuszach dla tej spółki.</td></tr>`
+        : holdersList.map((h: any, idx: number) => {
+            const chgColor = h.pctChange == null
+                ? 'var(--text-secondary)'
+                : h.pctChange >= 0 ? 'var(--green, #3CD859)' : 'var(--red, #FF5252)';
+            const chgStr = h.pctChange != null ? `${h.pctChange >= 0 ? '+' : ''}${h.pctChange.toFixed(2)}%` : '—';
+            const dateStr = h.reportDate ? new Date(h.reportDate).toLocaleDateString('pl-PL') : '—';
+
+            return `
+                <tr class="row-normal">
+                    <td style="text-align: right; color: var(--text-secondary); width: 32px;">${idx + 1}.</td>
+                    <td style="text-align: left; font-weight: 600; color: var(--text-primary);">${h.organization}</td>
+                    <td style="text-align: right; font-weight: 700; color: #448AFF;">${h.pctHeld != null ? h.pctHeld.toFixed(2) + '%' : '—'}</td>
+                    <td style="text-align: right; color: var(--text-primary);">${formatSharesCount(h.position)}</td>
+                    <td style="text-align: right; color: var(--text-primary);">${formatUsdCompact(h.value)}</td>
+                    <td style="text-align: right; color: ${chgColor}; font-weight: 600;">${chgStr}</td>
+                    <td style="text-align: right; color: var(--text-secondary);">${dateStr}</td>
+                </tr>`;
+        }).join('');
+
+    // --- Sekcja SEC Form 4 (Insider Trading) ---
+    const allInsiders: any[] = d?.insiders || [];
+    const openMarketNon10b51 = allInsiders.filter(t => (t.code === 'P' || t.code === 'S') && !t.is10b51);
+    const openBuysVal = openMarketNon10b51.filter(t => t.code === 'P').reduce((a, t) => a + (t.value ?? 0), 0);
+    const openSellsVal = openMarketNon10b51.filter(t => t.code === 'S').reduce((a, t) => a + (t.value ?? 0), 0);
+
+    let filteredInsiders = allInsiders.filter(t => {
+        if (ownershipInsiderMode === 'open_market' && t.code !== 'P' && t.code !== 'S') return false;
+        if (ownershipHide10b51 && t.is10b51) return false;
+        if (ownershipInsiderSearch.trim()) {
+            const q = ownershipInsiderSearch.trim().toLowerCase();
+            if (!t.ownerName.toLowerCase().includes(q) && !t.role.toLowerCase().includes(q)) return false;
+        }
+        return true;
+    });
+
+    const insiderRowsHtml = filteredInsiders.length === 0
+        ? `<tr><td colspan="9" style="text-align: center; padding: 32px; color: var(--text-secondary);">Brak transakcji Form 4 spełniających wybrane filtry (dla spółek spoza USA SEC nie publikuje Form 4).</td></tr>`
+        : filteredInsiders.slice(0, 60).map((t: any) => {
+            const planBadge = t.is10b51
+                ? `<span style="background: rgba(179,136,255,0.18); color: #B388FF; padding: 2px 6px; border-radius: 4px; font-size: 10px; font-weight: 700;" title="Automatyczny plan sprzedaży/zakupu SEC Rule 10b5-1">10b5-1</span>`
+                : `<span style="background: rgba(68,138,255,0.14); color: #448AFF; padding: 2px 6px; border-radius: 4px; font-size: 10px; font-weight: 600;" title="Transakcja uznaniowa (brak deklaracji 10b5-1)">Open / Discretionary</span>`;
+
+            const valColor = t.code === 'P' ? 'var(--green, #3CD859)' : t.code === 'S' ? 'var(--red, #FF5252)' : 'var(--text-primary)';
+
+            return `
+                <tr class="row-normal">
+                    <td style="text-align: left; white-space: nowrap; color: var(--text-secondary);">${t.date}</td>
+                    <td style="text-align: left;">
+                        <div style="font-weight: 600; color: var(--text-primary);">${t.ownerName}</div>
+                        <div style="font-size: 11px; color: var(--text-secondary);">${t.role}</div>
+                    </td>
+                    <td style="text-align: left; white-space: nowrap;">${getForm4CodeBadge(t.code, t.adCode)}</td>
+                    <td style="text-align: left; white-space: nowrap;">${planBadge}</td>
+                    <td style="text-align: right; color: var(--text-primary); font-weight: 600;">${formatSharesCount(t.shares)}</td>
+                    <td style="text-align: right; color: var(--text-secondary);">${t.avgPrice != null ? '$' + t.avgPrice.toFixed(2) : '—'}</td>
+                    <td style="text-align: right; color: ${valColor}; font-weight: 700;">${formatUsdCompact(t.value)}</td>
+                    <td style="text-align: right; color: var(--text-secondary);">${formatSharesCount(t.sharesAfter)}</td>
+                    <td style="text-align: right;">
+                        <a href="${t.filingUrl}" target="_blank" style="color: #448AFF; text-decoration: none; font-size: 12px;" title="Otwórz raport Form 4 w SEC EDGAR">
+                            <i class="fa-solid fa-arrow-up-right-from-square"></i>
+                        </a>
+                    </td>
+                </tr>`;
+        }).join('');
+
+    const shortRatioColor =
+        si.shortRatio == null ? 'var(--text-primary)' : si.shortRatio >= 5 ? '#FF5252' : si.shortRatio >= 3 ? '#FFB300' : 'var(--text-primary)';
+    const shortPctColor =
+        si.shortPercentOfFloat == null ? 'var(--text-primary)' : si.shortPercentOfFloat >= 10 ? '#FF5252' : si.shortPercentOfFloat >= 5 ? '#FFB300' : 'var(--text-primary)';
+
+    container.innerHTML = `
+        <div style="display: flex; flex-direction: column; gap: 22px;">
+            <!-- Nagłówek -->
+            <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px;">
+                <div>
+                    <h2 style="margin: 0; font-size: 18px; color: var(--text-primary);">
+                        Security Ownership · <span style="color: var(--text-secondary); font-weight: 500;">${d?.name || currentLoadedTicker}</span>
+                    </h2>
+                    <div style="font-size: 12px; color: var(--text-secondary); margin-top: 2px;">
+                        SEC Form 4 (Insider Trading) · Struktura 13F i Short Interest · Trend liczby akcji (Buybacks vs SBC)
+                    </div>
+                </div>
+                <button id="own-refresh-btn" class="toggle-btn" style="font-size: 12px; padding: 6px 12px;">
+                    <i class="fa-solid fa-rotate-right" style="margin-right: 6px;"></i>Odśwież
+                </button>
+            </div>
+
+            <!-- ========================================================== -->
+            <!-- SEKCJA 1: BUYBACKS & SHARE COUNT TREND                     -->
+            <!-- ========================================================== -->
+            <div style="background: var(--bg-secondary); border: 1px solid var(--border-color); border-radius: 8px; padding: 16px; display: flex; flex-direction: column; gap: 14px;">
+                <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px;">
+                    <div style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap;">
+                        <h3 style="margin: 0; font-size: 15px; color: var(--text-primary);">Buybacks &amp; Share Count Trend (Diluted)</h3>
+                        ${dilutionBadge}
+                    </div>
+                    <div style="display: flex; gap: 4px;">
+                        <button class="toggle-btn own-share-period-btn ${ownershipSharePeriod === 'annual' ? 'active' : ''}" data-period="annual" style="font-size: 11px; padding: 4px 10px;">Annual</button>
+                        <button class="toggle-btn own-share-period-btn ${ownershipSharePeriod === 'quarterly' ? 'active' : ''}" data-period="quarterly" style="font-size: 11px; padding: 4px 10px;">Quarterly</button>
+                    </div>
+                </div>
+
+                <!-- KPI liczby akcji i Buybacks vs SBC -->
+                <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px;">
+                    <div style="border: 1px solid var(--border-color); border-radius: 6px; padding: 10px;">
+                        <div style="font-size: 11px; color: var(--text-secondary);">Diluted Shares</div>
+                        <div style="font-size: 16px; font-weight: 700; color: var(--text-primary); margin-top: 3px;">${formatSharesCount(sc.latestShares)}</div>
+                    </div>
+                    <div style="border: 1px solid var(--border-color); border-radius: 6px; padding: 10px;">
+                        <div style="font-size: 11px; color: var(--text-secondary);">Zmiana 1Y / 5Y / 10Y</div>
+                        <div style="font-size: 13px; margin-top: 5px;">
+                            ${fmtShareDelta(sc.change1Y)} · ${fmtShareDelta(sc.change5Y)} · ${fmtShareDelta(sc.change10Y)}
+                        </div>
+                    </div>
+                    <div style="border: 1px solid var(--border-color); border-radius: 6px; padding: 10px;">
+                        <div style="font-size: 11px; color: var(--text-secondary);">Buybacks (5Y suma)</div>
+                        <div style="font-size: 16px; font-weight: 700; color: var(--green, #3CD859); margin-top: 3px;">${formatUsdCompact(sc.sum5YBuybacks * 1e6)}</div>
+                    </div>
+                    <div style="border: 1px solid var(--border-color); border-radius: 6px; padding: 10px;">
+                        <div style="font-size: 11px; color: var(--text-secondary);">SBC (5Y suma)</div>
+                        <div style="font-size: 16px; font-weight: 700; color: var(--red, #FF5252); margin-top: 3px;">${formatUsdCompact(sc.sum5YSbc * 1e6)}</div>
+                    </div>
+                    <div style="border: 1px solid var(--border-color); border-radius: 6px; padding: 10px;">
+                        <div style="font-size: 11px; color: var(--text-secondary);">Net Buyback (5Y − SBC)</div>
+                        <div style="font-size: 16px; font-weight: 700; color: ${sc.sum5YBuybacks - sc.sum5YSbc >= 0 ? 'var(--green, #3CD859)' : 'var(--red, #FF5252)'}; margin-top: 3px;">
+                            ${formatUsdCompact((sc.sum5YBuybacks - sc.sum5YSbc) * 1e6)}
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Dwa wykresy obok siebie -->
+                <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 16px;">
+                    <div>
+                        <div style="font-size: 12px; color: var(--text-secondary); margin-bottom: 6px;">Liczba akcji rozwodnionych (w mln, skorygowana o splity)</div>
+                        <div style="height: 230px; width: 100%; position: relative;">
+                            <canvas id="ownership-shares-chart"></canvas>
+                        </div>
+                    </div>
+                    <div>
+                        <div style="font-size: 12px; color: var(--text-secondary); margin-bottom: 6px;">Skup akcji (Buybacks) vs Stock-Based Compensation (rocznie, $M)</div>
+                        <div style="height: 230px; width: 100%; position: relative;">
+                            <canvas id="ownership-buyback-sbc-chart"></canvas>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- ========================================================== -->
+            <!-- SEKCJA 2: STRUKTURA AKCJONARIATU (13F) + SHORT INTEREST    -->
+            <!-- ========================================================== -->
+            <div style="display: flex; flex-direction: column; gap: 12px;">
+                <h3 style="margin: 0; font-size: 15px; color: var(--text-primary);">Struktura akcjonariatu (13F) &amp; Short Interest</h3>
+
+                <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(175px, 1fr)); gap: 10px;">
+                    <div style="background: var(--bg-secondary); border: 1px solid var(--border-color); border-radius: 8px; padding: 12px;">
+                        <div style="font-size: 11px; color: var(--text-secondary); text-transform: uppercase;">Instytucje (13F)</div>
+                        <div style="font-size: 18px; font-weight: 700; color: #448AFF; margin-top: 4px;">
+                            ${instPct != null ? instPct.toFixed(2) + '%' : '—'}
+                        </div>
+                        <div style="font-size: 11px; color: var(--text-secondary); margin-top: 2px;">
+                            ${mh.institutionsCount != null ? `${Number(mh.institutionsCount).toLocaleString('en-US')} instytucji` : '—'}
+                        </div>
+                    </div>
+
+                    <div style="background: var(--bg-secondary); border: 1px solid var(--border-color); border-radius: 8px; padding: 12px;">
+                        <div style="font-size: 11px; color: var(--text-secondary); text-transform: uppercase;">Insiderzy</div>
+                        <div style="font-size: 18px; font-weight: 700; color: #00E676; margin-top: 4px;">
+                            ${insPct != null ? insPct.toFixed(2) + '%' : '—'}
+                        </div>
+                        <div style="font-size: 11px; color: var(--text-secondary); margin-top: 2px;">
+                            Pozostali / Retail: ${otherPct != null ? otherPct.toFixed(1) + '%' : '—'}
+                        </div>
+                    </div>
+
+                    <div style="background: var(--bg-secondary); border: 1px solid var(--border-color); border-radius: 8px; padding: 12px;">
+                        <div style="font-size: 11px; color: var(--text-secondary); text-transform: uppercase;">Short % of Float</div>
+                        <div style="font-size: 18px; font-weight: 700; color: ${shortPctColor}; margin-top: 4px;">
+                            ${si.shortPercentOfFloat != null ? si.shortPercentOfFloat.toFixed(2) + '%' : '—'}
+                        </div>
+                        <div style="font-size: 11px; color: var(--text-secondary); margin-top: 2px;">
+                            Akcje na krótko: ${formatSharesCount(si.sharesShort)}
+                        </div>
+                    </div>
+
+                    <div style="background: var(--bg-secondary); border: 1px solid var(--border-color); border-radius: 8px; padding: 12px;">
+                        <div style="font-size: 11px; color: var(--text-secondary); text-transform: uppercase;">Days to Cover</div>
+                        <div style="font-size: 18px; font-weight: 700; color: ${shortRatioColor}; margin-top: 4px;">
+                            ${si.shortRatio != null ? si.shortRatio.toFixed(2) + ' dni' : '—'}
+                        </div>
+                        <div style="font-size: 11px; color: var(--text-secondary); margin-top: 2px;">
+                            Zmiana MoM: ${si.shortChangeMomPct != null ? `${si.shortChangeMomPct >= 0 ? '+' : ''}${si.shortChangeMomPct.toFixed(1)}%` : '—'}
+                        </div>
+                    </div>
+                </div>
+
+                ${(instPct != null || insPct != null) ? `
+                <div style="background: var(--bg-secondary); border: 1px solid var(--border-color); border-radius: 8px; padding: 10px 14px;">
+                    <div style="display: flex; height: 10px; border-radius: 5px; overflow: hidden; margin-bottom: 8px;">
+                        <div style="width: ${Math.min(100, instPct ?? 0)}%; background: #448AFF;" title="Instytucje"></div>
+                        <div style="width: ${Math.min(100, insPct ?? 0)}%; background: #00E676;" title="Insiderzy"></div>
+                        <div style="width: ${Math.max(0, otherPct ?? 0)}%; background: rgba(150,150,150,0.35);" title="Pozostali"></div>
+                    </div>
+                    <div style="display: flex; gap: 16px; font-size: 11px; color: var(--text-secondary); flex-wrap: wrap;">
+                        <span><strong style="color: #448AFF;">●</strong> Instytucje: ${instPct != null ? instPct.toFixed(1) + '%' : '—'}</span>
+                        <span><strong style="color: #00E676;">●</strong> Insiderzy: ${insPct != null ? insPct.toFixed(1) + '%' : '—'}</span>
+                        <span><strong style="color: var(--text-secondary);">●</strong> Pozostali / Float: ${otherPct != null ? otherPct.toFixed(1) + '%' : '—'}</span>
+                    </div>
+                </div>` : ''}
+
+                <div style="display: flex; gap: 6px; align-items: center;">
+                    <button class="toggle-btn own-holders-tab-btn ${ownershipHoldersTab === 'institutions' ? 'active' : ''}" data-htab="institutions" style="font-size: 12px; padding: 5px 12px;">
+                        Top Instytucje (13F)
+                    </button>
+                    <button class="toggle-btn own-holders-tab-btn ${ownershipHoldersTab === 'funds' ? 'active' : ''}" data-htab="funds" style="font-size: 12px; padding: 5px 12px;">
+                        Top Fundusze / ETF
+                    </button>
+                </div>
+
+                <div style="overflow-x: auto; border-radius: 8px; border: 1px solid var(--border-color);">
+                    <table class="tv-table" style="width: 100%; margin-bottom: 0;">
+                        <thead>
+                            <tr>
+                                <th style="text-align: right; width: 32px;">#</th>
+                                <th style="text-align: left;">Akcjonariusz</th>
+                                <th style="text-align: right;">Udział (%)</th>
+                                <th style="text-align: right;">Liczba akcji</th>
+                                <th style="text-align: right;">Wartość</th>
+                                <th style="text-align: right;">Zmiana</th>
+                                <th style="text-align: right;">Raport 13F</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            ${holdersRowsHtml}
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+
+            <!-- ========================================================== -->
+            <!-- SEKCJA 3: INSIDER TRADING (SEC FORM 4)                     -->
+            <!-- ========================================================== -->
+            <div style="display: flex; flex-direction: column; gap: 12px;">
+                <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px;">
+                    <div>
+                        <h3 style="margin: 0; font-size: 15px; color: var(--text-primary);">Insider Trading (SEC Form 4)</h3>
+                        <div style="font-size: 12px; color: var(--text-secondary); margin-top: 2px;">
+                            Otwarte zakupy (bez 10b5-1): <strong style="color: var(--green, #3CD859);">${formatUsdCompact(openBuysVal)}</strong> ·
+                            Otwarte sprzedaże (bez 10b5-1): <strong style="color: var(--red, #FF5252);">${formatUsdCompact(openSellsVal)}</strong>
+                        </div>
+                    </div>
+
+                    <div style="display: flex; gap: 8px; align-items: center; flex-wrap: wrap;">
+                        <input id="own-insider-search" type="text" value="${ownershipInsiderSearch}" placeholder="Szukaj (np. CEO, nazwisko)..."
+                            style="padding: 5px 10px; border-radius: 6px; border: 1px solid var(--border-color); background: var(--search-bg); color: var(--text-primary); font-size: 12px; outline: none; width: 185px;">
+                        <button class="toggle-btn own-insider-mode-btn ${ownershipInsiderMode === 'open_market' ? 'active' : ''}" data-imode="open_market" style="font-size: 12px; padding: 5px 10px;">
+                            Open Market (P / S)
+                        </button>
+                        <button class="toggle-btn own-insider-mode-btn ${ownershipInsiderMode === 'all' ? 'active' : ''}" data-imode="all" style="font-size: 12px; padding: 5px 10px;">
+                            Wszystkie (w tym opcje/SBC)
+                        </button>
+                        <label style="display: flex; align-items: center; gap: 5px; font-size: 12px; color: var(--text-primary); cursor: pointer;">
+                            <input type="checkbox" id="own-hide-10b51" ${ownershipHide10b51 ? 'checked' : ''}>
+                            Ukryj 10b5-1
+                        </label>
+                    </div>
+                </div>
+
+                <div style="overflow-x: auto; border-radius: 8px; border: 1px solid var(--border-color);">
+                    <table class="tv-table" style="width: 100%; margin-bottom: 0;">
+                        <thead>
+                            <tr>
+                                <th style="text-align: left;">Data</th>
+                                <th style="text-align: left;">Insider / Funkcja</th>
+                                <th style="text-align: left;">Transakcja</th>
+                                <th style="text-align: left;">Tryb / Plan</th>
+                                <th style="text-align: right;">Akcje</th>
+                                <th style="text-align: right;">Śr. cena</th>
+                                <th style="text-align: right;">Wartość</th>
+                                <th style="text-align: right;">Po transakcji</th>
+                                <th style="text-align: right;">SEC</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            ${insiderRowsHtml}
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+        </div>
+    `;
+
+    // Rysowanie wykresów Share Count + Buybacks vs SBC
+    renderOwnershipCharts(sc);
+
+    // Event listenery
+    document.getElementById('own-refresh-btn')?.addEventListener('click', () => {
+        loadAndRenderOwnershipTab(true);
+    });
+
+    container.querySelectorAll('.own-share-period-btn').forEach(btn => {
+        btn.addEventListener('click', (e) => {
+            ownershipSharePeriod = (e.currentTarget as HTMLElement).dataset.period as 'annual' | 'quarterly';
+            renderOwnershipTab();
+        });
+    });
+
+    container.querySelectorAll('.own-holders-tab-btn').forEach(btn => {
+        btn.addEventListener('click', (e) => {
+            ownershipHoldersTab = (e.currentTarget as HTMLElement).dataset.htab as 'institutions' | 'funds';
+            renderOwnershipTab();
+        });
+    });
+
+    container.querySelectorAll('.own-insider-mode-btn').forEach(btn => {
+        btn.addEventListener('click', (e) => {
+            ownershipInsiderMode = (e.currentTarget as HTMLElement).dataset.imode as 'open_market' | 'all';
+            renderOwnershipTab();
+        });
+    });
+
+    document.getElementById('own-hide-10b51')?.addEventListener('change', (e) => {
+        ownershipHide10b51 = (e.currentTarget as HTMLInputElement).checked;
+        renderOwnershipTab();
+    });
+
+    const searchInput = document.getElementById('own-insider-search') as HTMLInputElement | null;
+    searchInput?.addEventListener('input', (e) => {
+        ownershipInsiderSearch = (e.currentTarget as HTMLInputElement).value;
+        renderOwnershipTab();
+        const fresh = document.getElementById('own-insider-search') as HTMLInputElement | null;
+        if (fresh) {
+            fresh.focus();
+            fresh.setSelectionRange(fresh.value.length, fresh.value.length);
+        }
+    });
+}
+
+
+// ==========================================
+// --- COMPANY DOCUMENT SEARCH (SEC) ---
+// ==========================================
+
+type FilingCategory = 'ALL' | '10-K' | '10-Q' | '8-K' | 'PROXY' | 'INSIDER' | 'OTHER';
+
+let currentFilingsData: any = null;
+let filingsLoadedTicker: string | null = null;
+let filingsLoading = false;
+
+let filingsCategory: FilingCategory = 'ALL';
+let filingsYearFilter = 'ALL';
+let filingsSearchQuery = '';
+let filingsDisplayLimit = 100;
+
+async function loadAndRenderFilingsTab(forceRefresh = false) {
+    if (!currentLoadedTicker) {
+        renderFilingsTab();
+        return;
+    }
+
+    const tk = currentLoadedTicker.toUpperCase();
+    if (!forceRefresh && filingsLoadedTicker === tk && currentFilingsData) {
+        renderFilingsTab();
+        return;
+    }
+
+    filingsLoading = true;
+    filingsDisplayLimit = 100;
+    renderFilingsTab();
+
+    try {
+        const api = (window as any).electronAPI;
+        const res = api?.getSecFilings ? await api.getSecFilings(tk) : null;
+        if (currentLoadedTicker?.toUpperCase() === tk) {
+            currentFilingsData = res;
+            filingsLoadedTicker = tk;
+        }
+    } catch (err) {
+        console.error('Błąd ładowania SEC Documents:', err);
+        if (currentLoadedTicker?.toUpperCase() === tk) {
+            currentFilingsData = null;
+        }
+    } finally {
+        filingsLoading = false;
+        if (currentMainTab === 'filings') {
+            renderFilingsTab();
+        }
+    }
+}
+
+function classifySecForm(form: string): Exclude<FilingCategory, 'ALL'> {
+    const f = (form || '').toUpperCase().trim();
+    if (/^(10-K|20-F|40-F)/.test(f)) return '10-K';
+    if (/^(10-Q|6-K)/.test(f)) return '10-Q';
+    if (/^8-K/.test(f)) return '8-K';
+    if (/^(DEF 14A|DEFA14A|PRE 14A|DEF 14C)/.test(f)) return 'PROXY';
+    if (/^(3|4|5)(\/A)?$/.test(f)) return 'INSIDER';
+    return 'OTHER';
+}
+
+function getFormBadgeHtml(form: string): string {
+    const cat = classifySecForm(form);
+    const styles: Record<Exclude<FilingCategory, 'ALL'>, { bg: string; fg: string }> = {
+        '10-K':    { bg: 'rgba(41, 98, 255, 0.20)',  fg: '#448AFF' },
+        '10-Q':    { bg: 'rgba(0, 176, 255, 0.18)',  fg: '#00B0FF' },
+        '8-K':     { bg: 'rgba(255, 179, 0, 0.20)',  fg: '#FFB300' },
+        'PROXY':   { bg: 'rgba(179, 136, 255, 0.20)', fg: '#B388FF' },
+        'INSIDER': { bg: 'rgba(60, 216, 89, 0.18)',  fg: '#3CD859' },
+        'OTHER':   { bg: 'rgba(150, 150, 150, 0.16)', fg: 'var(--text-secondary)' }
+    };
+    const st = styles[cat];
+    return `<span style="background: ${st.bg}; color: ${st.fg}; padding: 2px 8px; border-radius: 4px; font-size: 11px; font-weight: 700; white-space: nowrap;">${form}</span>`;
+}
+
+function formatFileSize(bytes: number | null): string {
+    if (bytes == null || !Number.isFinite(bytes) || bytes <= 0) return '—';
+    if (bytes >= 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+    return `${Math.max(1, Math.round(bytes / 1024))} KB`;
+}
+
+function renderFilingsTab() {
+    const container = document.getElementById('filings-container');
+    if (!container) return;
+
+    if (!currentLoadedTicker) {
+        container.innerHTML = `
+            <div style="text-align: center; padding: 60px 20px; color: var(--text-secondary);">
+                Wybierz spółkę z watchlisty lub wyszukiwarki, aby przeszukać jej raporty SEC EDGAR.
+            </div>`;
+        return;
+    }
+
+    if (filingsLoading) {
+        container.innerHTML = `
+            <div style="text-align: center; padding: 60px 20px; color: var(--text-secondary);">
+                <i class="fa-solid fa-circle-notch fa-spin" style="margin-right: 8px;"></i>
+                Pobieranie listy dokumentów SEC EDGAR dla <strong>${currentLoadedTicker}</strong>...
+            </div>`;
+        return;
+    }
+
+    const d = currentFilingsData;
+    const allFilings: any[] = Array.isArray(d?.filings) ? d.filings : [];
+
+    // Zliczanie kategorii do plakietek na przyciskach
+    const counts: Record<FilingCategory, number> = {
+        ALL: allFilings.length,
+        '10-K': 0,
+        '10-Q': 0,
+        '8-K': 0,
+        PROXY: 0,
+        INSIDER: 0,
+        OTHER: 0
+    };
+    const yearsSet = new Set<string>();
+
+    for (const f of allFilings) {
+        counts[classifySecForm(f.form)]++;
+        if (f.filingDate && f.filingDate.length >= 4) {
+            yearsSet.add(f.filingDate.slice(0, 4));
+        }
+    }
+
+    const availableYears = Array.from(yearsSet).sort((a, b) => b.localeCompare(a));
+
+    // Filtrowanie
+    const q = filingsSearchQuery.trim().toLowerCase();
+    const filtered = allFilings.filter(f => {
+        if (filingsCategory !== 'ALL' && classifySecForm(f.form) !== filingsCategory) return false;
+        if (filingsYearFilter !== 'ALL' && !(f.filingDate || '').startsWith(filingsYearFilter)) return false;
+        if (q) {
+            const haystack = `${f.form} ${f.filingDate} ${f.reportDate} ${f.description} ${(f.items || []).join(' ')} ${f.accessionNumber}`.toLowerCase();
+            if (!haystack.includes(q)) return false;
+        }
+        return true;
+    });
+
+    const visibleRows = filtered.slice(0, filingsDisplayLimit);
+
+    const filterDefs: { id: FilingCategory; label: string }[] = [
+        { id: 'ALL',     label: `Wszystkie (${counts.ALL})` },
+        { id: '10-K',    label: `10-K (${counts['10-K']})` },
+        { id: '10-Q',    label: `10-Q (${counts['10-Q']})` },
+        { id: '8-K',     label: `8-K (${counts['8-K']})` },
+        { id: 'PROXY',   label: `DEF 14A (${counts.PROXY})` },
+        { id: 'INSIDER', label: `Form 4 (${counts.INSIDER})` },
+        { id: 'OTHER',   label: `Inne (${counts.OTHER})` }
+    ];
+
+    const filterPillsHtml = filterDefs.map(fd => `
+        <button class="toggle-btn sec-doc-cat-btn ${filingsCategory === fd.id ? 'active' : ''}" data-cat="${fd.id}" style="font-size: 12px; padding: 5px 10px;">
+            ${fd.label}
+        </button>
+    `).join('');
+
+    const yearOptionsHtml = [
+        `<option value="ALL" ${filingsYearFilter === 'ALL' ? 'selected' : ''}>Wszystkie lata</option>`,
+        ...availableYears.map(y => `<option value="${y}" ${filingsYearFilter === y ? 'selected' : ''}>${y}</option>`)
+    ].join('');
+
+    let tbodyHtml = '';
+    if (d?.error) {
+        tbodyHtml = `
+            <tr>
+                <td colspan="6" style="text-align: center; padding: 36px; color: var(--red, #FF5252);">
+                    ${d.error}
+                </td>
+            </tr>`;
+    } else if (visibleRows.length === 0) {
+        tbodyHtml = `
+            <tr>
+                <td colspan="6" style="text-align: center; padding: 42px; color: var(--text-secondary);">
+                    ${allFilings.length === 0
+                        ? 'Brak zgłoszeń w SEC EDGAR dla tej spółki (spółki spoza USA nie raportują do SEC).'
+                        : 'Brak dokumentów pasujących do wybranych filtrów.'}
+                </td>
+            </tr>`;
+    } else {
+        tbodyHtml = visibleRows.map(f => {
+            const itemsText = Array.isArray(f.items) && f.items.length > 0
+                ? f.items.join(' · ')
+                : (f.description || '—');
+
+            return `
+                <tr class="row-normal sec-doc-row" data-direct-url="${f.directUrl}" style="cursor: pointer;" title="Kliknij, aby otworzyć raport ${f.form} bezpośrednio">
+                    <td style="text-align: left; white-space: nowrap; color: var(--text-primary); font-weight: 500;">
+                        ${f.filingDate || '—'}
+                    </td>
+                    <td style="text-align: left; white-space: nowrap; color: var(--text-secondary);">
+                        ${f.reportDate || '—'}
+                    </td>
+                    <td style="text-align: left; white-space: nowrap;">
+                        ${getFormBadgeHtml(f.form)}
+                    </td>
+                    <td style="text-align: left; color: var(--text-primary); max-width: 420px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;" title="${itemsText.replace(/"/g, '&quot;')}">
+                        ${itemsText}
+                    </td>
+                    <td style="text-align: right; white-space: nowrap; color: var(--text-secondary); font-size: 12px;">
+                        ${formatFileSize(f.size)}
+                    </td>
+                    <td style="text-align: right; white-space: nowrap;">
+                        <a href="${f.indexUrl}" target="_blank" class="sec-doc-index-link" style="color: var(--text-secondary); text-decoration: none; font-size: 12px; padding: 4px 6px;" title="Otwórz indeks raportu i wszystkie załączniki (Exhibits)">
+                            <i class="fa-solid fa-paperclip"></i>
+                        </a>
+                    </td>
+                </tr>`;
+        }).join('');
+    }
+
+    const loadMoreHtml = filtered.length > filingsDisplayLimit
+        ? `<div style="text-align: center; padding: 12px;">
+               <button id="sec-doc-load-more" class="toggle-btn" style="font-size: 12px; padding: 6px 16px;">
+                   Pokaż więcej (wyświetlono ${visibleRows.length} z ${filtered.length})
+               </button>
+           </div>`
+        : '';
+
+    container.innerHTML = `
+        <div style="display: flex; flex-direction: column; gap: 16px;">
+            <!-- Nagłówek -->
+            <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px;">
+                <div>
+                    <h2 style="margin: 0; font-size: 18px; color: var(--text-primary);">
+                        Company Document Search · <span style="color: var(--text-secondary); font-weight: 500;">${d?.companyName || currentLoadedTicker}</span>
+                    </h2>
+                    <div style="font-size: 12px; color: var(--text-secondary); margin-top: 2px;">
+                        ${d?.cik ? `CIK ${d.cik}` : 'Brak CIK w SEC'}${d?.sicDescription ? ` · ${d.sicDescription}` : ''} · Kliknij wiersz, aby otworzyć raport bezpośrednio
+                    </div>
+                </div>
+                <button id="sec-doc-refresh-btn" class="toggle-btn" style="font-size: 12px; padding: 6px 12px;">
+                    <i class="fa-solid fa-rotate-right" style="margin-right: 6px;"></i>Odśwież
+                </button>
+            </div>
+
+            <!-- Pasek filtrów -->
+            <div style="display: flex; flex-direction: column; gap: 10px; background: var(--bg-secondary); border: 1px solid var(--border-color); border-radius: 8px; padding: 12px;">
+                <div style="display: flex; gap: 6px; flex-wrap: wrap;">
+                    ${filterPillsHtml}
+                </div>
+
+                <div style="display: flex; gap: 10px; align-items: center; flex-wrap: wrap;">
+                    <input id="sec-doc-search" type="text" value="${filingsSearchQuery}" placeholder="Szukaj (np. 10-K, 8-K, Earnings, S-8, 2025)..."
+                        style="flex: 1; min-width: 220px; padding: 6px 10px; border-radius: 6px; border: 1px solid var(--border-color); background: var(--search-bg); color: var(--text-primary); font-size: 12px; outline: none;">
+                    <select id="sec-doc-year" style="padding: 6px 10px; border-radius: 6px; border: 1px solid var(--border-color); background: var(--search-bg); color: var(--text-primary); font-size: 12px; outline: none;">
+                        ${yearOptionsHtml}
+                    </select>
+                    <span style="font-size: 12px; color: var(--text-secondary);">
+                        Znaleziono: <strong style="color: var(--text-primary);">${filtered.length}</strong>
+                    </span>
+                </div>
+            </div>
+
+            <!-- Tabela dokumentów -->
+            <div style="overflow-x: auto; border-radius: 8px; border: 1px solid var(--border-color);">
+                <table class="tv-table" style="width: 100%; margin-bottom: 0;">
+                    <thead>
+                        <tr>
+                            <th style="text-align: left; width: 110px;">Data złożenia</th>
+                            <th style="text-align: left; width: 110px;">Okres</th>
+                            <th style="text-align: left; width: 100px;">Formularz</th>
+                            <th style="text-align: left;">Opis / Zakres (8-K)</th>
+                            <th style="text-align: right; width: 85px;">Rozmiar</th>
+                            <th style="text-align: right; width: 55px;" title="Indeks załączników">Index</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        ${tbodyHtml}
+                    </tbody>
+                </table>
+                ${loadMoreHtml}
+            </div>
+        </div>
+    `;
+
+    // Kliknięcie wiersza -> bezpośrednie otwarcie dokumentu
+    container.querySelectorAll('.sec-doc-row').forEach(row => {
+        row.addEventListener('click', (e) => {
+            const url = (e.currentTarget as HTMLElement).dataset.directUrl;
+            if (url) window.open(url, '_blank');
+        });
+    });
+
+    // Kliknięcie w ikonę załączników nie otwiera jednocześnie głównego dokumentu
+    container.querySelectorAll('.sec-doc-index-link').forEach(link => {
+        link.addEventListener('click', (e) => e.stopPropagation());
+    });
+
+    // Filtry i kontrolki
+    container.querySelectorAll('.sec-doc-cat-btn').forEach(btn => {
+        btn.addEventListener('click', (e) => {
+            filingsCategory = (e.currentTarget as HTMLElement).dataset.cat as FilingCategory;
+            filingsDisplayLimit = 100;
+            renderFilingsTab();
+        });
+    });
+
+    document.getElementById('sec-doc-year')?.addEventListener('change', (e) => {
+        filingsYearFilter = (e.currentTarget as HTMLSelectElement).value;
+        filingsDisplayLimit = 100;
+        renderFilingsTab();
+    });
+
+    document.getElementById('sec-doc-refresh-btn')?.addEventListener('click', () => {
+        loadAndRenderFilingsTab(true);
+    });
+
+    document.getElementById('sec-doc-load-more')?.addEventListener('click', () => {
+        filingsDisplayLimit += 100;
+        renderFilingsTab();
+    });
+
+    const searchInput = document.getElementById('sec-doc-search') as HTMLInputElement | null;
+    searchInput?.addEventListener('input', (e) => {
+        filingsSearchQuery = (e.currentTarget as HTMLInputElement).value;
+        filingsDisplayLimit = 100;
+        renderFilingsTab();
+        const fresh = document.getElementById('sec-doc-search') as HTMLInputElement | null;
+        if (fresh) {
+            fresh.focus();
+            fresh.setSelectionRange(fresh.value.length, fresh.value.length);
+        }
+    });
+}
+
+
+// ==========================================
+// --- MODUŁ SUPPLY CHAIN ANALYSIS (SPLC) ---
+// ==========================================
+
+// ==========================================
+// --- MODUŁ SUPPLY CHAIN ANALYSIS (SPLC) ---
+// ==========================================
+
+interface SplcManualEntry {
+    id: string;
+    role: 'supplier' | 'customer';
+    name: string;
+    ticker: string | null;
+    exposurePct: number | null;
+    exposureNote: string;
+    criticality: 'high' | 'medium' | 'low';
+}
+
+interface SplcManualStore {
+    [ticker: string]: {
+        entries: SplcManualEntry[];
+        hiddenKeys: string[];
+    };
+}
+
+interface SplcUiLlmConfig {
+    provider: 'none' | 'local_llama' | 'gemini' | 'ollama' | 'openai';
+    localModelId?: 'gemma-3-4b' | 'llama-3.2-3b';
+    apiKey: string;
+    model: string;
+    baseUrl: string;
+}
+
+const SPLC_MANUAL_STORAGE_KEY = 'mySupplyChainManualData';
+const SPLC_LLM_CONFIG_KEY = 'mySupplyChainLlmConfig';
+
+let currentSupplyChainData: any = null;
+let supplyChainLoadedTicker: string | null = null;
+let supplyChainLoading = false;
+let supplyChainTrail: string[] = [];
+let splcManualQuotesCache: Record<string, any> = {};
+
+let splcShowAddModal = false;
+let splcAddDefaultRole: 'supplier' | 'customer' = 'supplier';
+let splcShowSettingsModal = false;
+
+let splcLlamaStatus = {
+    downloaded: false,
+    ramLoaded: false,
+    downloading: false,
+    progressPct: 0,
+    message: ''
+};
+let splcProgressListenerBound = false;
+
+function bindSplcLlamaProgressOnce() {
+    if (splcProgressListenerBound) return;
+    const api = (window as any).electronAPI;
+    if (!api?.onLocalLlamaProgress) return;
+    splcProgressListenerBound = true;
+
+    api.onLocalLlamaProgress((st: any) => {
+        splcLlamaStatus = {
+            downloaded: Boolean(st?.downloaded),
+            ramLoaded: Boolean(st?.ramLoaded),
+            downloading: st?.stage === 'downloading',
+            progressPct: Number(st?.progressPct || 0),
+            message: String(st?.message || '')
+        };
+
+        // Odświeżamy sam pasek statusu w locie (bez pełnego przerysowywania DOM w trakcie pisania)
+        const liveBanner = document.getElementById('splc-llama-live-status');
+        if (liveBanner) {
+            liveBanner.textContent = splcLlamaStatus.message;
+        }
+        const progBar = document.getElementById('splc-llama-prog-bar') as HTMLElement | null;
+        if (progBar) {
+            progBar.style.width = `${splcLlamaStatus.progressPct}%`;
+        }
+        if (st?.stage === 'ready' || st?.stage === 'unloaded' || st?.stage === 'error') {
+            if (currentMainTab === 'supplychain' && !supplyChainLoading) {
+                renderSupplyChainTab();
+            }
+        }
+    });
+}
+
+async function refreshLocalLlamaStatus() {
+    bindSplcLlamaProgressOnce();
+    const api = (window as any).electronAPI;
+    if (!api?.getLocalLlamaStatus) return;
+    try {
+        const cfg = loadSplcLlmConfig();
+        const st = await api.getLocalLlamaStatus(cfg.localModelId || 'gemma-3-4b');
+        if (st) {
+            splcLlamaStatus.downloaded = Boolean(st.downloaded);
+            splcLlamaStatus.ramLoaded = Boolean(st.ramLoaded);
+            splcLlamaStatus.downloading = Boolean(st.downloading);
+            splcLlamaStatus.progressPct = Number(st.progressPct || 0);
+        }
+    } catch {}
+}
+
+
+function escapeSplcHtml(str: string): string {
+    return String(str || '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;');
+}
+
+function loadSplcManualStore(): SplcManualStore {
+    try {
+        const raw = localStorage.getItem(SPLC_MANUAL_STORAGE_KEY);
+        return raw ? JSON.parse(raw) : {};
+    } catch {
+        return {};
+    }
+}
+
+function saveSplcManualStore(store: SplcManualStore) {
+    localStorage.setItem(SPLC_MANUAL_STORAGE_KEY, JSON.stringify(store));
+}
+
+function getManualBucket(ticker: string) {
+    const store = loadSplcManualStore();
+    const tk = ticker.toUpperCase();
+    return store[tk] || { entries: [], hiddenKeys: [] };
+}
+
+function loadSplcLlmConfig(): SplcUiLlmConfig {
+    try {
+        const raw = localStorage.getItem(SPLC_LLM_CONFIG_KEY);
+        if (raw) {
+            const parsed = JSON.parse(raw);
+            if (!parsed.localModelId) parsed.localModelId = 'gemma-3-4b';
+            return parsed;
+        }
+    } catch {}
+    return {
+        provider: 'local_llama',
+        localModelId: 'gemma-3-4b',
+        apiKey: '',
+        model: 'gemini-2.5-flash',
+        baseUrl: 'http://' + '127.0.0.1:11434'
+    };
+}
+
+function saveSplcLlmConfig(cfg: SplcUiLlmConfig) {
+    localStorage.setItem(SPLC_LLM_CONFIG_KEY, JSON.stringify(cfg));
+}
+
+function makeSplcNodeKey(role: 'supplier' | 'customer', name: string, ticker: string | null): string {
+    return `${role}::${(ticker || name).toLowerCase().trim()}`;
+}
+
+async function hydrateManualQuotes(ticker: string) {
+    const bucket = getManualBucket(ticker);
+    const missing = bucket.entries
+        .map(e => e.ticker)
+        .filter((t): t is string => Boolean(t && !splcManualQuotesCache[t.toUpperCase()]));
+
+    if (missing.length === 0) return;
+
+    try {
+        const api = (window as any).electronAPI;
+        if (api?.getSupplyChainQuotes) {
+            const quotes = await api.getSupplyChainQuotes(missing);
+            splcManualQuotesCache = { ...splcManualQuotesCache, ...(quotes || {}) };
+        }
+    } catch (err) {
+        console.warn('Błąd pobierania notowań dla ręcznych wpisów SPLC:', err);
+    }
+}
+
+async function loadAndRenderSupplyChainTab(forceRefresh = false) {
+    await refreshLocalLlamaStatus();
+
+    if (!currentLoadedTicker) {
+        renderSupplyChainTab();
+        return;
+    }
+
+    const tk = currentLoadedTicker.toUpperCase();
+    if (supplyChainTrail.length === 0 || supplyChainTrail[supplyChainTrail.length - 1] !== tk) {
+        if (!supplyChainTrail.includes(tk)) {
+            supplyChainTrail = [...supplyChainTrail.slice(-5), tk];
+        }
+    }
+
+    if (!forceRefresh && supplyChainLoadedTicker === tk && currentSupplyChainData) {
+        await hydrateManualQuotes(tk);
+        renderSupplyChainTab();
+        return;
+    }
+
+    supplyChainLoading = true;
+    renderSupplyChainTab();
+
+    try {
+        const api = (window as any).electronAPI;
+        const llmConfig = loadSplcLlmConfig();
+
+        const [res] = await Promise.all([
+            api?.getSupplyChain
+                ? api.getSupplyChain({ ticker: tk, llmConfig, forceRefresh })
+                : Promise.resolve(null),
+            hydrateManualQuotes(tk)
+        ]);
+
+        if (currentLoadedTicker?.toUpperCase() === tk) {
+            currentSupplyChainData = res;
+            supplyChainLoadedTicker = tk;
+        }
+    } catch (err) {
+        console.error('Błąd ładowania Supply Chain:', err);
+    } finally {
+        supplyChainLoading = false;
+        await refreshLocalLlamaStatus();
+        if (currentMainTab === 'supplychain') {
+            renderSupplyChainTab();
+        }
+    }
+}
+
+function getCentralCompanySecFinancials() {
+    if (!rawSecData) return null;
+    const aCols = getAnnualColumns();
+    const inc = processSecData(METRICS_MAP.income, aCols, false);
+    const cf = processSecData(METRICS_MAP.cashflow, aCols, false);
+
+    const revRow = inc.find(r => r.label === 'Revenue');
+    const cogsRow = inc.find(r => r.label === 'Cost of Goods Sold');
+    const gpRow = inc.find(r => r.label === 'Gross Profit');
+    const capexRow = cf.find(r => r.label === 'Capital Expenditure');
+
+    const latestCol = aCols.find(c => revRow?.values?.[c] != null);
+    if (!latestCol) return null;
+
+    const revenue = revRow?.values?.[latestCol] ?? null;
+    const cogs = cogsRow?.values?.[latestCol] ?? null;
+    const gp = gpRow?.values?.[latestCol] ?? null;
+    const capex = capexRow?.values?.[latestCol] ?? null;
+    const grossMargin = revenue && gp != null ? (gp / revenue) * 100 : null;
+
+    return { year: latestCol, revenue, cogs, grossMargin, capex: capex != null ? Math.abs(capex) : null };
+}
+
+function drillDownSupplyChain(targetTicker: string) {
+    if (!targetTicker) return;
+    const tk = targetTicker.toUpperCase();
+    const idx = supplyChainTrail.indexOf(tk);
+    if (idx !== -1) {
+        supplyChainTrail = supplyChainTrail.slice(0, idx + 1);
+    } else {
+        supplyChainTrail = [...supplyChainTrail.slice(-5), tk];
+    }
+    loadSecData(tk);
+}
+
+(window as any).drillDownSupplyChain = drillDownSupplyChain;
+
+function renderSplcNodeCard(node: any, role: 'supplier' | 'customer', centralTicker: string) {
+    const isManual = node.sourceType === 'MANUAL';
+    const nodeKey = makeSplcNodeKey(role, node.name, node.ticker);
+
+    const chg = node.changePercent;
+    const chgColor = chg == null ? 'var(--text-secondary)' : chg >= 0 ? 'var(--green, #3CD859)' : 'var(--red, #FF5252)';
+    const chgStr = chg != null ? `${chg >= 0 ? '+' : ''}${chg.toFixed(2)}%` : '';
+
+    const critColor =
+        node.criticality === 'high' ? '#FF5252' : node.criticality === 'low' ? 'var(--text-secondary)' : '#FFB300';
+
+    const srcBadge =
+        node.sourceType === 'MANUAL'
+            ? `<span style="background: rgba(179,136,255,0.2); color: #B388FF; padding: 1px 6px; border-radius: 3px; font-size: 10px; font-weight: 700;">MANUAL</span>`
+            : node.sourceType === 'REVERSE-10K'
+            ? `<span style="background: rgba(0,176,255,0.18); color: #00B0FF; padding: 1px 6px; border-radius: 3px; font-size: 10px; font-weight: 700;">REV 10-K</span>`
+            : node.sourceType === 'WEB'
+            ? `<span style="background: rgba(60,216,89,0.18); color: #3CD859; padding: 1px 6px; border-radius: 3px; font-size: 10px; font-weight: 700;">WEB</span>`
+            : `<span style="background: rgba(41,98,255,0.18); color: #448AFF; padding: 1px 6px; border-radius: 3px; font-size: 10px; font-weight: 700;">10-K</span>`;
+
+
+    const exposureBadge =
+        node.exposurePct != null
+            ? `<span style="background: rgba(255,179,0,0.18); color: #FFB300; padding: 2px 7px; border-radius: 4px; font-size: 11px; font-weight: 700;">${node.exposurePct.toFixed(1)}%</span>`
+            : '';
+
+    // Spółki z giełd azjatyckich bez danych SEC (np. .KS) nie uruchamiają pełnego loadSecData, jeśli nie ma ich w Yahoo/SEC, albo normalnie pozwalają przejść
+    const tickerChip = node.ticker
+        ? `<button onclick="window.drillDownSupplyChain('${escapeSplcHtml(node.ticker)}')" title="Przejdź do analizy ${escapeSplcHtml(node.ticker)}"
+              style="background: var(--search-bg); border: 1px solid var(--border-color); color: #448AFF; font-weight: 700; font-size: 12px; padding: 2px 7px; border-radius: 4px; cursor: pointer;">
+              ${escapeSplcHtml(node.ticker)} <i class="fa-solid fa-arrow-right" style="font-size: 9px; margin-left: 2px;"></i>
+           </button>`
+        : `<span style="font-size: 10px; color: var(--text-secondary); border: 1px dashed var(--border-color); padding: 2px 6px; border-radius: 4px;">PRIVATE</span>`;
+
+    const removeBtn = isManual
+        ? `<button class="splc-del-manual-btn" data-id="${escapeSplcHtml(node.id)}" title="Usuń ręczny wpis"
+              style="background: none; border: none; color: var(--text-secondary); cursor: pointer; padding: 2px 4px; font-size: 11px;">
+              <i class="fa-solid fa-trash"></i>
+           </button>`
+        : `<button class="splc-hide-ai-btn" data-node-key="${escapeSplcHtml(nodeKey)}" title="Ukryj tę relację dla ${escapeSplcHtml(centralTicker)}"
+              style="background: none; border: none; color: var(--text-secondary); cursor: pointer; padding: 2px 4px; font-size: 11px; opacity: 0.65;">
+              <i class="fa-solid fa-eye-slash"></i>
+           </button>`;
+
+    return `
+        <div style="background: var(--bg-secondary); border: 1px solid var(--border-color); border-left: 3px solid ${critColor}; border-radius: 7px; padding: 11px 12px; display: flex; flex-direction: column; gap: 7px;">
+            <div style="display: flex; justify-content: space-between; align-items: flex-start; gap: 8px;">
+                <div style="display: flex; align-items: center; gap: 7px; flex-wrap: wrap;">
+                    ${tickerChip}
+                    <span style="font-weight: 600; font-size: 13px; color: var(--text-primary);">${escapeSplcHtml(node.name)}</span>
+                </div>
+                <div style="display: flex; align-items: center; gap: 6px; flex-shrink: 0;">
+                    ${exposureBadge}
+                    ${srcBadge}
+                    ${removeBtn}
+                </div>
+            </div>
+
+            ${node.price != null ? `
+            <div style="display: flex; gap: 12px; font-size: 11px; color: var(--text-secondary); flex-wrap: wrap;">
+                <span>Cena: <strong style="color: var(--text-primary);">${node.price.toFixed(2)} ${escapeSplcHtml(node.currency || 'USD')}</strong> <span style="color: ${chgColor}; font-weight: 600;">${chgStr}</span></span>
+                <span>MCap: <strong style="color: var(--text-primary);">${formatLargeNumber(node.marketCap)}</strong></span>
+                ${node.pe != null ? `<span>P/E: <strong style="color: var(--text-primary);">${node.pe.toFixed(1)}</strong></span>` : ''}
+            </div>` : ''}
+
+            ${node.exposureNote ? `<div style="font-size: 12px; color: var(--text-primary); line-height: 1.35;">${escapeSplcHtml(node.exposureNote)}</div>` : ''}
+
+            ${node.evidence ? `
+            <div style="font-size: 11px; color: var(--text-secondary); background: rgba(150,150,150,0.06); padding: 6px 8px; border-radius: 4px; line-height: 1.35; display: flex; justify-content: space-between; gap: 8px; align-items: flex-start;">
+                <span style="font-style: italic;">„${escapeSplcHtml(node.evidence)}”</span>
+                ${node.filingUrl ? `<a href="${escapeSplcHtml(node.filingUrl)}" target="_blank" style="color: #448AFF; flex-shrink: 0;" title="Otwórz raport SEC"><i class="fa-solid fa-arrow-up-right-from-square"></i></a>` : ''}
+            </div>` : ''}
+        </div>
+    `;
+}
+
+function renderSupplyChainTab() {
+    const container = document.getElementById('supplychain-container');
+    if (!container) return;
+
+    if (!currentLoadedTicker) {
+        container.innerHTML = `
+            <div style="text-align: center; padding: 60px 20px; color: var(--text-secondary);">
+                Wybierz spółkę z watchlisty lub wyszukiwarki, aby uruchomić analizę łańcucha dostaw (SPLC).
+            </div>`;
+        return;
+    }
+
+    const tk = currentLoadedTicker.toUpperCase();
+    const llmConfig = loadSplcLlmConfig();
+
+    const activeLocalId = llmConfig.localModelId || 'gemma-3-4b';
+    const providerLabelMap: Record<SplcUiLlmConfig['provider'], string> = {
+        none: 'Silnik TS',
+        local_llama: activeLocalId === 'gemma-3-4b' ? 'Gemma-3-4B (Local)' : 'Llama-3.2-3B (Local)',
+        gemini: 'Gemini',
+        ollama: 'Ollama',
+        openai: 'OpenAI'
+    };
+
+
+    if (supplyChainLoading) {
+        container.innerHTML = `
+            <div style="text-align: center; padding: 64px 20px; color: var(--text-secondary); max-width: 520px; margin: 0 auto;">
+                <i class="fa-solid fa-circle-notch fa-spin" style="font-size: 22px; margin-bottom: 12px; display: block; color: var(--accent-color, #2962FF);"></i>
+                <div style="font-size: 14px; color: var(--text-primary); font-weight: 600; margin-bottom: 6px;">
+                    Analiza łańcucha dostaw dla ${escapeSplcHtml(tk)} (${providerLabelMap[llmConfig.provider]})
+                </div>
+                <div id="splc-llama-live-status" style="font-size: 12px; color: var(--text-secondary); margin-bottom: 10px;">
+                    ${escapeSplcHtml(splcLlamaStatus.message || 'Pobieranie i skanowanie raportów SEC 10-K / Reverse 10-K...')}
+                </div>
+                ${splcLlamaStatus.downloading ? `
+                <div style="width: 100%; height: 7px; background: var(--bg-secondary); border-radius: 4px; overflow: hidden; border: 1px solid var(--border-color);">
+                    <div id="splc-llama-prog-bar" style="width: ${splcLlamaStatus.progressPct}%; height: 100%; background: #3CD859; transition: width 0.2s;"></div>
+                </div>` : ''}
+            </div>`;
+        return;
+    }
+
+    const d = currentSupplyChainData || {
+        ticker: tk,
+        companyName: currentQuoteInfo?.name || tk,
+        secAvailable: false,
+        filing: null,
+        reverseHitsCount: 0,
+        llmProviderUsed: llmConfig.provider,
+        llmError: null,
+        summary: '',
+        unnamedConcentrations: [],
+        suppliers: [],
+        customers: [],
+        peers: []
+    };
+
+    const manualBucket = getManualBucket(tk);
+    const hiddenSet = new Set(manualBucket.hiddenKeys || []);
+
+    const mapManual = (role: 'supplier' | 'customer') =>
+        (manualBucket.entries || [])
+            .filter(e => e.role === role)
+            .map(e => {
+                const q = e.ticker ? splcManualQuotesCache[e.ticker.toUpperCase()] : null;
+                return {
+                    ...e,
+                    evidence: '',
+                    sourceType: 'MANUAL',
+                    filingUrl: null,
+                    price: q?.price ?? null,
+                    changePercent: q?.changePercent ?? null,
+                    marketCap: q?.marketCap ?? null,
+                    pe: q?.pe ?? null,
+                    currency: q?.currency ?? 'USD'
+                };
+            });
+
+    const mergeRole = (aiList: any[], role: 'supplier' | 'customer') => {
+        const manualNodes = mapManual(role);
+        const manualKeys = new Set(manualNodes.map(n => makeSplcNodeKey(role, n.name, n.ticker)));
+        const filteredAi = (aiList || []).filter(n => {
+            const key = makeSplcNodeKey(role, n.name, n.ticker);
+            return !hiddenSet.has(key) && !manualKeys.has(key);
+        });
+        return [...manualNodes, ...filteredAi];
+    };
+
+    const suppliers = mergeRole(d.suppliers, 'supplier');
+    const customers = mergeRole(d.customers, 'customer');
+    const secFin = getCentralCompanySecFinancials();
+
+    const trailHtml = supplyChainTrail.length > 1
+        ? `<div style="display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--text-secondary); flex-wrap: wrap;">
+               <span style="opacity: 0.7;">Ścieżka:</span>
+               ${supplyChainTrail.map((item, i) => `
+                   ${i > 0 ? '<i class="fa-solid fa-chevron-right" style="font-size: 9px; opacity: 0.5;"></i>' : ''}
+                   <button onclick="window.drillDownSupplyChain('${escapeSplcHtml(item)}')"
+                       style="background: ${item === tk ? 'var(--accent-color)' : 'var(--bg-secondary)'}; color: ${item === tk ? '#fff' : 'var(--text-primary)'}; border: 1px solid var(--border-color); border-radius: 4px; padding: 2px 8px; font-size: 11px; font-weight: 600; cursor: pointer;">
+                       ${escapeSplcHtml(item)}
+                   </button>
+               `).join('')}
+           </div>`
+        : '';
+
+    const concHtml = Array.isArray(d.unnamedConcentrations) && d.unnamedConcentrations.length > 0
+        ? `<div style="background: rgba(255,179,0,0.09); border: 1px solid rgba(255,179,0,0.35); border-radius: 8px; padding: 10px 14px; display: flex; flex-direction: column; gap: 6px;">
+               <div style="font-size: 12px; font-weight: 700; color: #FFB300;">
+                   <i class="fa-solid fa-triangle-exclamation" style="margin-right: 6px;"></i>
+                   Ujawniona koncentracja przychodów / dostawców (anonimowa w 10-K)
+               </div>
+               <div style="display: flex; gap: 10px; flex-wrap: wrap;">
+                   ${d.unnamedConcentrations.map((u: any) => `
+                       <div style="background: var(--bg-secondary); border: 1px solid var(--border-color); border-radius: 6px; padding: 5px 9px; font-size: 12px;">
+                           <strong style="color: var(--text-primary);">${escapeSplcHtml(u.label)}</strong>
+                           ${u.pct != null ? ` · <strong style="color: #FFB300;">${u.pct}%</strong>` : ''}
+                           ${u.note ? `<span style="color: var(--text-secondary); margin-left: 4px;">(${escapeSplcHtml(u.note)})</span>` : ''}
+                       </div>
+                   `).join('')}
+               </div>
+           </div>`
+        : '';
+
+    const peersHtml = (d.peers || []).length > 0
+        ? (d.peers || []).map((p: any) => {
+            const c = p.changePercent;
+            const cColor = c == null ? 'var(--text-secondary)' : c >= 0 ? 'var(--green, #3CD859)' : 'var(--red, #FF5252)';
+            return `
+                <div onclick="window.drillDownSupplyChain('${escapeSplcHtml(p.ticker)}')"
+                     style="display: flex; justify-content: space-between; align-items: center; padding: 6px 8px; border-radius: 5px; cursor: pointer; border-bottom: 1px solid var(--border-color); font-size: 12px;">
+                    <div>
+                        <strong style="color: #448AFF;">${escapeSplcHtml(p.ticker)}</strong>
+                        <span style="color: var(--text-secondary); font-size: 11px; margin-left: 5px;">${escapeSplcHtml((p.name || '').slice(0, 18))}</span>
+                    </div>
+                    <div style="text-align: right; white-space: nowrap;">
+                        <span style="color: ${cColor}; font-weight: 600;">${c != null ? (c >= 0 ? '+' : '') + c.toFixed(1) + '%' : '—'}</span>
+                        ${p.pe != null ? `<span style="color: var(--text-secondary); font-size: 11px; margin-left: 6px;">P/E ${p.pe.toFixed(1)}</span>` : ''}
+                    </div>
+                </div>`;
+        }).join('')
+        : '<div style="font-size: 12px; color: var(--text-secondary); padding: 8px 0;">Brak danych o konkurentach.</div>';
+
+    // Modal dodawania ręcznego wpisu
+    const addModalHtml = splcShowAddModal ? `
+        <div id="splc-add-modal-bg" style="position: fixed; inset: 0; background: rgba(0,0,0,0.55); z-index: 9999; display: flex; align-items: center; justify-content: center;">
+            <div style="background: var(--bg-primary, #131722); border: 1px solid var(--border-color); border-radius: 10px; padding: 18px; width: 420px; max-width: 92vw; display: flex; flex-direction: column; gap: 12px;">
+                <div style="display: flex; justify-content: space-between; align-items: center;">
+                    <h3 style="margin: 0; font-size: 15px;">Dodaj relację do ${escapeSplcHtml(tk)} (localStorage)</h3>
+                    <button id="splc-close-add" style="background: none; border: none; color: var(--text-secondary); cursor: pointer; font-size: 16px;">✕</button>
+                </div>
+
+                <div style="display: flex; gap: 8px;">
+                    <select id="splc-add-role" style="flex: 1; padding: 7px; border-radius: 6px; border: 1px solid var(--border-color); background: var(--search-bg); color: var(--text-primary);">
+                        <option value="supplier" ${splcAddDefaultRole === 'supplier' ? 'selected' : ''}>Dostawca (Supplier)</option>
+                        <option value="customer" ${splcAddDefaultRole === 'customer' ? 'selected' : ''}>Klient (Customer)</option>
+                    </select>
+                    <select id="splc-add-crit" style="width: 130px; padding: 7px; border-radius: 6px; border: 1px solid var(--border-color); background: var(--search-bg); color: var(--text-primary);">
+                        <option value="high">Krytyczny (High)</option>
+                        <option value="medium" selected>Średni (Med)</option>
+                        <option value="low">Niski (Low)</option>
+                    </select>
+                </div>
+
+                <input id="splc-add-name" type="text" placeholder="Nazwa firmy (np. Foxconn / TSMC) *"
+                    style="padding: 8px 10px; border-radius: 6px; border: 1px solid var(--border-color); background: var(--search-bg); color: var(--text-primary);">
+
+                <div style="display: flex; gap: 8px;">
+                    <input id="splc-add-ticker" type="text" placeholder="Ticker (opcjonalnie, np. TSM, CDR.WA)"
+                        style="flex: 1; padding: 8px 10px; border-radius: 6px; border: 1px solid var(--border-color); background: var(--search-bg); color: var(--text-primary);">
+                    <input id="splc-add-pct" type="number" step="0.1" placeholder="Ekspozycja %"
+                        style="width: 120px; padding: 8px 10px; border-radius: 6px; border: 1px solid var(--border-color); background: var(--search-bg); color: var(--text-primary);">
+                </div>
+
+                <textarea id="splc-add-note" rows="2" placeholder="Notatka / rola w łańcuchu"
+                    style="padding: 8px 10px; border-radius: 6px; border: 1px solid var(--border-color); background: var(--search-bg); color: var(--text-primary); resize: vertical;"></textarea>
+
+                <div style="display: flex; justify-content: flex-end; gap: 8px; margin-top: 4px;">
+                    <button id="splc-cancel-add" class="toggle-btn" style="padding: 7px 14px;">Anuluj</button>
+                    <button id="splc-save-add" style="background: var(--accent-color); color: #fff; border: none; border-radius: 6px; padding: 7px 16px; font-weight: 600; cursor: pointer;">Zapisz</button>
+                </div>
+            </div>
+        </div>` : '';
+
+    // Modal konfiguracji silnika LLM (w tym wbudowana Llama-3.2-3B pod 8 GB RAM)
+    const settingsModalHtml = splcShowSettingsModal ? `
+        <div id="splc-cfg-modal-bg" style="position: fixed; inset: 0; background: rgba(0,0,0,0.55); z-index: 9999; display: flex; align-items: center; justify-content: center;">
+            <div style="background: var(--bg-primary, #131722); border: 1px solid var(--border-color); border-radius: 10px; padding: 18px; width: 470px; max-width: 92vw; display: flex; flex-direction: column; gap: 12px;">
+                <div style="display: flex; justify-content: space-between; align-items: center;">
+                    <h3 style="margin: 0; font-size: 15px;">Silnik analizy Supply Chain (Offline GGUF / API)</h3>
+                    <button id="splc-close-cfg" style="background: none; border: none; color: var(--text-secondary); cursor: pointer; font-size: 16px;">✕</button>
+                </div>
+
+                <label style="font-size: 12px; color: var(--text-secondary);">Tryb ekstrakcji:</label>
+                <select id="splc-cfg-provider" style="padding: 8px; border-radius: 6px; border: 1px solid var(--border-color); background: var(--search-bg); color: var(--text-primary);">
+                    <option value="local_llama" ${llmConfig.provider === 'local_llama' ? 'selected' : ''}>Wbudowany model lokalny (Offline · Metal GPU)</option>
+                    <option value="none" ${llmConfig.provider === 'none' ? 'selected' : ''}>Tylko ulepszony silnik TS (Najszybszy · 0 MB RAM)</option>
+                    <option value="gemini" ${llmConfig.provider === 'gemini' ? 'selected' : ''}>Google Gemini API (Chmura)</option>
+                    <option value="ollama" ${llmConfig.provider === 'ollama' ? 'selected' : ''}>Zewnętrzna Ollama</option>
+                    <option value="openai" ${llmConfig.provider === 'openai' ? 'selected' : ''}>OpenAI / Groq kompatybilne API</option>
+                </select>
+
+                <label style="font-size: 12px; color: var(--text-secondary);">Model lokalny GGUF (pod 8 GB RAM):</label>
+                <select id="splc-cfg-local-model" style="padding: 8px; border-radius: 6px; border: 1px solid var(--border-color); background: var(--search-bg); color: var(--text-primary);">
+                    <option value="gemma-3-4b" ${activeLocalId === 'gemma-3-4b' ? 'selected' : ''}>Gemma-3-4B-IT Q4_K_M (~2.49 GB · płynny polski jak Gemini)</option>
+                    <option value="llama-3.2-3b" ${activeLocalId === 'llama-3.2-3b' ? 'selected' : ''}>Llama-3.2-3B-Instruct Q4_K_M (~2.02 GB · już na dysku)</option>
+                </select>
+
+                <div style="background: var(--bg-secondary); border: 1px solid var(--border-color); border-radius: 8px; padding: 10px 12px; font-size: 12px; display: flex; flex-direction: column; gap: 8px;">
+                    <div style="display: flex; justify-content: space-between; align-items: center;">
+                        <span>Status wybranego pliku GGUF:</span>
+                        <strong style="color: ${splcLlamaStatus.downloaded ? '#3CD859' : '#FFB300'};">
+                            ${splcLlamaStatus.downloaded ? 'Pobrany na dysk' : 'Wymaga pobrania przy starcie'}
+                        </strong>
+                    </div>
+                    <div style="display: flex; justify-content: space-between; align-items: center;">
+                        <span>Pamięć RAM (auto-zwolnienie po 3 min):</span>
+                        <strong style="color: ${splcLlamaStatus.ramLoaded ? '#448AFF' : 'var(--text-secondary)'};">
+                            ${splcLlamaStatus.ramLoaded ? 'Załadowany w Metal GPU' : 'Zwolniony (0 MB)'}
+                        </strong>
+                    </div>
+                    <div style="display: flex; gap: 8px;">
+                        ${!splcLlamaStatus.downloaded ? `
+                            <button id="splc-dl-llama-btn" class="toggle-btn" style="flex: 1; padding: 6px 10px; font-size: 12px; color: #3CD859;">
+                                <i class="fa-solid fa-download" style="margin-right: 5px;"></i>Pobierz wybrany model
+                            </button>
+                        ` : ''}
+                        ${splcLlamaStatus.ramLoaded ? `
+                            <button id="splc-unload-llama-btn" class="toggle-btn" style="flex: 1; padding: 6px 10px; font-size: 12px; color: #FF5252;">
+                                <i class="fa-solid fa-memory" style="margin-right: 5px;"></i>Zwolnij RAM teraz
+                            </button>
+                        ` : ''}
+                    </div>
+                    <div id="splc-llama-live-status" style="font-size: 11px; color: var(--text-secondary);">
+                        ${escapeSplcHtml(splcLlamaStatus.message)}
+                    </div>
+                </div>
+
+                <details style="font-size: 12px; color: var(--text-secondary);">
+                    <summary style="cursor: pointer; margin-bottom: 8px;">Ustawienia dla zewnętrznych API (Gemini / OpenAI / Ollama)</summary>
+                    <div style="display: flex; flex-direction: column; gap: 8px; padding-top: 6px;">
+                        <input id="splc-cfg-model" type="text" value="${escapeSplcHtml(llmConfig.model)}" placeholder="Model chmurowy (np. gemini-2.5-flash)"
+                            style="padding: 7px 10px; border-radius: 6px; border: 1px solid var(--border-color); background: var(--search-bg); color: var(--text-primary);">
+                        <input id="splc-cfg-key" type="password" value="${escapeSplcHtml(llmConfig.apiKey)}" placeholder="Klucz API (opcjonalny dla chmury)"
+                            style="padding: 7px 10px; border-radius: 6px; border: 1px solid var(--border-color); background: var(--search-bg); color: var(--text-primary);">
+                        <input id="splc-cfg-url" type="text" value="${escapeSplcHtml(llmConfig.baseUrl)}" placeholder="Base URL (dla Ollamy / Groq)"
+                            style="padding: 7px 10px; border-radius: 6px; border: 1px solid var(--border-color); background: var(--search-bg); color: var(--text-primary);">
+                    </div>
+                </details>
+
+                <div style="display: flex; justify-content: flex-end; gap: 8px; margin-top: 4px;">
+                    <button id="splc-cancel-cfg" class="toggle-btn" style="padding: 7px 14px;">Anuluj</button>
+                    <button id="splc-save-cfg" style="background: var(--accent-color); color: #fff; border: none; border-radius: 6px; padding: 7px 16px; font-weight: 600; cursor: pointer;">Zapisz i analizuj</button>
+                </div>
+            </div>
+        </div>` : '';
+
+
+    container.innerHTML = `
+        <div style="display: flex; flex-direction: column; gap: 16px;">
+            <!-- Nagłówek -->
+            <div style="display: flex; justify-content: space-between; align-items: flex-start; flex-wrap: wrap; gap: 12px;">
+                <div style="display: flex; flex-direction: column; gap: 6px;">
+                    <h2 style="margin: 0; font-size: 18px; color: var(--text-primary);">
+                        Supply Chain Analysis (SPLC) · <span style="color: var(--text-secondary); font-weight: 500;">${escapeSplcHtml(d.companyName)}</span>
+                    </h2>
+                    <div style="font-size: 12px; color: var(--text-secondary);">
+                        ${d.filing ? `Źródło: <a href="${escapeSplcHtml(d.filing.directUrl)}" target="_blank" style="color: #448AFF; text-decoration: none;">${escapeSplcHtml(d.filing.form)} (${escapeSplcHtml(d.filing.filingDate)})</a>` : 'Brak 10-K/20-F w SEC (tryb ręczny / poza USA)'}
+                        · Reverse 10-K: <strong>${d.reverseHitsCount}</strong>
+                        · Tryb: <strong style="text-transform: uppercase;">${escapeSplcHtml(d.llmProviderUsed)}</strong>
+                        ${hiddenSet.size > 0 ? ` · <button id="splc-restore-hidden" style="background: none; border: none; color: #448AFF; cursor: pointer; font-size: 12px; padding: 0;">Przywróć ukryte (${hiddenSet.size})</button>` : ''}
+                    </div>
+                    ${trailHtml}
+                </div>
+
+                <div style="display: flex; gap: 8px; flex-wrap: wrap; align-items: center;">
+                    ${splcLlamaStatus.ramLoaded ? `
+                        <button id="splc-header-unload-btn" class="toggle-btn" title="Zwolnij ~2.1 GB RAM zajęte przez Llama-3.2-3B" style="font-size: 11px; padding: 6px 10px; border-color: rgba(68,138,255,0.45); color: #448AFF;">
+                            <i class="fa-solid fa-memory" style="margin-right: 4px;"></i>Zwolnij RAM
+                        </button>
+                    ` : ''}
+                    <button id="splc-open-add-btn" class="toggle-btn" style="font-size: 12px; padding: 6px 12px;">
+                        <i class="fa-solid fa-plus" style="margin-right: 5px;"></i>Dodaj relację
+                    </button>
+                    <button id="splc-open-cfg-btn" class="toggle-btn" style="font-size: 12px; padding: 6px 12px;">
+                        <i class="fa-solid fa-microchip" style="margin-right: 5px;"></i>${providerLabelMap[llmConfig.provider]}
+                    </button>
+                    <button id="splc-refresh-btn" class="toggle-btn" style="font-size: 12px; padding: 6px 12px;">
+                        <i class="fa-solid fa-rotate-right" style="margin-right: 5px;"></i>Odśwież
+                    </button>
+                </div>
+            </div>
+
+            ${d.llmError ? `
+            <div style="background: rgba(255,82,82,0.12); border: 1px solid rgba(255,82,82,0.35); color: #FF5252; border-radius: 6px; padding: 9px 12px; font-size: 12px;">
+                <strong>Uwaga silnika AI:</strong> ${escapeSplcHtml(d.llmError)} — wyświetlono oczyszczone wyniki z silnika TS.
+            </div>` : ''}
+
+            ${concHtml}
+
+            <!-- 3-KOLUMNOWA SIATKA W STYLU BLOOMBERG SPLC -->
+            <div style="display: grid; grid-template-columns: minmax(270px, 1.25fr) minmax(230px, 0.85fr) minmax(270px, 1.25fr); gap: 16px; align-items: start;">
+                
+                <!-- LEWA KOLUMNA: DOSTAWCY (SUPPLIERS) -->
+                <div style="display: flex; flex-direction: column; gap: 10px;">
+                    <div style="display: flex; justify-content: space-between; align-items: center; padding-bottom: 6px; border-bottom: 2px solid #448AFF;">
+                        <span style="font-size: 13px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.4px;">
+                            Suppliers (Dostawcy) · ${suppliers.length}
+                        </span>
+                        <button class="splc-quick-add" data-role="supplier" style="background: none; border: none; color: #448AFF; cursor: pointer; font-size: 12px;">+ Dodaj</button>
+                    </div>
+                    ${suppliers.length > 0
+                        ? suppliers.map(s => renderSplcNodeCard(s, 'supplier', tk)).join('')
+                        : `<div style="background: var(--bg-secondary); border: 1px dashed var(--border-color); border-radius: 8px; padding: 24px 14px; text-align: center; font-size: 12px; color: var(--text-secondary);">
+                               Brak wykrytych dostawców w publicznych raportach 10-K. Włącz Llama-3.2-3B lub dodaj ich ręcznie.
+                           </div>`}
+                </div>
+
+                <!-- ŚRODEK: BADANA SPÓŁKA + PEERS -->
+                <div style="display: flex; flex-direction: column; gap: 12px; position: sticky; top: 10px;">
+                    <div style="background: var(--bg-secondary); border: 2px solid var(--accent-color, #2962FF); border-radius: 10px; padding: 14px; display: flex; flex-direction: column; gap: 10px;">
+                        <div style="text-align: center;">
+                            <div style="font-size: 20px; font-weight: 800; color: var(--text-primary);">${escapeSplcHtml(tk)}</div>
+                            <div style="font-size: 12px; color: var(--text-secondary); margin-top: 2px;">${escapeSplcHtml(d.companyName)}</div>
+                        </div>
+
+                        <div style="display: grid; grid-template-columns: 1fr auto; gap: 6px; font-size: 12px; border-top: 1px solid var(--border-color); padding-top: 10px;">
+                            <span style="color: var(--text-secondary);">Market Cap</span>
+                            <strong>${formatLargeNumber(currentQuoteInfo?.marketCap ?? null)}</strong>
+                            ${secFin ? `
+                                <span style="color: var(--text-secondary);">Revenue (${secFin.year})</span>
+                                <strong>${formatLargeNumber(secFin.revenue)}</strong>
+                                <span style="color: var(--text-secondary);">COGS (${secFin.year})</span>
+                                <strong>${formatLargeNumber(secFin.cogs)}</strong>
+                                <span style="color: var(--text-secondary);">Gross Margin</span>
+                                <strong>${secFin.grossMargin != null ? secFin.grossMargin.toFixed(1) + '%' : '—'}</strong>
+                                <span style="color: var(--text-secondary);">CapEx (${secFin.year})</span>
+                                <strong>${formatLargeNumber(secFin.capex)}</strong>
+                            ` : ''}
+                        </div>
+
+                        ${d.summary ? `
+                        <div style="border-top: 1px solid var(--border-color); padding-top: 10px; font-size: 12px; color: var(--text-secondary); line-height: 1.45;">
+                            ${escapeSplcHtml(d.summary)}
+                        </div>` : ''}
+                    </div>
+
+                    <!-- Peers / Competitors -->
+                    <div style="background: var(--bg-secondary); border: 1px solid var(--border-color); border-radius: 8px; padding: 12px;">
+                        <div style="font-size: 12px; font-weight: 700; text-transform: uppercase; color: var(--text-secondary); margin-bottom: 6px;">
+                            Peers / Competitors
+                        </div>
+                        ${peersHtml}
+                    </div>
+                </div>
+
+                <!-- PRAWA KOLUMNA: KLIENCI (CUSTOMERS) -->
+                <div style="display: flex; flex-direction: column; gap: 10px;">
+                    <div style="display: flex; justify-content: space-between; align-items: center; padding-bottom: 6px; border-bottom: 2px solid #3CD859;">
+                        <span style="font-size: 13px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.4px;">
+                            Customers (Odbiorcy) · ${customers.length}
+                        </span>
+                        <button class="splc-quick-add" data-role="customer" style="background: none; border: none; color: #3CD859; cursor: pointer; font-size: 12px;">+ Dodaj</button>
+                    </div>
+                    ${customers.length > 0
+                        ? customers.map(c => renderSplcNodeCard(c, 'customer', tk)).join('')
+                        : `<div style="background: var(--bg-secondary); border: 1px dashed var(--border-color); border-radius: 8px; padding: 24px 14px; text-align: center; font-size: 12px; color: var(--text-secondary);">
+                               Brak nazwanych odbiorców (spółka B2C lub raportuje klientów anonimowo). Możesz dopisać ich ręcznie.
+                           </div>`}
+                </div>
+            </div>
+        </div>
+        ${addModalHtml}
+        ${settingsModalHtml}
+    `;
+
+    // --- EVENT LISTENERY ---
+    document.getElementById('splc-refresh-btn')?.addEventListener('click', () => loadAndRenderSupplyChainTab(true));
+
+    document.getElementById('splc-header-unload-btn')?.addEventListener('click', async () => {
+        await (window as any).electronAPI?.unloadLocalLlama?.();
+        await refreshLocalLlamaStatus();
+        renderSupplyChainTab();
+    });
+
+    document.getElementById('splc-unload-llama-btn')?.addEventListener('click', async () => {
+        await (window as any).electronAPI?.unloadLocalLlama?.();
+        await refreshLocalLlamaStatus();
+        renderSupplyChainTab();
+    });
+
+    document.getElementById('splc-dl-llama-btn')?.addEventListener('click', async () => {
+        try {
+            await (window as any).electronAPI?.downloadLocalLlama?.();
+            await refreshLocalLlamaStatus();
+            renderSupplyChainTab();
+        } catch (err: any) {
+            alert(err?.message || 'Błąd pobierania modelu');
+        }
+    });
+
+    document.getElementById('splc-open-add-btn')?.addEventListener('click', () => {
+        splcAddDefaultRole = 'supplier';
+        splcShowAddModal = true;
+        renderSupplyChainTab();
+    });
+
+    container.querySelectorAll('.splc-quick-add').forEach(btn => {
+        btn.addEventListener('click', (e) => {
+            splcAddDefaultRole = ((e.currentTarget as HTMLElement).dataset.role as 'supplier' | 'customer') || 'supplier';
+            splcShowAddModal = true;
+            renderSupplyChainTab();
+        });
+    });
+
+    document.getElementById('splc-open-cfg-btn')?.addEventListener('click', async () => {
+        await refreshLocalLlamaStatus();
+        splcShowSettingsModal = true;
+        renderSupplyChainTab();
+    });
+
+    container.querySelectorAll('.splc-del-manual-btn').forEach(btn => {
+        btn.addEventListener('click', (e) => {
+            const id = (e.currentTarget as HTMLElement).dataset.id;
+            const store = loadSplcManualStore();
+            if (store[tk]) {
+                store[tk].entries = store[tk].entries.filter(item => item.id !== id);
+                saveSplcManualStore(store);
+                renderSupplyChainTab();
+            }
+        });
+    });
+
+    container.querySelectorAll('.splc-hide-ai-btn').forEach(btn => {
+        btn.addEventListener('click', (e) => {
+            const key = (e.currentTarget as HTMLElement).dataset.nodeKey;
+            if (!key) return;
+            const store = loadSplcManualStore();
+            if (!store[tk]) store[tk] = { entries: [], hiddenKeys: [] };
+            if (!store[tk].hiddenKeys.includes(key)) store[tk].hiddenKeys.push(key);
+            saveSplcManualStore(store);
+            renderSupplyChainTab();
+        });
+    });
+
+    document.getElementById('splc-restore-hidden')?.addEventListener('click', () => {
+        const store = loadSplcManualStore();
+        if (store[tk]) {
+            store[tk].hiddenKeys = [];
+            saveSplcManualStore(store);
+            renderSupplyChainTab();
+        }
+    });
+
+    const closeAdd = () => { splcShowAddModal = false; renderSupplyChainTab(); };
+    document.getElementById('splc-close-add')?.addEventListener('click', closeAdd);
+    document.getElementById('splc-cancel-add')?.addEventListener('click', closeAdd);
+    document.getElementById('splc-save-add')?.addEventListener('click', async () => {
+        const name = (document.getElementById('splc-add-name') as HTMLInputElement)?.value.trim();
+        if (!name) return;
+
+        const role = (document.getElementById('splc-add-role') as HTMLSelectElement).value as 'supplier' | 'customer';
+        const criticality = (document.getElementById('splc-add-crit') as HTMLSelectElement).value as 'high' | 'medium' | 'low';
+        const rawTicker = (document.getElementById('splc-add-ticker') as HTMLInputElement)?.value.trim().toUpperCase();
+        const rawPct = parseFloat((document.getElementById('splc-add-pct') as HTMLInputElement)?.value || '');
+        const exposureNote = (document.getElementById('splc-add-note') as HTMLTextAreaElement)?.value.trim();
+
+        const store = loadSplcManualStore();
+        if (!store[tk]) store[tk] = { entries: [], hiddenKeys: [] };
+
+        store[tk].entries.unshift({
+            id: `man_${Date.now()}`,
+            role,
+            name,
+            ticker: rawTicker || null,
+            exposurePct: Number.isFinite(rawPct) ? rawPct : null,
+            exposureNote,
+            criticality
+        });
+        saveSplcManualStore(store);
+
+        splcShowAddModal = false;
+        await hydrateManualQuotes(tk);
+        renderSupplyChainTab();
+    });
+
+    const closeCfg = () => { splcShowSettingsModal = false; renderSupplyChainTab(); };
+    document.getElementById('splc-close-cfg')?.addEventListener('click', closeCfg);
+    document.getElementById('splc-cancel-cfg')?.addEventListener('click', closeCfg);
+
+    document.getElementById('splc-cfg-local-model')?.addEventListener('change', async (e) => {
+        const picked = (e.currentTarget as HTMLSelectElement).value as 'gemma-3-4b' | 'llama-3.2-3b';
+        saveSplcLlmConfig({ ...loadSplcLlmConfig(), localModelId: picked });
+        await refreshLocalLlamaStatus();
+        renderSupplyChainTab();
+    });
+
+    document.getElementById('splc-dl-llama-btn')?.addEventListener('click', async () => {
+        try {
+            const picked = ((document.getElementById('splc-cfg-local-model') as HTMLSelectElement)?.value || activeLocalId) as 'gemma-3-4b' | 'llama-3.2-3b';
+            await (window as any).electronAPI?.downloadLocalLlama?.(picked);
+            await refreshLocalLlamaStatus();
+            renderSupplyChainTab();
+        } catch (err: any) {
+            alert(err?.message || 'Błąd pobierania modelu');
+        }
+    });
+
+    document.getElementById('splc-save-cfg')?.addEventListener('click', () => {
+        const provider = (document.getElementById('splc-cfg-provider') as HTMLSelectElement).value as SplcUiLlmConfig['provider'];
+        const localModelId = ((document.getElementById('splc-cfg-local-model') as HTMLSelectElement)?.value || 'gemma-3-4b') as 'gemma-3-4b' | 'llama-3.2-3b';
+        const model = (document.getElementById('splc-cfg-model') as HTMLInputElement)?.value.trim() || 'gemini-2.5-flash';
+        const apiKey = (document.getElementById('splc-cfg-key') as HTMLInputElement)?.value.trim() || '';
+        const baseUrl = (document.getElementById('splc-cfg-url') as HTMLInputElement)?.value.trim() || '';
+
+        saveSplcLlmConfig({ provider, localModelId, model, apiKey, baseUrl });
+        splcShowSettingsModal = false;
+        loadAndRenderSupplyChainTab(true);
+    });
+
+}
+
