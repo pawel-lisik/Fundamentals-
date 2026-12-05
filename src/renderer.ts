@@ -282,7 +282,7 @@ const METRICS_MAP: Record<string, MetricDef[]> = {
 };
 
 // Zmienne stanu (State)
-let currentMainTab: 'overview' | 'statements' | 'indicators' | 'dividends' | 'macro' | 'earnings' | 'ta' | 'calendar' | 'screener' | 'anr' | 'ownership' | 'filings' | 'supplychain' = 'overview';
+let currentMainTab: 'overview' | 'statements' | 'indicators' | 'dividends' | 'macro' | 'earnings' | 'ta' | 'calendar' | 'screener' | 'anr' | 'ownership' | 'filings' | 'supplychain' | 'transcript' | 'esg' = 'overview';
 let currentTab: 'income' | 'balance' | 'cashflow' = 'income'; // Podzakładka aktywna tylko w statements
 let currentPeriod: 'annual' | 'quarterly' = 'annual';
 
@@ -883,7 +883,9 @@ type MainTab =
     | 'anr'
     | 'ownership'
     | 'filings'
-    | 'supplychain';
+    | 'supplychain'
+    | 'transcript'
+    | 'esg';
 
 const VIEW_CONTAINERS = [
     'overview-info-container',
@@ -899,6 +901,8 @@ const VIEW_CONTAINERS = [
     'ownership-container',
     'filings-container',
     'supplychain-container',
+    'transcript-container',
+    'esg-container'
 ] as const;
 
 const TAB_LAYOUT: Record<MainTab, {
@@ -922,6 +926,9 @@ const TAB_LAYOUT: Record<MainTab, {
     ownership: { show: ['ownership-container'] },
     filings: { show: ['filings-container'] },
     supplychain: { show: ['supplychain-container'] },
+    transcript: { show: ['transcript-container'] },
+    esg: { show: ['esg-container'] },
+
 
 
 
@@ -968,6 +975,9 @@ function renderActiveTab() {
     if (currentMainTab === 'ownership') { loadAndRenderOwnershipTab(); return; }
     if (currentMainTab === 'filings') { loadAndRenderFilingsTab(); return; }
     if (currentMainTab === 'supplychain') { loadAndRenderSupplyChainTab(); return; }
+    if (currentMainTab === 'transcript') { loadAndRenderTranscriptTab(); return; }
+    if (currentMainTab === 'esg') { loadAndRenderEsgTab(); return; }
+
     if (rawSecData) {
         renderData();
     } else {
@@ -1577,7 +1587,10 @@ async function loadSecData(ticker: string) {
     filingsLoadedTicker = null;
     currentSupplyChainData = null;
     supplyChainLoadedTicker = null;
-
+    currentTranscriptData = null;
+    transcriptLoadedTicker = null;
+    currentEsgData = null; 
+    esgLoadedTicker = null;
 
 
     const finvizWrapper = document.getElementById('finviz-row-wrapper');
@@ -8854,5 +8867,1184 @@ function renderSupplyChainTab() {
         saveSplcLlmConfig({ provider, autoFallback, fallbackEngine });
         splcShowSettingsModal = false;
         loadAndRenderSupplyChainTab(true);
+    });
+}
+
+
+// ==========================================
+// --- MODUŁ TRANSCRIPT ANALYZER (AI/8-K) ---
+// ==========================================
+
+let currentTranscriptData: any = null;
+let transcriptLoadedTicker: string | null = null;
+let transcriptLoading = false;
+let transcriptAiRunning = false;
+let transcriptError: string | null = null;
+
+let transcriptSubTab: 'ai' | 'release' | 'full' = 'ai';
+let transcriptSectionView: 'all' | 'prepared' | 'qa' = 'all';
+let transcriptSearchTerm = '';
+let transcriptShowPasteModal = false;
+
+const TRANSCRIPT_QUICK_KEYWORDS = [
+    'guidance',
+    'margin',
+    'capex',
+    'AI',
+    'demand',
+    'pricing',
+    'headwind',
+    'buyback'
+];
+
+function escapeTrHtml(str: string): string {
+    return String(str || '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;');
+}
+
+function highlightTrText(rawText: string, query: string): string {
+    const q = (query || '').trim();
+    const safeRe = q.length >= 2 ? new RegExp(`(${q.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')})`, 'gi') : null;
+
+    const applyMark = (s: string) =>
+        safeRe
+            ? s.replace(
+                  safeRe,
+                  '<mark style="background: rgba(255, 179, 0, 0.35); color: var(--text-primary); padding: 0 2px; border-radius: 3px;">$1</mark>'
+              )
+            : s;
+
+    return String(rawText || '')
+        .split(/\n{2,}/)
+        .map(block => {
+            const trimmed = block.trim();
+            if (!trimmed) return '';
+
+            if (trimmed.startsWith('•')) {
+                const body = trimmed.replace(/^•\s*/, '');
+                return `
+                    <div style="display: flex; align-items: flex-start; gap: 8px; padding-left: 6px; margin-bottom: 8px;">
+                        <span style="color: var(--text-secondary); flex-shrink: 0; font-weight: 700;">•</span>
+                        <span style="flex: 1;">${applyMark(escapeTrHtml(body))}</span>
+                    </div>`;
+            }
+
+            const escaped = applyMark(escapeTrHtml(trimmed));
+            if (/^[A-Z0-9 &/-]{3,40}$/.test(trimmed) || /^(Prepared Remarks|Questions & Answers|Question-and-Answer Session)$/i.test(trimmed)) {
+                return `<div style="font-weight: 700; font-size: 13px; letter-spacing: 0.4px; margin: 16px 0 8px 0; color: var(--text-primary); border-bottom: 1px solid var(--border-color); padding-bottom: 4px;">${escaped}</div>`;
+            }
+            return `<p style="margin: 0 0 10px 0;">${escaped.replace(/\n/g, '<br>')}</p>`;
+        })
+        .join('');
+}
+
+
+
+async function loadAndRenderTranscriptTab(forceRefresh = false) {
+    await refreshLocalLlamaStatus();
+
+    if (!currentLoadedTicker) {
+        renderTranscriptTab();
+        return;
+    }
+
+    const tk = currentLoadedTicker.toUpperCase();
+    if (!forceRefresh && transcriptLoadedTicker === tk && currentTranscriptData) {
+        renderTranscriptTab();
+        return;
+    }
+
+    transcriptLoading = true;
+    transcriptError = null;
+    renderTranscriptTab();
+
+    try {
+        const api = (window as any).electronAPI;
+        const res = api?.getTranscriptData
+            ? await api.getTranscriptData({
+                  ticker: tk,
+                  companyName: currentQuoteInfo?.name || tk,
+                  forceRefresh
+              })
+            : null;
+
+        if (currentLoadedTicker?.toUpperCase() === tk) {
+            currentTranscriptData = res;
+            transcriptLoadedTicker = tk;
+        }
+    } catch (err: any) {
+        if (currentLoadedTicker?.toUpperCase() === tk) {
+            transcriptError = err?.message || 'Błąd pobierania danych transkryptu.';
+        }
+    } finally {
+        transcriptLoading = false;
+        if (currentMainTab === 'transcript') {
+            renderTranscriptTab();
+        }
+    }
+}
+
+async function triggerTranscriptLlamaAnalysis() {
+    if (!currentLoadedTicker || transcriptAiRunning) return;
+    const tk = currentLoadedTicker.toUpperCase();
+    transcriptAiRunning = true;
+    transcriptError = null;
+    transcriptSubTab = 'ai';
+    renderTranscriptTab();
+
+    try {
+        const api = (window as any).electronAPI;
+        const updated = await api.analyzeTranscriptWithLlama({ ticker: tk });
+        if (currentLoadedTicker?.toUpperCase() === tk && updated) {
+            currentTranscriptData = updated;
+        }
+    } catch (err: any) {
+        transcriptError = err?.message || 'Błąd analizy lokalnej Llama-3.2-3B.';
+    } finally {
+        transcriptAiRunning = false;
+        await refreshLocalLlamaStatus();
+        if (currentMainTab === 'transcript') {
+            renderTranscriptTab();
+        }
+    }
+}
+
+function renderTranscriptTab() {
+    const container = document.getElementById('transcript-container');
+    if (!container) return;
+
+    if (!currentLoadedTicker) {
+        container.innerHTML = `
+            <div style="text-align: center; padding: 60px 20px; color: var(--text-secondary);">
+                Wybierz spółkę z watchlisty lub wyszukiwarki, aby uruchomić Transcript Analyzer.
+            </div>`;
+        return;
+    }
+
+    const tk = currentLoadedTicker.toUpperCase();
+
+    if (transcriptLoading) {
+        container.innerHTML = `
+            <div style="text-align: center; padding: 64px 20px; color: var(--text-secondary);">
+                <i class="fa-solid fa-circle-notch fa-spin" style="font-size: 22px; margin-bottom: 12px; display: block; color: var(--accent-color, #2962FF);"></i>
+                Pobieranie komunikatu SEC 8-K (Ex-99.1) oraz najnowszego transkryptu dla <strong>${escapeTrHtml(tk)}</strong>...
+            </div>`;
+        return;
+    }
+
+    const d = currentTranscriptData;
+    const ai = d?.aiSummary || null;
+    const secRel = d?.secRelease || null;
+    const tr = d?.transcript || null;
+
+    // --- 1. ZAWARTOŚĆ PODZAKŁADKI: AI SUMMARY & INSIGHTS ---
+    let subTabContentHtml = '';
+
+    if (transcriptSubTab === 'ai') {
+        if (transcriptAiRunning) {
+            subTabContentHtml = `
+                <div style="background: var(--bg-secondary); border: 1px solid var(--border-color); border-radius: 8px; padding: 48px 20px; text-align: center; max-width: 560px; margin: 12px auto;">
+                    <i class="fa-solid fa-microchip fa-spin" style="font-size: 24px; color: #448AFF; margin-bottom: 12px; display: block;"></i>
+                    <div style="font-size: 14px; font-weight: 700; color: var(--text-primary); margin-bottom: 6px;">
+                        Lokalna Llama-3.2-3B analizuje wyniki ${escapeTrHtml(tk)}...
+                    </div>
+                    <div id="splc-llama-live-status" style="font-size: 12px; color: var(--text-secondary); margin-bottom: 12px;">
+                        ${escapeTrHtml(splcLlamaStatus.message || 'Przygotowywanie porcji tekstu (Map-Reduce)...')}
+                    </div>
+                    ${splcLlamaStatus.downloading ? `
+                    <div style="width: 100%; height: 7px; background: var(--bg-primary); border-radius: 4px; overflow: hidden; border: 1px solid var(--border-color);">
+                        <div id="splc-llama-prog-bar" style="width: ${splcLlamaStatus.progressPct}%; height: 100%; background: #3CD859;"></div>
+                    </div>` : ''}
+                </div>`;
+        } else if (!ai) {
+            const canRun = Boolean(tr || secRel);
+            subTabContentHtml = `
+                <div style="background: var(--bg-secondary); border: 1px dashed var(--border-color); border-radius: 8px; padding: 42px 24px; text-align: center; display: flex; flex-direction: column; align-items: center; gap: 12px;">
+                    <i class="fa-solid fa-wand-magic-sparkles" style="font-size: 28px; color: #448AFF;"></i>
+                    <div style="font-size: 15px; font-weight: 700; color: var(--text-primary);">
+                        Gotowe do wygenerowania streszczenia AI (Llama-3.2-3B)
+                    </div>
+                    <div style="font-size: 12px; color: var(--text-secondary); max-width: 520px; line-height: 1.5;">
+                        ${canRun
+                            ? `Dostępne źródła: ${[tr ? `Transkrypt (${tr.source}, ~${tr.wordCount} słów)` : null, secRel ? `SEC 8-K Ex-99.1 (${secRel.filingDate})` : null].filter(Boolean).join(' + ')}. Model uruchomi 2-etapową ekstrakcję Map-Reduce (ok. 20–40 s) i zapisze wynik w cache.`
+                            : 'Nie znaleziono automatycznie transkryptu ani 8-K dla tej spółki. Kliknij „Wklej tekst”, aby przeanalizować dowolny raport lub transkrypt.'}
+                    </div>
+                    <div style="display: flex; gap: 10px; margin-top: 6px; flex-wrap: wrap; justify-content: center;">
+                        ${canRun ? `
+                        <button id="tr-run-llama-btn" style="background: var(--accent-color, #2962FF); color: #fff; border: none; border-radius: 6px; padding: 8px 18px; font-weight: 600; font-size: 13px; cursor: pointer;">
+                            <i class="fa-solid fa-play" style="margin-right: 6px;"></i>Generuj streszczenie AI
+                        </button>` : ''}
+                        <button id="tr-empty-paste-btn" class="toggle-btn" style="padding: 8px 14px; font-size: 13px;">
+                            <i class="fa-solid fa-paste" style="margin-right: 6px;"></i>Wklej własny transkrypt
+                        </button>
+                    </div>
+                </div>`;
+        } else {
+            const sentMap: Record<string, { label: string; bg: string; fg: string }> = {
+                bullish:  { label: 'BULLISH',  bg: 'rgba(60, 216, 89, 0.18)',  fg: '#3CD859' },
+                cautious: { label: 'CAUTIOUS', bg: 'rgba(255, 82, 82, 0.18)',  fg: '#FF5252' },
+                neutral:  { label: 'NEUTRAL',  bg: 'rgba(255, 179, 0, 0.18)',  fg: '#FFB300' }
+            };
+            const st = sentMap[ai.sentiment] || sentMap.neutral;
+
+            const renderBulletList = (items: string[], accent: string) =>
+                items && items.length > 0
+                    ? `<div style="display: flex; flex-direction: column; gap: 7px; font-size: 13px; color: var(--text-primary); line-height: 1.48;">
+                           ${items
+                               .map(it => String(it || '').replace(/^[\s*•\-–—]+/, '').trim())
+                               .filter(Boolean)
+                               .map(
+                                   clean => `
+                                   <div style="display: flex; align-items: flex-start; gap: 8px;">
+                                       <span style="color: ${accent}; flex-shrink: 0; font-weight: 700;">•</span>
+                                       <span style="flex: 1;">${escapeTrHtml(clean)}</span>
+                                   </div>`
+                               )
+                               .join('')}
+                       </div>`
+                    : `<div style="font-size: 12px; color: var(--text-secondary);">No items extracted.</div>`;
+
+
+            const qaHtml =
+                Array.isArray(ai.topQa) && ai.topQa.length > 0
+                    ? `<div style="background: var(--bg-secondary); border: 1px solid var(--border-color); border-radius: 8px; padding: 14px; display: flex; flex-direction: column; gap: 10px;">
+                           <h3 style="margin: 0; font-size: 14px; color: var(--text-primary);">
+                               <i class="fa-solid fa-comments" style="color: #B388FF; margin-right: 6px;"></i>Najważniejsze pytania analityków (Top Q&amp;A)
+                           </h3>
+                           <div style="display: flex; flex-direction: column; gap: 10px;">
+                               ${ai.topQa.map((q: any) => `
+                                   <div style="border-left: 3px solid #B388FF; padding: 6px 12px; background: rgba(150,150,150,0.05); border-radius: 0 6px 6px 0;">
+                                       <div style="font-size: 12px; font-weight: 700; color: var(--text-primary); margin-bottom: 4px;">Q: ${escapeTrHtml(q.question)}</div>
+                                       <div style="font-size: 12px; color: var(--text-secondary); line-height: 1.45;">A: ${escapeTrHtml(q.answer)}</div>
+                                   </div>
+                               `).join('')}
+                           </div>
+                       </div>`
+                    : '';
+
+            subTabContentHtml = `
+                <div style="display: flex; flex-direction: column; gap: 14px;">
+                    <!-- Karta główna: Sentyment + Executive Summary -->
+                    <div style="background: var(--bg-secondary); border: 1px solid var(--border-color); border-top: 3px solid ${st.fg}; border-radius: 8px; padding: 14px 16px; display: flex; flex-direction: column; gap: 10px;">
+                        <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px;">
+                            <div style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap;">
+                                <span style="background: ${st.bg}; color: ${st.fg}; padding: 3px 9px; border-radius: 4px; font-size: 11px; font-weight: 800; letter-spacing: 0.4px;">${st.label}</span>
+                                <strong style="font-size: 14px; color: var(--text-primary);">${escapeTrHtml(ai.quarterLabel)}</strong>
+                                <span style="font-size: 12px; color: var(--text-secondary);">— ${escapeTrHtml(ai.sentimentReason)}</span>
+                            </div>
+                            <button id="tr-rerun-llama-btn" class="toggle-btn" style="font-size: 11px; padding: 4px 10px;">
+                                <i class="fa-solid fa-rotate" style="margin-right: 4px;"></i>Wygeneruj ponownie
+                            </button>
+                        </div>
+                        <div style="font-size: 13px; color: var(--text-primary); line-height: 1.55;">
+                            ${escapeTrHtml(ai.executiveSummary)}
+                        </div>
+                        <div style="font-size: 11px; color: var(--text-secondary);">
+                            Źródło analizy: ${escapeTrHtml(ai.sourceBasis)} · Wygenerowano: ${new Date(ai.generatedAt).toLocaleString('pl-PL')}
+                        </div>
+                    </div>
+
+                                        <!-- Wyniki historyczne vs Marże i Cash Flow -->
+                    <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(290px, 1fr)); gap: 14px;">
+                        <div style="background: var(--bg-secondary); border: 1px solid var(--border-color); border-radius: 8px; padding: 14px;">
+                            <h3 style="margin: 0 0 10px 0; font-size: 14px; color: var(--text-primary);">
+                                <i class="fa-solid fa-chart-column" style="color: #00B0FF; margin-right: 6px;"></i>Wyniki historyczne (GAAP vs non-GAAP)
+                            </h3>
+                            ${renderBulletList(ai.historicalResults || [], '#00B0FF')}
+                        </div>
+                        <div style="background: var(--bg-secondary); border: 1px solid var(--border-color); border-radius: 8px; padding: 14px;">
+                            <h3 style="margin: 0 0 10px 0; font-size: 14px; color: var(--text-primary);">
+                                <i class="fa-solid fa-coins" style="color: #FFB300; margin-right: 6px;"></i>Marże, Bookings &amp; Cash Flow (FCF / CapEx)
+                            </h3>
+                            ${renderBulletList(ai.marginsAndCashFlow || [], '#FFB300')}
+                        </div>
+                    </div>
+
+
+                    <!-- Guidance & Outlook -->
+                    <div style="background: var(--bg-secondary); border: 1px solid var(--border-color); border-radius: 8px; padding: 14px;">
+                        <h3 style="margin: 0 0 10px 0; font-size: 14px; color: var(--text-primary);">
+                            <i class="fa-solid fa-bullseye" style="color: #448AFF; margin-right: 6px;"></i>Guidance &amp; Outlook (Prognozy zarządu)
+                        </h3>
+                        ${renderBulletList(ai.guidance, '#448AFF')}
+                    </div>
+
+                    <!-- 2 kolumny: Key Drivers vs Headwinds -->
+                    <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(290px, 1fr)); gap: 14px;">
+                        <div style="background: var(--bg-secondary); border: 1px solid var(--border-color); border-left: 3px solid #3CD859; border-radius: 8px; padding: 14px;">
+                            <h3 style="margin: 0 0 10px 0; font-size: 14px; color: #3CD859;">
+                                <i class="fa-solid fa-arrow-trend-up" style="margin-right: 6px;"></i>Key Drivers (Plusy)
+                            </h3>
+                            ${renderBulletList(ai.keyDrivers, '#3CD859')}
+                        </div>
+                        <div style="background: var(--bg-secondary); border: 1px solid var(--border-color); border-left: 3px solid #FF5252; border-radius: 8px; padding: 14px;">
+                            <h3 style="margin: 0 0 10px 0; font-size: 14px; color: #FF5252;">
+                                <i class="fa-solid fa-triangle-exclamation" style="margin-right: 6px;"></i>Headwinds &amp; Risks (Ryzyka)
+                            </h3>
+                            ${renderBulletList(ai.headwinds, '#FF5252')}
+                        </div>
+                    </div>
+
+                    ${qaHtml}
+                </div>`;
+        }
+    }
+
+    // --- 2. ZAWARTOŚĆ PODZAKŁADKI: SEC 8-K EXHIBIT 99.1 ---
+    // --- 2. ZAWARTOŚĆ PODZAKŁADKI: SEC 8-K EXHIBIT 99.1 ---
+    if (transcriptSubTab === 'release') {
+        if (!secRel) {
+            subTabContentHtml = `
+                <div style="background: var(--bg-secondary); border: 1px dashed var(--border-color); border-radius: 8px; padding: 40px 20px; text-align: center; color: var(--text-secondary); font-size: 13px;">
+                    Brak komunikatu 8-K (Item 2.02 / Exhibit 99.1) w bazie SEC EDGAR dla <strong>${escapeTrHtml(tk)}</strong>.
+                </div>`;
+        } else {
+            const releaseBodyHtml = secRel.html
+                ? secRel.html
+                : highlightTrText(secRel.text, transcriptSearchTerm);
+
+            subTabContentHtml = `
+                <style>
+                    .sec-release-body {
+                        font-size: 13px;
+                        color: var(--text-primary);
+                        line-height: 1.6;
+                        max-height: 68vh;
+                        overflow-y: auto;
+                        padding-right: 10px;
+                    }
+                    .sec-release-body p, .sec-release-body div {
+                        margin: 0 0 9px 0;
+                    }
+                    .sec-release-body h1, .sec-release-body h2, .sec-release-body h3, .sec-release-body h4 {
+                        margin: 16px 0 8px 0;
+                        font-size: 14px;
+                        font-weight: 700;
+                        color: var(--text-primary);
+                    }
+                    .sec-release-body ul, .sec-release-body ol {
+                        margin: 6px 0 12px 0;
+                        padding-left: 22px;
+                    }
+                    .sec-release-body li {
+                        margin-bottom: 6px;
+                        padding-left: 4px;
+                    }
+                    .sec-release-body .sec-rel-table-wrap {
+                        width: 100%;
+                        overflow-x: auto;
+                        margin: 14px 0;
+                        border: 1px solid var(--border-color);
+                        border-radius: 6px;
+                    }
+                    .sec-release-body table {
+                        width: 100%;
+                        border-collapse: collapse;
+                        font-size: 12px;
+                        background: var(--bg-primary, transparent);
+                    }
+                    .sec-release-body th, .sec-release-body td {
+                        padding: 6px 10px;
+                        border-bottom: 1px solid var(--border-color);
+                        text-align: left;
+                        vertical-align: top;
+                    }
+                    .sec-release-body th {
+                        background: rgba(150, 150, 150, 0.12);
+                        font-weight: 700;
+                        white-space: nowrap;
+                    }
+                    .sec-release-body td[data-num="1"], .sec-release-body th[data-num="1"] {
+                        text-align: right;
+                        font-variant-numeric: tabular-nums;
+                        white-space: nowrap;
+                    }
+                    .sec-release-body tr:nth-child(even) td {
+                        background: rgba(150, 150, 150, 0.04);
+                    }
+                    .sec-release-body tr:last-child td {
+                        border-bottom: none;
+                    }
+                </style>
+                <div style="background: var(--bg-secondary); border: 1px solid var(--border-color); border-radius: 8px; padding: 16px; display: flex; flex-direction: column; gap: 12px;">
+                    <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px; padding-bottom: 10px; border-bottom: 1px solid var(--border-color);">
+                        <div style="font-size: 12px; color: var(--text-secondary);">
+                            Form 8-K · Data złożenia: <strong style="color: var(--text-primary);">${escapeTrHtml(secRel.filingDate)}</strong>
+                            · Załącznik: <strong>${escapeTrHtml(secRel.exhibitName)}</strong>
+                        </div>
+                        <a href="${escapeTrHtml(secRel.url)}" target="_blank" style="color: #448AFF; font-size: 12px; text-decoration: none; font-weight: 600;">
+                            Otwórz oryginał w SEC EDGAR <i class="fa-solid fa-arrow-up-right-from-square" style="margin-left: 4px;"></i>
+                        </a>
+                    </div>
+                    <div class="sec-release-body">
+                        ${releaseBodyHtml}
+                    </div>
+                </div>`;
+        }
+    }
+
+
+    // --- 3. ZAWARTOŚĆ PODZAKŁADKI: FULL TRANSCRIPT ---
+    if (transcriptSubTab === 'full') {
+        if (!tr) {
+            subTabContentHtml = `
+                <div style="background: var(--bg-secondary); border: 1px dashed var(--border-color); border-radius: 8px; padding: 40px 20px; text-align: center; color: var(--text-secondary); font-size: 13px; display: flex; flex-direction: column; align-items: center; gap: 12px;">
+                    <div>Nie znaleziono automatycznie transkryptu dla <strong>${escapeTrHtml(tk)}</strong>.</div>
+                    <button id="tr-empty-paste-btn" class="toggle-btn" style="padding: 7px 14px; font-size: 12px;">
+                        <i class="fa-solid fa-paste" style="margin-right: 6px;"></i>Wklej transkrypt ręcznie
+                    </button>
+                </div>`;
+        } else {
+            const activeText =
+                transcriptSectionView === 'prepared'
+                    ? tr.preparedRemarks || tr.fullText
+                    : transcriptSectionView === 'qa'
+                    ? tr.qaSection || 'Brak wyodrębnionej sekcji Q&A w tym transkrypcie.'
+                    : tr.fullText;
+
+            const chipsHtml = TRANSCRIPT_QUICK_KEYWORDS.map(kw => {
+                const active = transcriptSearchTerm.toLowerCase() === kw.toLowerCase();
+                return `<button class="tr-kw-chip toggle-btn ${active ? 'active' : ''}" data-kw="${kw}" style="font-size: 11px; padding: 3px 9px;">${kw}</button>`;
+            }).join('');
+
+            subTabContentHtml = `
+                <div style="background: var(--bg-secondary); border: 1px solid var(--border-color); border-radius: 8px; padding: 16px; display: flex; flex-direction: column; gap: 12px;">
+                    <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px; padding-bottom: 10px; border-bottom: 1px solid var(--border-color);">
+                        <div>
+                            <div style="font-size: 14px; font-weight: 700; color: var(--text-primary);">${escapeTrHtml(tr.title)}</div>
+                            <div style="font-size: 11px; color: var(--text-secondary); margin-top: 2px;">
+                                Źródło: <strong>${escapeTrHtml(tr.source)}</strong>${tr.date ? ` · ${escapeTrHtml(tr.date)}` : ''} · ~${tr.wordCount.toLocaleString('pl-PL')} słów
+                            </div>
+                        </div>
+                        ${tr.url ? `<a href="${escapeTrHtml(tr.url)}" target="_blank" style="color: #448AFF; font-size: 12px; text-decoration: none; font-weight: 600;">
+                            Otwórz oryginał <i class="fa-solid fa-arrow-up-right-from-square" style="margin-left: 4px;"></i>
+                        </a>` : ''}
+                    </div>
+
+                    <!-- Sekcje + wyszukiwarka fraz -->
+                    <div style="display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: space-between;">
+                        <div style="display: flex; gap: 4px;">
+                            <button class="tr-sec-btn toggle-btn ${transcriptSectionView === 'all' ? 'active' : ''}" data-sec="all" style="font-size: 11px; padding: 4px 10px;">Całość</button>
+                            <button class="tr-sec-btn toggle-btn ${transcriptSectionView === 'prepared' ? 'active' : ''}" data-sec="prepared" style="font-size: 11px; padding: 4px 10px;">Prepared Remarks</button>
+                            <button class="tr-sec-btn toggle-btn ${transcriptSectionView === 'qa' ? 'active' : ''}" data-sec="qa" style="font-size: 11px; padding: 4px 10px;">Q&amp;A</button>
+                        </div>
+                        <input id="tr-search-input" type="text" value="${escapeTrHtml(transcriptSearchTerm)}" placeholder="Podświetl frazę (np. margin, capex)..."
+                            style="padding: 5px 10px; border-radius: 6px; border: 1px solid var(--border-color); background: var(--search-bg); color: var(--text-primary); font-size: 12px; outline: none; width: 230px;">
+                    </div>
+
+                    <div style="display: flex; gap: 5px; flex-wrap: wrap; align-items: center;">
+                        <span style="font-size: 11px; color: var(--text-secondary); margin-right: 4px;">Szybkie filtry:</span>
+                        ${chipsHtml}
+                        ${transcriptSearchTerm ? `<button id="tr-clear-kw" style="background: none; border: none; color: #FF5252; cursor: pointer; font-size: 11px; margin-left: 4px;">Wyczyść</button>` : ''}
+                    </div>
+
+                    <div style="font-size: 13px; color: var(--text-primary); line-height: 1.68; max-height: 65vh; overflow-y: auto; padding-right: 8px;">
+                        ${highlightTrText(activeText, transcriptSearchTerm)}
+                    </div>
+                </div>`;
+        }
+    }
+
+    // --- MODAL WKLEJANIA WŁASNEGO TEKSTU ---
+    const pasteModalHtml = transcriptShowPasteModal ? `
+        <div id="tr-paste-modal-bg" style="position: fixed; inset: 0; background: rgba(0,0,0,0.6); z-index: 9999; display: flex; align-items: center; justify-content: center;">
+            <div style="background: var(--bg-primary, #131722); border: 1px solid var(--border-color); border-radius: 10px; padding: 18px; width: 580px; max-width: 94vw; display: flex; flex-direction: column; gap: 12px;">
+                <div style="display: flex; justify-content: space-between; align-items: center;">
+                    <h3 style="margin: 0; font-size: 15px;">Wklej transkrypt lub raport wynikowy dla ${escapeTrHtml(tk)}</h3>
+                    <button id="tr-close-paste" style="background: none; border: none; color: var(--text-secondary); cursor: pointer; font-size: 16px;">✕</button>
+                </div>
+                <input id="tr-paste-title" type="text" placeholder="Tytuł (opcjonalnie, np. Q1 2026 Earnings Call)"
+                    style="padding: 8px 10px; border-radius: 6px; border: 1px solid var(--border-color); background: var(--search-bg); color: var(--text-primary); font-size: 12px;">
+                <textarea id="tr-paste-text" rows="12" placeholder="Wklej pełny tekst transkryptu lub komunikatu wynikowego (np. z Investing.com, Seeking Alpha lub raportu GPW)..."
+                    style="padding: 10px; border-radius: 6px; border: 1px solid var(--border-color); background: var(--search-bg); color: var(--text-primary); font-size: 12px; resize: vertical; line-height: 1.45;"></textarea>
+                <div style="display: flex; justify-content: flex-end; gap: 8px;">
+                    <button id="tr-cancel-paste" class="toggle-btn" style="padding: 7px 14px;">Anuluj</button>
+                    <button id="tr-submit-paste" style="background: var(--accent-color, #2962FF); color: #fff; border: none; border-radius: 6px; padding: 7px 16px; font-weight: 600; cursor: pointer;">
+                        Zapisz i analizuj Llamą
+                    </button>
+                </div>
+            </div>
+        </div>` : '';
+
+    const warningsHtml =
+        Array.isArray(d?.warnings) && d.warnings.length > 0
+            ? `<div style="background: rgba(255,179,0,0.1); border: 1px solid rgba(255,179,0,0.35); color: #FFB300; border-radius: 6px; padding: 8px 12px; font-size: 12px;">
+                   ${d.warnings.map((w: string) => `<div>• ${escapeTrHtml(w)}</div>`).join('')}
+               </div>`
+            : '';
+
+    container.innerHTML = `
+        <div style="display: flex; flex-direction: column; gap: 16px;">
+            <!-- Nagłówek -->
+            <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px;">
+                <div>
+                    <h2 style="margin: 0; font-size: 18px; color: var(--text-primary);">
+                        Transcript Analyzer · <span style="color: var(--text-secondary); font-weight: 500;">${escapeTrHtml(d?.companyName || currentQuoteInfo?.name || tk)}</span>
+                    </h2>
+                    <div style="font-size: 12px; color: var(--text-secondary); margin-top: 2px;">
+                        Lokalna analiza wyników (Llama-3.2-3B) · SEC 8-K Exhibit 99.1 · Pełny transkrypt Q&amp;A
+                    </div>
+                </div>
+                <div style="display: flex; gap: 8px; flex-wrap: wrap;">
+                    <button id="tr-open-paste-btn" class="toggle-btn" style="font-size: 12px; padding: 6px 12px;">
+                        <i class="fa-solid fa-paste" style="margin-right: 5px;"></i>Wklej tekst
+                    </button>
+                    <button id="tr-refresh-btn" class="toggle-btn" style="font-size: 12px; padding: 6px 12px;">
+                        <i class="fa-solid fa-rotate-right" style="margin-right: 5px;"></i>Odśwież
+                    </button>
+                </div>
+            </div>
+
+            ${transcriptError ? `
+            <div style="background: rgba(255,82,82,0.12); border: 1px solid rgba(255,82,82,0.35); color: #FF5252; border-radius: 6px; padding: 9px 12px; font-size: 12px;">
+                ${escapeTrHtml(transcriptError)}
+            </div>` : ''}
+
+            ${warningsHtml}
+
+            <!-- 3 podzakładki u góry -->
+            <div style="display: flex; gap: 6px; border-bottom: 1px solid var(--border-color); padding-bottom: 10px; flex-wrap: wrap;">
+                <button class="tr-subtab-btn toggle-btn ${transcriptSubTab === 'ai' ? 'active' : ''}" data-sub="ai" style="font-size: 12px; padding: 6px 14px;">
+                    <i class="fa-solid fa-wand-magic-sparkles" style="margin-right: 6px;"></i>AI Summary &amp; Insights
+                </button>
+                <button class="tr-subtab-btn toggle-btn ${transcriptSubTab === 'release' ? 'active' : ''}" data-sub="release" style="font-size: 12px; padding: 6px 14px;">
+                    <i class="fa-solid fa-file-lines" style="margin-right: 6px;"></i>Earnings Release (SEC 8-K) ${secRel ? '✓' : ''}
+                </button>
+                <button class="tr-subtab-btn toggle-btn ${transcriptSubTab === 'full' ? 'active' : ''}" data-sub="full" style="font-size: 12px; padding: 6px 14px;">
+                    <i class="fa-solid fa-microphone-lines" style="margin-right: 6px;"></i>Full Transcript ${tr ? '✓' : ''}
+                </button>
+            </div>
+
+            ${subTabContentHtml}
+        </div>
+        ${pasteModalHtml}
+    `;
+
+    // --- EVENT LISTENERY ---
+    container.querySelectorAll('.tr-subtab-btn').forEach(btn => {
+        btn.addEventListener('click', (e) => {
+            transcriptSubTab = (e.currentTarget as HTMLElement).dataset.sub as 'ai' | 'release' | 'full';
+            renderTranscriptTab();
+        });
+    });
+
+    container.querySelectorAll('.tr-sec-btn').forEach(btn => {
+        btn.addEventListener('click', (e) => {
+            transcriptSectionView = (e.currentTarget as HTMLElement).dataset.sec as 'all' | 'prepared' | 'qa';
+            renderTranscriptTab();
+        });
+    });
+
+    container.querySelectorAll('.tr-kw-chip').forEach(btn => {
+        btn.addEventListener('click', (e) => {
+            const kw = (e.currentTarget as HTMLElement).dataset.kw || '';
+            transcriptSearchTerm = transcriptSearchTerm.toLowerCase() === kw.toLowerCase() ? '' : kw;
+            renderTranscriptTab();
+        });
+    });
+
+    document.getElementById('tr-clear-kw')?.addEventListener('click', () => {
+        transcriptSearchTerm = '';
+        renderTranscriptTab();
+    });
+
+    const trSearch = document.getElementById('tr-search-input') as HTMLInputElement | null;
+    trSearch?.addEventListener('input', (e) => {
+        transcriptSearchTerm = (e.currentTarget as HTMLInputElement).value;
+        renderTranscriptTab();
+        const fresh = document.getElementById('tr-search-input') as HTMLInputElement | null;
+        if (fresh) {
+            fresh.focus();
+            fresh.setSelectionRange(fresh.value.length, fresh.value.length);
+        }
+    });
+
+    document.getElementById('tr-refresh-btn')?.addEventListener('click', () => loadAndRenderTranscriptTab(true));
+    document.getElementById('tr-run-llama-btn')?.addEventListener('click', () => triggerTranscriptLlamaAnalysis());
+    document.getElementById('tr-rerun-llama-btn')?.addEventListener('click', () => triggerTranscriptLlamaAnalysis());
+
+    const openPaste = () => {
+        transcriptShowPasteModal = true;
+        renderTranscriptTab();
+    };
+    document.getElementById('tr-open-paste-btn')?.addEventListener('click', openPaste);
+    document.getElementById('tr-empty-paste-btn')?.addEventListener('click', openPaste);
+
+    const closePaste = () => {
+        transcriptShowPasteModal = false;
+        renderTranscriptTab();
+    };
+    document.getElementById('tr-close-paste')?.addEventListener('click', closePaste);
+    document.getElementById('tr-cancel-paste')?.addEventListener('click', closePaste);
+
+    document.getElementById('tr-submit-paste')?.addEventListener('click', async () => {
+        const rawText = (document.getElementById('tr-paste-text') as HTMLTextAreaElement)?.value.trim() || '';
+        const title = (document.getElementById('tr-paste-title') as HTMLInputElement)?.value.trim() || '';
+        if (rawText.length < 100) {
+            alert('Wklej co najmniej 100 znaków tekstu.');
+            return;
+        }
+
+        transcriptShowPasteModal = false;
+        transcriptAiRunning = true;
+        transcriptSubTab = 'ai';
+        transcriptError = null;
+        renderTranscriptTab();
+
+        try {
+            const api = (window as any).electronAPI;
+            const updated = await api.analyzeCustomTranscript({
+                ticker: tk,
+                companyName: currentQuoteInfo?.name || tk,
+                rawText,
+                title
+            });
+            if (currentLoadedTicker?.toUpperCase() === tk && updated) {
+                currentTranscriptData = updated;
+                transcriptLoadedTicker = tk;
+            }
+        } catch (err: any) {
+            transcriptError = err?.message || 'Błąd analizy wklejonego tekstu.';
+        } finally {
+            transcriptAiRunning = false;
+            await refreshLocalLlamaStatus();
+            if (currentMainTab === 'transcript') {
+                renderTranscriptTab();
+            }
+        }
+    });
+}
+
+
+// ==========================================
+// --- MODUŁ ESG ANALYSIS (BESG / LSEG) ---
+// ==========================================
+
+let currentEsgData: any = null;
+let esgLoadedTicker: string | null = null;
+let esgLoading = false;
+let esgPillarChartInstance: any = null;
+
+function escapeEsgHtml(str: string): string {
+    return String(str || '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;');
+}
+
+async function loadAndRenderEsgTab(forceRefresh = false, lsegQueryOverride?: string | null) {
+    if (!currentLoadedTicker) {
+        renderEsgTab();
+        return;
+    }
+
+    const tk = currentLoadedTicker.toUpperCase();
+    if (!forceRefresh && !lsegQueryOverride && esgLoadedTicker === tk && currentEsgData) {
+        renderEsgTab();
+        return;
+    }
+
+    esgLoading = true;
+    renderEsgTab();
+
+    try {
+        const api = (window as any).electronAPI;
+        const res = api?.getEsgData
+            ? await api.getEsgData({
+                  ticker: tk,
+                  lsegQuery: lsegQueryOverride || null,
+                  forceRefresh
+              })
+            : null;
+
+        if (currentLoadedTicker?.toUpperCase() === tk) {
+            currentEsgData = res;
+            esgLoadedTicker = tk;
+        }
+    } catch (err) {
+        console.error('Błąd ładowania ESG:', err);
+    } finally {
+        esgLoading = false;
+        if (currentMainTab === 'esg') {
+            renderEsgTab();
+        }
+    }
+}
+
+function getIssRiskColor(val: number | null): string {
+    if (val == null) return 'var(--text-secondary)';
+    if (val <= 3) return '#3CD859';
+    if (val <= 6) return '#FFB300';
+    return '#FF5252';
+}
+
+function formatLsegScore(val: number | null): string {
+    if (val == null || !Number.isFinite(val)) return '—';
+    return Number.isInteger(val) ? String(val) : val.toFixed(1);
+}
+
+function getLsegScoreColor(val: number | null): string {
+    if (val == null) return 'var(--text-secondary)';
+    if (val >= 4.0) return '#00897B'; // Advanced / Leading
+    if (val >= 3.0) return '#3CD859'; // Established
+    if (val >= 2.0) return '#FFB300'; // Developing
+    return '#FF5252';                 // Limited / Not engaging
+}
+
+function renderEsgPillarChart(d: any) {
+    if (esgPillarChartInstance) {
+        esgPillarChartInstance.destroy();
+        esgPillarChartInstance = null;
+    }
+
+    const ctx = document.getElementById('esg-pillars-chart') as HTMLCanvasElement | null;
+    if (!ctx) return;
+
+    const lseg = d.lseg || {};
+    const hasPillars =
+        lseg.environmental != null || lseg.social != null || lseg.governance != null;
+
+    if (!hasPillars) return;
+
+    esgPillarChartInstance = new Chart(ctx, {
+        type: 'bar',
+        data: {
+            labels: ['Environmental (E)', 'Social (S)', 'Governance (G)'],
+            datasets: [
+                {
+                    label: `${d.ticker} LSEG Score (0–5, wyżej = lepiej)`,
+                    data: [lseg.environmental ?? 0, lseg.social ?? 0, lseg.governance ?? 0],
+                    backgroundColor: ['#00897B', '#448AFF', '#7E57C2'],
+                    borderRadius: 5,
+                    barPercentage: 0.48
+                }
+            ]
+        },
+        options: {
+            responsive: true,
+            maintainAspectRatio: false,
+            plugins: {
+                legend: { display: true, position: 'top', labels: { color: 'var(--text-primary)', boxWidth: 10 } },
+                tooltip: {
+                    callbacks: {
+                        label: (c: any) => `${c.dataset.label}: ${formatLsegScore(c.parsed.y)} / 5`
+                    }
+                }
+            },
+            scales: {
+                x: { grid: { display: false }, ticks: { color: 'var(--text-primary)' } },
+                y: {
+                    min: 0,
+                    max: 5,
+                    ticks: { stepSize: 1, color: 'var(--text-secondary)' },
+                    grid: { color: 'rgba(150,150,150,0.1)' }
+                }
+            }
+        }
+    });
+}
+
+function renderEsgTab() {
+    const container = document.getElementById('esg-container');
+    if (!container) return;
+
+    if (!currentLoadedTicker) {
+        container.innerHTML = `
+            <div style="text-align: center; padding: 60px 20px; color: var(--text-secondary);">
+                Wybierz spółkę z watchlisty lub wyszukiwarki, aby wyświetlić analizę ESG (LSEG + ISS + KnowESG).
+            </div>`;
+        return;
+    }
+
+    const tk = currentLoadedTicker.toUpperCase();
+
+    if (esgLoading) {
+        container.innerHTML = `
+            <div style="text-align: center; padding: 64px 20px; color: var(--text-secondary);">
+                <i class="fa-solid fa-circle-notch fa-spin" style="font-size: 22px; margin-bottom: 10px; display: block; color: var(--accent-color, #2962FF);"></i>
+                Pobieranie danych LSEG Sustainability Ratings, ISS Governance i KnowESG dla <strong>${escapeEsgHtml(tk)}</strong>...
+            </div>`;
+        return;
+    }
+
+    const d = currentEsgData;
+    if (!d) {
+        container.innerHTML = `
+            <div style="text-align: center; padding: 60px 20px; color: var(--text-secondary);">
+                Brak danych ESG dla <strong>${escapeEsgHtml(tk)}</strong>.
+            </div>`;
+        return;
+    }
+
+    const lseg = d.lseg || {};
+    const iss = d.issGovernance || {};
+    const know = d.knowEsg || {};
+
+    const mainLsegScore = lseg.combinedScore ?? lseg.esgScore ?? null;
+    const mainLsegColor = getLsegScoreColor(mainLsegScore);
+
+    // Przycisk pobrania raportu ESG (KnowESG PDF lub awaryjne wyszukiwanie PDF)
+    const fallbackReportSearchUrl = `https://www.google.com/search?q=${encodeURIComponent(
+        `"${d.companyName}" "sustainability report" OR "ESG report" filetype:pdf`
+    )}`;
+    const reportHref = know.reportUrl || fallbackReportSearchUrl;
+    const reportBtnLabel = know.reportUrl ? `Download ${d.ticker} ESG Report` : `Szukaj raportu ESG (PDF)`;
+
+    // Paski ISS Governance QualityScore (1-10)
+    const issMetrics = [
+        { label: 'Audit Risk', val: iss.auditRisk, hint: 'Jakość audytu i ryzyko księgowe' },
+        { label: 'Board Risk', val: iss.boardRisk, hint: 'Niezależność i skład rady nadzorczej' },
+        { label: 'Compensation Risk', val: iss.compensationRisk, hint: 'Powiązanie premii zarządu z wynikami' },
+        { label: 'Shareholder Rights', val: iss.shareHolderRightsRisk, hint: 'Prawa głosu, klasy akcji, przejęcia' }
+    ];
+
+    const issBarsHtml = iss.available
+        ? issMetrics
+              .map((m) => {
+                  const pct = m.val != null ? Math.min(100, (m.val / 10) * 100) : 0;
+                  const col = getIssRiskColor(m.val);
+                  return `
+                    <div style="display: flex; flex-direction: column; gap: 4px;" title="${m.hint}">
+                        <div style="display: flex; justify-content: space-between; font-size: 12px;">
+                            <span style="color: var(--text-primary);">${m.label}</span>
+                            <strong style="color: ${col};">${m.val != null ? `${m.val} / 10` : '—'}</strong>
+                        </div>
+                        <div style="height: 7px; border-radius: 4px; background: rgba(150,150,150,0.16); overflow: hidden;">
+                            <div style="width: ${pct}%; height: 100%; background: ${col}; border-radius: 4px;"></div>
+                        </div>
+                    </div>`;
+              })
+              .join('')
+        : `<div style="font-size: 12px; color: var(--text-secondary);">Brak oceny ISS Governance QualityScore dla tej spółki.</div>`;
+
+    // Podkategorie LSEG (np. Emissions, Resource Use, Workforce, Shareholders...)
+    const lsegCategories: any[] = Array.isArray(lseg.categories) ? lseg.categories : [];
+    const pillarSections = [
+        { key: 'E', title: 'Environmental', score: lseg.environmental, color: '#00897B' },
+        { key: 'S', title: 'Social', score: lseg.social, color: '#448AFF' },
+        { key: 'G', title: 'Governance', score: lseg.governance, color: '#7E57C2' }
+    ];
+
+    const lsegBreakdownHtml = pillarSections
+        .map((sec) => {
+            const items = lsegCategories.filter((c: any) => c.pillar === sec.key);
+            if (sec.score == null && items.length === 0) return '';
+
+            return `
+                <div style="border-top: 1px solid var(--border-color); padding-top: 10px; display: flex; flex-direction: column; gap: 6px;">
+                    <div style="display: flex; justify-content: space-between; align-items: center;">
+                        <div style="display: flex; align-items: center; gap: 7px;">
+                            <span style="width: 10px; height: 10px; border-radius: 3px; background: ${sec.color}; display: inline-block;"></span>
+                            <strong style="font-size: 13px; color: var(--text-primary);">${sec.title}</strong>
+                        </div>
+                        <strong style="font-size: 14px; color: ${sec.color};">${formatLsegScore(sec.score)} <span style="font-size: 11px; color: var(--text-secondary); font-weight: 400;">/ 5</span></strong>
+                    </div>
+                    ${items
+                        .map((it: any) => {
+                            const pct = Math.min(100, (Number(it.score) / 5) * 100);
+                            return `
+                                <div style="display: grid; grid-template-columns: 1fr 90px 30px; align-items: center; gap: 8px; font-size: 12px; padding-left: 17px;">
+                                    <span style="color: var(--text-secondary);">${escapeEsgHtml(it.name)}</span>
+                                    <div style="height: 6px; border-radius: 3px; background: rgba(150,150,150,0.16); overflow: hidden;">
+                                        <div style="width: ${pct}%; height: 100%; background: ${sec.color}; opacity: 0.85; border-radius: 3px;"></div>
+                                    </div>
+                                    <strong style="text-align: right; color: var(--text-primary);">${formatLsegScore(it.score)}</strong>
+                                </div>`;
+                        })
+                        .join('')}
+                </div>`;
+        })
+        .filter(Boolean)
+        .join('');
+
+
+    // Sekcja Key Insights (KnowESG)
+    const insightsList: string[] = Array.isArray(know.keyInsights) ? know.keyInsights : [];
+    const keyInsightsHtml =
+        insightsList.length > 0
+            ? `<div style="background: var(--bg-secondary); border: 1px solid var(--border-color); border-left: 3px solid #448AFF; border-radius: 8px; padding: 14px 16px; display: flex; flex-direction: column; gap: 10px;">
+                   <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px;">
+                       <h3 style="margin: 0; font-size: 14px; color: var(--text-primary);">
+                           <i class="fa-solid fa-lightbulb" style="color: #FFB300; margin-right: 6px;"></i>Key Insights (KnowESG)
+                       </h3>
+                       ${know.reportUrl ? `
+                       <a href="${escapeEsgHtml(know.reportUrl)}" target="_blank" style="text-decoration: none; color: #448AFF; font-size: 12px; font-weight: 600;">
+                           <i class="fa-solid fa-file-arrow-down" style="margin-right: 5px;"></i>${escapeEsgHtml(know.reportLabel || 'Download ESG Report')} ↗
+                       </a>` : ''}
+                   </div>
+                   <div style="display: flex; flex-direction: column; gap: 8px; font-size: 13px; color: var(--text-primary); line-height: 1.5;">
+                       ${insightsList
+                           .map(
+                               (item) => `
+                               <div style="display: flex; align-items: flex-start; gap: 8px;">
+                                   <span style="color: #448AFF; font-weight: 700; flex-shrink: 0;">•</span>
+                                   <span>${escapeEsgHtml(item)}</span>
+                               </div>`
+                           )
+                           .join('')}
+                   </div>
+               </div>`
+            : '';
+
+    // Tabela Peers (ISS Governance QualityScore + P/E)
+    const allPeerRows = [
+        {
+            isMain: true,
+            ticker: d.ticker,
+            name: d.companyName,
+            pe: d.pe,
+            issOverallRisk: iss.overallRisk,
+            auditRisk: iss.auditRisk,
+            boardRisk: iss.boardRisk,
+            compensationRisk: iss.compensationRisk,
+            shareHolderRightsRisk: iss.shareHolderRightsRisk
+        },
+        ...(d.peers || []).map((p: any) => ({ ...p, isMain: false }))
+    ];
+
+    const fmtIssCell = (val: number | null) =>
+        val != null
+            ? `<span style="color: ${getIssRiskColor(val)}; font-weight: 600;">${val}/10</span>`
+            : '<span style="color: var(--text-secondary);">—</span>';
+
+    const peerRowsHtml = allPeerRows
+        .map((p: any) => {
+            const rowStyle = p.isMain
+                ? 'background: rgba(41, 98, 255, 0.12); font-weight: 600;'
+                : 'cursor: pointer;';
+            const clickAttr = p.isMain
+                ? ''
+                : `onclick="window.openScreenerTicker('${escapeEsgHtml(p.ticker)}', 'overview')"`;
+
+            return `
+                <tr class="row-normal" style="${rowStyle}" ${clickAttr}>
+                    <td style="text-align: left;">
+                        <span style="font-weight: 700; color: ${p.isMain ? '#448AFF' : 'var(--text-primary)'};">${escapeEsgHtml(p.ticker)}</span>
+                        <span style="font-size: 11px; color: var(--text-secondary); margin-left: 6px;">${escapeEsgHtml(p.name)}</span>
+                    </td>
+                    <td style="text-align: right;">${fmtIssCell(p.issOverallRisk)}</td>
+                    <td style="text-align: right;">${fmtIssCell(p.auditRisk)}</td>
+                    <td style="text-align: right;">${fmtIssCell(p.boardRisk)}</td>
+                    <td style="text-align: right;">${fmtIssCell(p.compensationRisk)}</td>
+                    <td style="text-align: right;">${fmtIssCell(p.shareHolderRightsRisk)}</td>
+                    <td style="text-align: right;">${p.pe != null ? p.pe.toFixed(1) : '—'}</td>
+                </tr>`;
+        })
+        .join('');
+
+    // Tabela kadry zarządzającej (Governance - wynagrodzenia)
+    const officersHtml =
+        (d.officers || []).length === 0
+            ? `<tr><td colspan="4" style="text-align: center; padding: 20px; color: var(--text-secondary);">Brak danych o wynagrodzeniach zarządu.</td></tr>`
+            : d.officers
+                  .map(
+                      (o: any) => `
+                    <tr class="row-normal">
+                        <td style="text-align: left; font-weight: 600; color: var(--text-primary);">${escapeEsgHtml(o.name)}</td>
+                        <td style="text-align: left; color: var(--text-secondary); font-size: 12px;">${escapeEsgHtml(o.title)}</td>
+                        <td style="text-align: right; color: var(--text-secondary);">${o.age ?? '—'}</td>
+                        <td style="text-align: right; font-weight: 600; color: var(--text-primary);">${o.totalPay != null ? formatUsdCompact(o.totalPay) : '—'}</td>
+                    </tr>`
+                  )
+                  .join('');
+
+    container.innerHTML = `
+        <div style="display: flex; flex-direction: column; gap: 18px;">
+            <!-- Nagłówek + przyciski raportów -->
+            <div style="display: flex; justify-content: space-between; align-items: flex-start; flex-wrap: wrap; gap: 12px;">
+                <div>
+                    <h2 style="margin: 0; font-size: 18px; color: var(--text-primary);">
+                        ESG &amp; Governance Analysis · <span style="color: var(--text-secondary); font-weight: 500;">${escapeEsgHtml(d.companyName)}</span>
+                    </h2>
+                    <div style="font-size: 12px; color: var(--text-secondary); margin-top: 2px;">
+                        ${escapeEsgHtml(d.sector)} · ${escapeEsgHtml(d.industry)}
+                        ${lseg.industryName ? ` · LSEG: ${escapeEsgHtml(lseg.industryName)}` : ''}
+                        ${lseg.fiscalYear ? ` · ${escapeEsgHtml(lseg.fiscalYear)}` : ''}
+                    </div>
+                </div>
+
+                <div style="display: flex; gap: 8px; flex-wrap: wrap;">
+                    <a href="${escapeEsgHtml(reportHref)}" target="_blank" style="text-decoration: none; background: var(--accent-color, #2962FF); color: #fff; border-radius: 6px; padding: 6px 12px; font-size: 12px; font-weight: 600;">
+                        <i class="fa-solid fa-file-pdf" style="margin-right: 6px;"></i>${escapeEsgHtml(reportBtnLabel)}
+                    </a>
+                    ${d.secProxy ? `
+                    <a href="${escapeEsgHtml(d.secProxy.url)}" target="_blank" class="toggle-btn" style="text-decoration: none; font-size: 12px; padding: 6px 12px;">
+                        <i class="fa-solid fa-scale-balanced" style="margin-right: 5px;"></i>SEC ${escapeEsgHtml(d.secProxy.form)} (${escapeEsgHtml(d.secProxy.filingDate)})
+                    </a>` : ''}
+                    <a href="${escapeEsgHtml(lseg.url)}" target="_blank" class="toggle-btn" style="text-decoration: none; font-size: 12px; padding: 6px 12px;">
+                        LSEG Finder <i class="fa-solid fa-arrow-up-right-from-square" style="margin-left: 4px; font-size: 10px;"></i>
+                    </a>
+                    <a href="${escapeEsgHtml(know.pageUrl)}" target="_blank" class="toggle-btn" style="text-decoration: none; font-size: 12px; padding: 6px 12px;">
+                        KnowESG <i class="fa-solid fa-arrow-up-right-from-square" style="margin-left: 4px; font-size: 10px;"></i>
+                    </a>
+                    <button id="esg-refresh-btn" class="toggle-btn" style="font-size: 12px; padding: 6px 12px;">
+                        <i class="fa-solid fa-rotate-right" style="margin-right: 5px;"></i>Odśwież
+                    </button>
+                </div>
+            </div>
+
+            <!-- 4 GÓRNE KARTY KPI (LSEG + ISS GOVERNANCE) -->
+            <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 12px;">
+                <!-- Karta 1: LSEG Combined / Overall ESG Score -->
+<!-- Karta 1: LSEG ESG Score (0-5) -->
+<div style="background: var(--bg-secondary); border: 1px solid var(--border-color); border-radius: 8px; padding: 14px; display: flex; flex-direction: column; gap: 6px;">
+    <div style="display: flex; justify-content: space-between; align-items: center;">
+        <span style="font-size: 11px; color: var(--text-secondary); text-transform: uppercase; font-weight: 700;">LSEG ESG Score</span>
+        <a href="${escapeEsgHtml(lseg.url)}" target="_blank" style="color: #448AFF; font-size: 11px; text-decoration: none;">LSEG ↗</a>
+    </div>
+    <div style="display: flex; align-items: baseline; gap: 8px;">
+        <span style="font-size: 26px; font-weight: 800; color: ${mainLsegColor};">
+            ${lseg.esgScore != null ? `${formatLsegScore(lseg.esgScore)}<span style="font-size: 13px; color: var(--text-secondary); font-weight: 500;"> / 5</span>` : '—'}
+        </span>
+        ${lseg.tier ? `<span style="background: rgba(68,138,255,0.14); color: ${mainLsegColor}; padding: 2px 7px; border-radius: 4px; font-size: 11px; font-weight: 700;">${escapeEsgHtml(lseg.tier)}</span>` : ''}
+    </div>
+    <div style="font-size: 11px; color: var(--text-secondary);">
+        Skala LSEG 0–5 (0 Not engaging · 5 Leading)
+    </div>
+    <div style="display: flex; gap: 6px; margin-top: auto; padding-top: 4px;">
+        <input id="esg-lseg-query-input" type="text" value="${escapeEsgHtml(lseg.queryUsed || d.companyName)}" placeholder="Nazwa w LSEG..."
+            style="flex: 1; min-width: 0; padding: 3px 7px; border-radius: 4px; border: 1px solid var(--border-color); background: var(--search-bg); color: var(--text-primary); font-size: 11px;">
+        <button id="esg-lseg-query-btn" class="toggle-btn" style="font-size: 11px; padding: 3px 8px;">Szukaj</button>
+    </div>
+</div>
+
+<!-- Karta 2: LSEG Filary E / S / G -->
+<div style="background: var(--bg-secondary); border: 1px solid var(--border-color); border-radius: 8px; padding: 14px; display: flex; flex-direction: column; gap: 8px;">
+    <div style="font-size: 11px; color: var(--text-secondary); text-transform: uppercase; font-weight: 700;">LSEG Filary (E / S / G)</div>
+    <div style="display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; text-align: center; margin-top: 2px;">
+        <div>
+            <div style="font-size: 11px; color: var(--text-secondary);">Env</div>
+            <div style="font-size: 21px; font-weight: 800; color: #00897B;">${formatLsegScore(lseg.environmental)}</div>
+        </div>
+        <div>
+            <div style="font-size: 11px; color: var(--text-secondary);">Soc</div>
+            <div style="font-size: 21px; font-weight: 800; color: #448AFF;">${formatLsegScore(lseg.social)}</div>
+        </div>
+        <div>
+            <div style="font-size: 11px; color: var(--text-secondary);">Gov</div>
+            <div style="font-size: 21px; font-weight: 800; color: #7E57C2;">${formatLsegScore(lseg.governance)}</div>
+        </div>
+    </div>
+    <div style="font-size: 11px; color: var(--text-secondary); margin-top: auto;">
+        Średnie sekcji w skali 0–5 (wyżej = lepiej)
+    </div>
+</div>
+
+<!-- Karta 3: LSEG Industry Rank -->
+<div style="background: var(--bg-secondary); border: 1px solid var(--border-color); border-radius: 8px; padding: 14px; display: flex; flex-direction: column; gap: 6px;">
+    <div style="font-size: 11px; color: var(--text-secondary); text-transform: uppercase; font-weight: 700;">LSEG Industry Rank</div>
+    <div style="font-size: 22px; font-weight: 800; color: var(--text-primary); margin-top: 2px;">
+        ${lseg.industryRank ? escapeEsgHtml(lseg.industryRank) : '—'}
+    </div>
+    <div style="font-size: 11px; color: var(--text-secondary); margin-top: auto;">
+        ${lseg.industryName ? escapeEsgHtml(lseg.industryName) : 'Pozycja w grupie branżowej TRBC'}
+    </div>
+</div>
+
+
+                <!-- Karta 4: ISS Governance QualityScore -->
+                <div style="background: var(--bg-secondary); border: 1px solid var(--border-color); border-radius: 8px; padding: 14px; display: flex; flex-direction: column; gap: 6px;">
+                    <div style="font-size: 11px; color: var(--text-secondary); text-transform: uppercase; font-weight: 700;">ISS Governance Risk</div>
+                    <div style="font-size: 24px; font-weight: 800; color: ${getIssRiskColor(iss.overallRisk)};">
+                        ${iss.overallRisk != null ? `${iss.overallRisk}<span style="font-size: 13px; color: var(--text-secondary); font-weight: 500;"> / 10</span>` : '—'}
+                    </div>
+                    <div style="font-size: 11px; color: var(--text-secondary);">
+                        1 = wzorowy ład · 10 = wysokie ryzyko
+                    </div>
+                    <div style="font-size: 11px; color: var(--text-secondary); margin-top: auto;">
+                        Audyt: <strong>${iss.auditRisk ?? '—'}</strong> · Zarząd: <strong>${iss.boardRisk ?? '—'}</strong> · Płace: <strong>${iss.compensationRisk ?? '—'}</strong>
+                    </div>
+                </div>
+            </div>
+
+            ${keyInsightsHtml}
+
+            <!-- ŚRODKOWY PANEL 2-KOLUMNOWY: WYKRES LSEG (E/S/G) + ISS GOVERNANCE QUALITYSCORE -->
+            <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 16px;">
+                <div style="background: var(--bg-secondary); border: 1px solid var(--border-color); border-radius: 8px; padding: 16px; display: flex; flex-direction: column; gap: 10px;">
+                    <div style="display: flex; justify-content: space-between; align-items: center;">
+                        <h3 style="margin: 0; font-size: 14px; color: var(--text-primary);">LSEG Rozbicie na filary (E / S / G)</h3>
+                        <span style="font-size: 11px; color: var(--text-secondary);">0–5 (wyżej = lepiej)</span>
+                    </div>
+                    <div style="height: 220px; width: 100%; position: relative;">
+                        <canvas id="esg-pillars-chart"></canvas>
+                    </div>
+                    ${lsegBreakdownHtml}
+                </div>
+
+                <div style="background: var(--bg-secondary); border: 1px solid var(--border-color); border-radius: 8px; padding: 16px; display: flex; flex-direction: column; gap: 12px;">
+                    <div style="display: flex; justify-content: space-between; align-items: center;">
+                        <h3 style="margin: 0; font-size: 14px; color: var(--text-primary);">Ład korporacyjny (ISS QualityScore)</h3>
+                        <span style="font-size: 11px; color: var(--text-secondary);">1–10 (niżej = bezpieczniej)</span>
+                    </div>
+                    <div style="display: flex; flex-direction: column; gap: 12px;">
+                        ${issBarsHtml}
+                    </div>
+                </div>
+            </div>
+
+            <!-- PEER BENCHMARK GOVERNANCE vs WYCENA -->
+            <div style="display: flex; flex-direction: column; gap: 8px;">
+                <h3 style="margin: 0; font-size: 15px; color: var(--text-primary);">Porównanie ładu korporacyjnego w grupie porównawczej (Peers)</h3>
+                <div style="overflow-x: auto; border-radius: 8px; border: 1px solid var(--border-color);">
+                    <table class="tv-table" style="width: 100%; margin-bottom: 0;">
+                        <thead>
+                            <tr>
+                                <th style="text-align: left;">Spółka</th>
+                                <th style="text-align: right;">ISS Overall</th>
+                                <th style="text-align: right;">Audit</th>
+                                <th style="text-align: right;">Board</th>
+                                <th style="text-align: right;">Compensation</th>
+                                <th style="text-align: right;">Shareholder Rights</th>
+                                <th style="text-align: right;">P/E</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            ${peerRowsHtml}
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+
+            <!-- WYNAGRODZENIA ZARZĄDU (GOVERNANCE) -->
+            <div style="display: flex; flex-direction: column; gap: 8px;">
+                <h3 style="margin: 0; font-size: 15px; color: var(--text-primary);">Kluczowa kadra zarządzająca i wynagrodzenia (Governance)</h3>
+                <div style="overflow-x: auto; border-radius: 8px; border: 1px solid var(--border-color);">
+                    <table class="tv-table" style="width: 100%; margin-bottom: 0;">
+                        <thead>
+                            <tr>
+                                <th style="text-align: left;">Imię i nazwisko</th>
+                                <th style="text-align: left;">Stanowisko</th>
+                                <th style="text-align: right;">Wiek</th>
+                                <th style="text-align: right;">Total Pay</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            ${officersHtml}
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+        </div>
+    `;
+
+    renderEsgPillarChart(d);
+
+    document.getElementById('esg-refresh-btn')?.addEventListener('click', () => {
+        loadAndRenderEsgTab(true);
+    });
+
+    const triggerLsegCustomSearch = () => {
+        const qVal = (document.getElementById('esg-lseg-query-input') as HTMLInputElement)?.value.trim();
+        if (qVal) loadAndRenderEsgTab(true, qVal);
+    };
+
+    document.getElementById('esg-lseg-query-btn')?.addEventListener('click', triggerLsegCustomSearch);
+    document.getElementById('esg-lseg-query-input')?.addEventListener('keydown', (e) => {
+        if ((e as KeyboardEvent).key === 'Enter') triggerLsegCustomSearch();
     });
 }

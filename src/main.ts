@@ -2,6 +2,9 @@ import { app, BrowserWindow, ipcMain } from 'electron';
 import * as path from 'path';
 
 import { registerTaHandlers } from './taHandlers';
+import { registerTranscriptHandlers } from './transcriptAnalyzer';
+import { registerEsgHandlers } from './esgAnalyzer';
+
 import * as cheerio from 'cheerio';
 import * as https from 'https';
 
@@ -18,14 +21,22 @@ import {
 } from './fallbackScraper';
 
 
+
+
 // --- INICJALIZACJA YAHOO FINANCE 2 (POPRAWIONA) ---
 const yfModule = require('yahoo-finance2');
 const YahooFinanceClass = yfModule.default || yfModule;
 const yahooFinance = new YahooFinanceClass();
 registerTaHandlers(yahooFinance);
+registerTranscriptHandlers({
+    yahooFinance,
+    resolveSecCik: (tk: string) => resolveSecCik(tk)
+});
 
-
-
+registerEsgHandlers({
+    yahooFinance,
+    resolveSecCik: (tk: string) => resolveSecCik(tk)
+});
 
 function createWindow() {
     const mainWindow = new BrowserWindow({

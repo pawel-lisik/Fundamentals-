@@ -44,5 +44,18 @@ contextBridge.exposeInMainWorld('electronAPI', {
         return () => ipcRenderer.removeListener('splc-llama-progress', listener);
     },
 
+    getTranscriptData: (params: { ticker: string; companyName?: string; forceRefresh?: boolean }) =>
+        ipcRenderer.invoke('transcript-fetch', params),
+    analyzeTranscriptWithLlama: (params: { ticker: string }) =>
+        ipcRenderer.invoke('transcript-analyze-llama', params),
+    analyzeCustomTranscript: (params: { ticker: string; companyName?: string; rawText: string; title?: string }) =>
+        ipcRenderer.invoke('transcript-analyze-custom', params),
+
+getEsgData: (params: { ticker: string; lsegQuery?: string | null; forceRefresh?: boolean }) =>
+    ipcRenderer.invoke('get-esg-data', params),
+
+
+
+
 });
 
