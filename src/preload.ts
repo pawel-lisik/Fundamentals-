@@ -51,9 +51,15 @@ contextBridge.exposeInMainWorld('electronAPI', {
     analyzeCustomTranscript: (params: { ticker: string; companyName?: string; rawText: string; title?: string }) =>
         ipcRenderer.invoke('transcript-analyze-custom', params),
 
-getEsgData: (params: { ticker: string; lsegQuery?: string | null; forceRefresh?: boolean }) =>
-    ipcRenderer.invoke('get-esg-data', params),
+    getEsgData: (params: { ticker: string; lsegQuery?: string | null; forceRefresh?: boolean }) =>
+        ipcRenderer.invoke('get-esg-data', params),
 
+    getCompanyNewsFull: (params: { ticker: string; companyName?: string; forceRefresh?: boolean }) =>
+        ipcRenderer.invoke('get-company-news-full', params),
+    getTopNews: (forceRefresh?: boolean) =>
+        ipcRenderer.invoke('get-top-news', forceRefresh),
+    getNewsArticle: (url: string) =>
+        ipcRenderer.invoke('get-news-article', url),
 
 
 

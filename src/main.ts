@@ -1,4 +1,4 @@
-import { app, BrowserWindow, ipcMain } from 'electron';
+import { app, BrowserWindow, ipcMain, shell } from 'electron';
 import * as path from 'path';
 
 import { registerTaHandlers } from './taHandlers';
@@ -57,6 +57,15 @@ function createWindow() {
             callback({ requestHeaders: details.requestHeaders });
         }
     );
+
+    mainWindow.webContents.setWindowOpenHandler(({ url }) => {
+        if (url.startsWith('http://') || url.startsWith('https://')) {
+            shell.openExternal(url);
+            return { action: 'deny' };
+        }
+        return { action: 'allow' };
+    });
+
 
 
     mainWindow.loadFile(path.join(__dirname, '../public/index.html'));
@@ -2878,4 +2887,522 @@ ipcMain.handle('get-supply-chain', async (_event, params: { ticker: string; llmC
 
 ipcMain.handle('get-supply-chain-quotes', async (_event, tickers: string[]) => {
     return fetchBatchMarketMetrics(yahooFinance, Array.isArray(tickers) ? tickers : []);
+});
+
+// ==========================================
+// --- NEWS MODULE (COMPANY CN + TOP NEWS) ---
+// ==========================================
+
+interface TerminalNewsItem {
+    id: string;
+    title: string;
+    link: string;
+    publisher: string;
+    sourceCode: string;   // np. YH, GN, SA, FV, CNBC, MW
+    provider: 'Yahoo' | 'Google News' | 'Seeking Alpha' | 'Nasdaq' | 'Bing' | 'CNBC' | 'MarketWatch';
+    publishedIso: string;
+    publishedTs: number;
+    section?: 'top' | 'featured' | 'opinion';
+    categories?: string[];
+    description?: string;
+
+}
+
+const NEWS_CACHE_TTL = 10 * 60 * 1000; // 10 min
+const companyNewsFullCache = new Map<string, { ts: number; data: TerminalNewsItem[] }>();
+let topNewsCache: { ts: number; data: TerminalNewsItem[] } | null = null;
+
+const NEWS_FETCH_HEADERS = {
+    'User-Agent': 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36',
+    'Accept': 'application/rss+xml, application/xml, text/xml, text/html;q=0.9, */*;q=0.8',
+    'Accept-Language': 'en-US,en;q=0.9'
+};
+
+function decodeNewsEntities(str: string): string {
+    return (str || '')
+        .replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, '$1')
+        .replace(/<[^>]+>/g, '')
+        .replace(/&amp;/g, '&')
+        .replace(/&quot;/g, '"')
+        .replace(/&#39;|&apos;/g, "'")
+        .replace(/&lt;/g, '<')
+        .replace(/&gt;/g, '>')
+        .replace(/\s+/g, ' ')
+        .trim();
+}
+
+function normalizeNewsTitleKey(title: string): string {
+    return title
+        .toLowerCase()
+        .replace(/[^a-z0-9ąćęłńóśźż]/g, '')
+        .slice(0, 48);
+}
+
+function classifyNewsCategories(title: string): string[] {
+    const t = title.toLowerCase();
+    const cats: string[] = [];
+    if (/\b(m&a|merger|acquir|acquisition|buyout|takeover|ipo|deal|stake|bid|spinoff)\b/i.test(t)) cats.push('Deals');
+    if (/\b(esg|climate|carbon|emission|renewable|green|solar|ev|sustainability|wind|net zero)\b/i.test(t)) cats.push('ESG');
+    if (/\b(bank|credit|bond|yield|treasury|hedge fund|private equity|wall street|goldman|jpmorgan|morgan stanley|blackrock|earnings|dividend|buyback)\b/i.test(t)) cats.push('Finance');
+    if (/\b(fed|fomc|powell|cpi|inflation|gdp|tariff|recession|jobs|payroll|unemployment|central bank|ecb|boe|china|russia|senate|white house|trump|economy|rates)\b/i.test(t)) cats.push('Eco & Gov');
+    if (/\b(ai|artificial intelligence|nvidia|apple|microsoft|google|alphabet|meta|amazon|chip|semiconductor|cloud|software|cyber|openai|tesla|tech)\b/i.test(t)) cats.push('Tech');
+    return cats;
+}
+
+function makePublisherCode(publisher: string, fallback: string): string {
+    const p = (publisher || '').toLowerCase();
+    if (p.includes('bloomberg')) return 'BN';
+    if (p.includes('reuters')) return 'RTRS';
+    if (p.includes('wall street journal') || p.includes('wsj')) return 'WSJ';
+    if (p.includes('financial times')) return 'FT';
+    if (p.includes('cnbc')) return 'CNBC';
+    if (p.includes('marketwatch')) return 'MW';
+    if (p.includes('barron')) return 'BARR';
+    if (p.includes('seeking alpha')) return 'SA';
+    if (p.includes('motley fool')) return 'FOOL';
+    if (p.includes('zacks')) return 'ZCKS';
+    if (p.includes('yahoo')) return 'YH';
+    if (p.includes('investing.com')) return 'INV';
+    if (p.includes('benzinga')) return 'BZ';
+    if (p.includes('forbes')) return 'FRBS';
+    if (p.includes('tipranks')) return 'TIPR';
+    return fallback;
+}
+
+async function fetchRssFeed(
+    url: string,
+    provider: TerminalNewsItem['provider'],
+    defaultCode: string,
+    section?: TerminalNewsItem['section'],
+    maxItems = 35,
+): Promise<TerminalNewsItem[]> {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 7000);
+
+    try {
+        const resp = await fetch(url, { headers: NEWS_FETCH_HEADERS, signal: controller.signal });
+        if (!resp.ok) return [];
+        const xml = await resp.text();
+        const $ = cheerio.load(xml, { xmlMode: true });
+        const items: TerminalNewsItem[] = [];
+
+        $('item').each((idx, el) => {
+            if (items.length >= maxItems) return false;
+            const $el = $(el);
+            let title = decodeNewsEntities($el.find('title').first().text());
+            const link = decodeNewsEntities($el.find('link').first().text());
+            const pubDateRaw = decodeNewsEntities($el.find('pubDate').first().text());
+            let publisher = decodeNewsEntities($el.find('source').first().text());
+
+            if (!title || !link) return;
+
+            // Google News dokleja wydawcę po ostatnim " - "
+            if (provider === 'Google News') {
+                const dashIdx = title.lastIndexOf(' - ');
+                if (dashIdx > 20) {
+                    if (!publisher) publisher = title.slice(dashIdx + 3).trim();
+                    title = title.slice(0, dashIdx).trim();
+                }
+            }
+
+            if (!publisher) publisher = provider;
+            const dt = pubDateRaw ? new Date(pubDateRaw) : new Date();
+            const ts = isNaN(dt.getTime()) ? Date.now() - idx * 60000 : dt.getTime();
+
+            items.push({
+                id: `${defaultCode}_${ts}_${idx}`,
+                title,
+                link,
+                publisher,
+                sourceCode: makePublisherCode(publisher, defaultCode),
+                provider,
+                publishedIso: new Date(ts).toISOString(),
+                publishedTs: ts,
+                section,
+                categories: classifyNewsCategories(title),
+                description: decodeNewsEntities($el.find('description').first().text()).slice(0, 600),
+
+            });
+        });
+
+        return items;
+    } catch {
+        return [];
+    } finally {
+        clearTimeout(timer);
+    }
+}
+
+
+function dedupeAndSortNews(lists: TerminalNewsItem[][]): TerminalNewsItem[] {
+    const merged: TerminalNewsItem[] = [];
+    const seen = new Set<string>();
+
+    for (const list of lists) {
+        for (const item of list) {
+            const key = normalizeNewsTitleKey(item.title);
+            if (!key || seen.has(key)) continue;
+            seen.add(key);
+            merged.push(item);
+        }
+    }
+
+    return merged.sort((a, b) => b.publishedTs - a.publishedTs);
+}
+
+// 1. COMPANY NEWS (CN) — Yahoo + Google News + Seeking Alpha + Finviz
+function isRelevantToCompany(title: string, ticker: string, companyName: string): boolean {
+    const t = title.toLowerCase();
+    const cleanTk = ticker.replace(/\.[A-Z]+$/i, '').toLowerCase();
+    const cleanName = companyName
+        .replace(/,?\s*(Inc\.?|Corp\.?|Corporation|Ltd\.?|PLC|S\.A\.|NV|AG|Holdings?|Group|Company|Co\.?)$/gi, '')
+        .trim()
+        .toLowerCase();
+
+    // Nazwa spółki (lub jej pierwszy wyraz, jeśli ma min. 4 znaki, np. "Alphabet", "Microsoft", "Nvidia")
+    const firstWord = cleanName.split(/\s+/)[0] || '';
+    if (cleanName.length >= 3 && t.includes(cleanName)) return true;
+    if (firstWord.length >= 4 && new RegExp(`\\b${firstWord.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`, 'i').test(t)) {
+        return true;
+    }
+
+    // Ticker jako osobne słowo (dla bardzo krótkich 1-2 znakowych tickerów jak V, C, F wymagamy nawiasu lub $V)
+    if (cleanTk.length >= 3) {
+        return new RegExp(`\\b${cleanTk.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`, 'i').test(title);
+    }
+    return new RegExp(`(\\$${cleanTk}\\b|\\(${cleanTk}\\)|:${cleanTk}\\b)`, 'i').test(title);
+}
+
+ipcMain.handle('get-company-news-full', async (_event, params: { ticker: string; companyName?: string; forceRefresh?: boolean }) => {
+    const tk = String(params?.ticker || '').trim().toUpperCase();
+    if (!tk) return [];
+
+    const cached = companyNewsFullCache.get(tk);
+    if (!params?.forceRefresh && cached && Date.now() - cached.ts < NEWS_CACHE_TTL) {
+        return cached.data;
+    }
+
+    const isPolish = tk.endsWith('.WA');
+    const cleanBaseName = String(params?.companyName || tk)
+        .replace(/,?\s*(Inc\.?|Corp\.?|Corporation|Ltd\.?|PLC|S\.A\.|NV|AG)$/i, '')
+        .trim();
+
+    // Zaostrzone zapytanie Google News (intitle wymusza, żeby artykuł był faktycznie o spółce)
+    const gQuery = isPolish
+        ? `intitle:"${cleanBaseName}" when:30d`
+        : `(intitle:"${cleanBaseName}" OR intitle:${tk}) stock when:30d`;
+
+    const gUrl = isPolish
+        ? `https://news.google.com/rss/search?q=${encodeURIComponent(gQuery)}&hl=pl&gl=PL&ceid=PL:pl`
+        : `https://news.google.com/rss/search?q=${encodeURIComponent(gQuery)}&hl=en-US&gl=US&ceid=US:en`;
+
+    const bingQuery = isPolish ? `"${cleanBaseName}" akcje` : `"${cleanBaseName}" ${tk} stock`;
+    const bingUrl = `https://www.bing.com/news/search?q=${encodeURIComponent(bingQuery)}&format=rss`;
+
+    const yahooUrl = `https://feeds.finance.yahoo.com/rss/2.0/headline?s=${encodeURIComponent(tk)}&region=US&lang=en-US`;
+    const saUrl = !tk.includes('.') ? `https://seekingalpha.com/api/sa/combined/${encodeURIComponent(tk)}.xml` : '';
+    const nasdaqUrl = !tk.includes('.') ? `https://www.nasdaq.com/feed/rssoutbound?symbol=${encodeURIComponent(tk)}` : '';
+
+    const [yahooItems, googleItems, bingItems, saItems, nasdaqItems] = await Promise.all([
+        fetchRssFeed(yahooUrl, 'Yahoo', 'YH', undefined, 30),
+        fetchRssFeed(gUrl, 'Google News', 'GN', undefined, 35),
+        fetchRssFeed(bingUrl, 'Bing', 'BING', undefined, 30),
+        saUrl ? fetchRssFeed(saUrl, 'Seeking Alpha', 'SA', undefined, 25) : Promise.resolve([]),
+        nasdaqUrl ? fetchRssFeed(nasdaqUrl, 'Nasdaq', 'NSDQ', undefined, 25) : Promise.resolve([])
+    ]);
+
+    // Filtr trafności dla wszystkich źródeł (odsiewa newsy sektorowe/poboczne)
+    const filterRel = (arr: TerminalNewsItem[]) =>
+        arr.filter(item => isRelevantToCompany(item.title, tk, cleanBaseName));
+
+    const merged = dedupeAndSortNews([
+        filterRel(yahooItems),
+        filterRel(nasdaqItems),
+        filterRel(googleItems),
+        filterRel(bingItems),
+        filterRel(saItems)
+    ]);
+
+    companyNewsFullCache.set(tk, { ts: Date.now(), data: merged });
+    return merged;
+});
+
+
+// 2. TOP NEWS (TOP) — Ogólne newsy rynkowe w 3 sekcjach jak Bloomberg TOP
+ipcMain.handle('get-top-news', async (_event, forceRefresh = false) => {
+    if (!forceRefresh && topNewsCache && Date.now() - topNewsCache.ts < NEWS_CACHE_TTL) {
+        return topNewsCache.data;
+    }
+
+    const [
+        cnbcTop,
+        mwTop,
+        gBusiness,
+        cnbcMarkets,
+        cnbcEcon,
+        cnbcTech,
+        saAnalysis,
+        saCurrents
+    ] = await Promise.all([
+        // Sekcja 1: Top Stories
+        fetchRssFeed('https://search.cnbc.com/rs/search/combinedcms/view.xml?partnerId=wrss01&id=100003114', 'CNBC', 'CNBC', 'top', 15),
+        fetchRssFeed('https://feeds.content.dowjones.io/public/rss/mw_topstories', 'MarketWatch', 'MW', 'top', 15),
+        fetchRssFeed('https://news.google.com/rss/headlines/section/topic/BUSINESS?hl=en-US&gl=US&ceid=US:en', 'Google News', 'GN', 'top', 20),
+
+        // Sekcja 2: Featured Stories (Markets / Economy / Tech)
+        fetchRssFeed('https://search.cnbc.com/rs/search/combinedcms/view.xml?partnerId=wrss01&id=20910258', 'CNBC', 'CNBC', 'featured', 18),
+        fetchRssFeed('https://search.cnbc.com/rs/search/combinedcms/view.xml?partnerId=wrss01&id=10000664', 'CNBC', 'CNBC', 'featured', 15),
+        fetchRssFeed('https://search.cnbc.com/rs/search/combinedcms/view.xml?partnerId=wrss01&id=19854910', 'CNBC', 'CNBC', 'featured', 12),
+
+        // Sekcja 3: Opinion, Research & Analysis
+        fetchRssFeed('https://seekingalpha.com/feed.xml', 'Seeking Alpha', 'SA', 'opinion', 18),
+        fetchRssFeed('https://seekingalpha.com/market_currents.xml', 'Seeking Alpha', 'SA', 'opinion', 18)
+    ]);
+
+    const merged = dedupeAndSortNews([
+        cnbcTop,
+        mwTop,
+        gBusiness,
+        cnbcMarkets,
+        cnbcEcon,
+        cnbcTech,
+        saAnalysis,
+        saCurrents
+    ]);
+
+    topNewsCache = { ts: Date.now(), data: merged };
+    return merged;
+});
+
+// ==========================================
+// --- READER MODE: PODGLĄD ARTYKUŁU ---
+// ==========================================
+
+interface ArticlePreviewResult {
+    ok: boolean;
+    finalUrl: string;
+    title: string;
+    byline: string;
+    image: string | null;
+    paragraphs: string[];
+    blockedReason?: string;
+}
+
+const ARTICLE_CACHE_TTL = 30 * 60 * 1000; // 30 min
+const articlePreviewCache = new Map<string, { ts: number; data: ArticlePreviewResult }>();
+
+const BOILERPLATE_RE =
+    /^(advertisement|subscribe|sign up|log in|sign in|read more|related:|copyright|all rights reserved|terms of service|privacy policy|cookie|follow us|share this|comments|already a subscriber|get the latest)/i;
+
+function extractArticleFromHtml(html: string, url: string): ArticlePreviewResult {
+    const $ = cheerio.load(html);
+
+    const title =
+        $('meta[property="og:title"]').attr('content')?.trim() ||
+        $('h1').first().text().replace(/\s+/g, ' ').trim() ||
+        $('title').first().text().replace(/\s+/g, ' ').trim() ||
+        '';
+
+    const byline =
+        $('meta[name="author"]').attr('content')?.trim() ||
+        $('[rel="author"], .author, .byline, [class*="byline"], [class*="author-name"]')
+            .first()
+            .text()
+            .replace(/\s+/g, ' ')
+            .trim()
+            .slice(0, 120) ||
+        '';
+
+    const rawImg = $('meta[property="og:image"]').attr('content')?.trim() || null;
+    const image = rawImg && /^https?:\/\//i.test(rawImg) ? rawImg : null;
+
+    // Usuwamy szum przed ekstrakcją akapitów
+    $(
+        'script, style, noscript, iframe, svg, form, nav, header, footer, aside, button, ' +
+        '[class*="cookie"], [class*="consent"], [class*="newsletter"], [class*="promo"], ' +
+        '[class*="related"], [class*="recommend"], [class*="sidebar"], [class*="ad-"], [id*="ad-"]'
+    ).remove();
+
+    // Szukamy głównego kontenera treści artykułu
+    const bodySelectors = [
+        '.caas-body',                     // Yahoo Finance
+        '.ArticleBody-articleBody',       // CNBC
+        '.article__body',                 // MarketWatch
+        '[data-test-id="content-container"]', // Seeking Alpha
+        '[itemprop="articleBody"]',
+        'article',
+        'main'
+    ];
+
+    let $scope: cheerio.Cheerio<any> = $('body');
+    for (const sel of bodySelectors) {
+        const found = $(sel).first();
+        if (found.length && found.find('p').length >= 2) {
+            $scope = found;
+            break;
+        }
+    }
+
+    const paragraphs: string[] = [];
+    const seen = new Set<string>();
+
+    $scope.find('p, h2, h3').each((_i, el) => {
+        const tag = (el as any).tagName?.toLowerCase() || 'p';
+        const txt = $(el).text().replace(/\s+/g, ' ').trim();
+        if (!txt) return;
+
+        if (tag === 'p' && txt.length < 35) return;
+        if ((tag === 'h2' || tag === 'h3') && (txt.length < 8 || txt.length > 140)) return;
+        if (BOILERPLATE_RE.test(txt)) return;
+
+        const key = txt.toLowerCase().slice(0, 60);
+        if (seen.has(key)) return;
+        seen.add(key);
+
+        paragraphs.push(tag === 'p' ? txt : `## ${txt}`);
+    });
+
+    const totalChars = paragraphs.join(' ').length;
+    const isConsentOrPaywall =
+        /consent\.yahoo\.com|guce\.yahoo/i.test(url) ||
+        /enable javascript|subscribe to read|create a free account to continue/i.test(paragraphs.slice(0, 3).join(' '));
+
+    return {
+        ok: !isConsentOrPaywall && paragraphs.length >= 2 && totalChars >= 280,
+        finalUrl: url,
+        title,
+        byline,
+        image,
+        paragraphs: paragraphs.slice(0, 60)
+    };
+}
+
+async function scrapeArticleViaHiddenWindow(url: string): Promise<ArticlePreviewResult | null> {
+    let hiddenWin: BrowserWindow | undefined;
+
+    try {
+        const win = new BrowserWindow({
+            show: false,
+            width: 1280,
+            height: 1600,
+            webPreferences: {
+                partition: 'news-reader-scraper',
+                offscreen: true,
+                contextIsolation: true,
+                nodeIntegration: false
+            }
+        });
+        hiddenWin = win;
+        win.webContents.setAudioMuted(true);
+
+        win.webContents.session.webRequest.onBeforeRequest({ urls: ['*://*/*'] }, (details, callback) => {
+            if (['image', 'media', 'font', 'stylesheet'].includes(details.resourceType)) {
+                return callback({ cancel: true });
+            }
+            callback({ cancel: false });
+        });
+
+        await Promise.race([
+            win.loadURL(url, { userAgent: NEWS_FETCH_HEADERS['User-Agent'] }).catch(() => {}),
+            new Promise<void>(res => setTimeout(res, 6500))
+        ]);
+
+        // Jeśli Google News / przekierowanie JS nadal trwa, czekamy chwilę na docelowy URL
+        for (let i = 0; i < 6; i++) {
+            const curUrl = win.webContents.getURL();
+            if (!/news\.google\.com\/rss\/articles/i.test(curUrl)) break;
+            await new Promise(res => setTimeout(res, 450));
+        }
+
+        // Obsługa ewentualnej zgody RODO Yahoo
+        if (/consent\.yahoo\.com|guce\.yahoo/i.test(win.webContents.getURL())) {
+            await win.webContents.executeJavaScript(`
+                (() => {
+                    const btn = Array.from(document.querySelectorAll('button'))
+                        .find(b => /accept|agree|akceptuj|zgadzam/i.test(b.textContent || '') || b.name === 'agree');
+                    if (btn) btn.click();
+                })();
+            `).catch(() => {});
+            await new Promise(res => setTimeout(res, 2200));
+        } else {
+            await new Promise(res => setTimeout(res, 900));
+        }
+
+        const finalUrl = win.webContents.getURL() || url;
+        const html: string = await win.webContents
+            .executeJavaScript('document.documentElement.outerHTML')
+            .catch(() => '');
+
+        if (!html) return null;
+        return extractArticleFromHtml(html, finalUrl);
+    } catch {
+        return null;
+    } finally {
+        if (hiddenWin && !hiddenWin.isDestroyed()) {
+            hiddenWin.destroy();
+        }
+    }
+}
+
+ipcMain.handle('get-news-article', async (_event, rawUrl: string) => {
+    const url = String(rawUrl || '').trim();
+    if (!url) {
+        return { ok: false, finalUrl: '', title: '', byline: '', image: null, paragraphs: [], blockedReason: 'Brak adresu URL.' };
+    }
+
+    const cached = articlePreviewCache.get(url);
+    if (cached && Date.now() - cached.ts < ARTICLE_CACHE_TTL) {
+        return cached.data;
+    }
+
+    // 1. Szybka próba przez fetch (pomijamy dla linków Google News, które zawsze robią przekierowanie JS)
+    let result: ArticlePreviewResult | null = null;
+    const isGoogleRedirect = /news\.google\.com\/rss\/articles/i.test(url);
+
+    if (!isGoogleRedirect) {
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), 6000);
+        try {
+            const resp = await fetch(url, {
+                headers: {
+                    'User-Agent': NEWS_FETCH_HEADERS['User-Agent'],
+                    'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+                    'Accept-Language': 'en-US,en;q=0.9'
+                },
+                redirect: 'follow',
+                signal: controller.signal
+            });
+            if (resp.ok) {
+                const html = await resp.text();
+                result = extractArticleFromHtml(html, resp.url || url);
+            }
+        } catch {
+            // Przechodzimy do fallbacku BrowserWindow
+        } finally {
+            clearTimeout(timer);
+        }
+    }
+
+    // 2. Fallback: ukryte okno (rozwiązuje Google News redirect, Yahoo RODO i strony SPA)
+    if (!result || !result.ok) {
+        const browserRes = await scrapeArticleViaHiddenWindow(url);
+        if (browserRes && (browserRes.ok || browserRes.paragraphs.length > (result?.paragraphs.length || 0))) {
+            result = browserRes;
+        }
+    }
+
+    const finalPayload: ArticlePreviewResult = result?.ok
+        ? result
+        : {
+              ok: false,
+              finalUrl: result?.finalUrl || url,
+              title: result?.title || '',
+              byline: result?.byline || '',
+              image: result?.image || null,
+              paragraphs: result?.paragraphs || [],
+              blockedReason: 'Wydawca wymaga subskrypcji (paywall) lub blokuje automatyczny podgląd.'
+          };
+
+    articlePreviewCache.set(url, { ts: Date.now(), data: finalPayload });
+    return finalPayload;
 });

@@ -282,7 +282,7 @@ const METRICS_MAP: Record<string, MetricDef[]> = {
 };
 
 // Zmienne stanu (State)
-let currentMainTab: 'overview' | 'statements' | 'indicators' | 'dividends' | 'macro' | 'earnings' | 'ta' | 'calendar' | 'screener' | 'anr' | 'ownership' | 'filings' | 'supplychain' | 'transcript' | 'esg' = 'overview';
+let currentMainTab: 'overview' | 'statements' | 'indicators' | 'dividends' | 'macro' | 'earnings' | 'ta' | 'calendar' | 'screener' | 'anr' | 'ownership' | 'filings' | 'supplychain' | 'transcript' | 'esg' | 'news' | 'topnews' = 'overview';
 let currentTab: 'income' | 'balance' | 'cashflow' = 'income'; // Podzakładka aktywna tylko w statements
 let currentPeriod: 'annual' | 'quarterly' = 'annual';
 
@@ -885,7 +885,9 @@ type MainTab =
     | 'filings'
     | 'supplychain'
     | 'transcript'
-    | 'esg';
+    | 'esg'
+    | 'news'
+    | 'topnews';;
 
 const VIEW_CONTAINERS = [
     'overview-info-container',
@@ -902,7 +904,9 @@ const VIEW_CONTAINERS = [
     'filings-container',
     'supplychain-container',
     'transcript-container',
-    'esg-container'
+    'esg-container',
+    'news-container',
+    'topnews-container'
 ] as const;
 
 const TAB_LAYOUT: Record<MainTab, {
@@ -928,6 +932,8 @@ const TAB_LAYOUT: Record<MainTab, {
     supplychain: { show: ['supplychain-container'] },
     transcript: { show: ['transcript-container'] },
     esg: { show: ['esg-container'] },
+    news:    { show: ['news-container'] },
+    topnews: { show: ['topnews-container'], standalone: true },
 
 
 
@@ -977,6 +983,9 @@ function renderActiveTab() {
     if (currentMainTab === 'supplychain') { loadAndRenderSupplyChainTab(); return; }
     if (currentMainTab === 'transcript') { loadAndRenderTranscriptTab(); return; }
     if (currentMainTab === 'esg') { loadAndRenderEsgTab(); return; }
+    if (currentMainTab === 'news') { loadAndRenderNewsTab(); return; }
+    if (currentMainTab === 'topnews') { loadAndRenderTopNewsTab(); return; }
+
 
     if (rawSecData) {
         renderData();
@@ -1591,6 +1600,9 @@ async function loadSecData(ticker: string) {
     transcriptLoadedTicker = null;
     currentEsgData = null; 
     esgLoadedTicker = null;
+    currentCompanyNewsFull = null;
+    companyNewsLoadedTicker = null;
+
 
 
     const finvizWrapper = document.getElementById('finviz-row-wrapper');
@@ -10047,4 +10059,672 @@ function renderEsgTab() {
     document.getElementById('esg-lseg-query-input')?.addEventListener('keydown', (e) => {
         if ((e as KeyboardEvent).key === 'Enter') triggerLsegCustomSearch();
     });
+}
+
+
+
+// ==========================================
+// --- MODUŁ NEWS (COMPANY CN + TOP NEWS) ---
+// ==========================================
+
+let currentCompanyNewsFull: any[] | null = null;
+let companyNewsLoadedTicker: string | null = null;
+let companyNewsLoading = false;
+let companyNewsProviderFilter: 'ALL' | 'Yahoo' | 'Google News' | 'Bing' | 'Nasdaq' | 'Seeking Alpha' = 'ALL';
+let companyNewsSearch = '';
+
+let currentTopNews: any[] | null = null;
+let topNewsLoading = false;
+let topNewsSearch = '';
+let topNewsPaused = false;
+let topNewsCategoryFilter: 'ALL' | 'Deals' | 'ESG' | 'Finance' | 'Eco & Gov' | 'Tech' = 'ALL';
+
+function escapeNewsHtml(str: string): string {
+    return String(str || '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;');
+}
+
+function formatTerminalNewsTime(iso: string): string {
+    const d = new Date(iso);
+    if (isNaN(d.getTime())) return '—';
+    const now = new Date();
+    const isToday =
+        d.getFullYear() === now.getFullYear() &&
+        d.getMonth() === now.getMonth() &&
+        d.getDate() === now.getDate();
+
+    if (isToday) {
+        return d.toLocaleTimeString('pl-PL', { hour: '2-digit', minute: '2-digit' });
+    }
+    return d.toLocaleDateString('pl-PL', { day: '2-digit', month: '2-digit' });
+}
+
+function getTerminalNewsCSS(): string {
+    return `
+    <style>
+        .bbg-news-wrap {
+            background: var(--bg-secondary, #0b0e14);
+            border: 1px solid var(--border-color, #2a2e39);
+            border-radius: 6px;
+            overflow: hidden;
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+        }
+        .bbg-news-toolbar {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            flex-wrap: wrap;
+            padding: 8px 10px;
+            border-bottom: 1px solid var(--border-color, #2a2e39);
+            background: rgba(150, 150, 150, 0.04);
+        }
+        .bbg-narrow-input {
+            background: rgba(255, 179, 0, 0.14);
+            border: 1px solid rgba(255, 179, 0, 0.45);
+            color: var(--text-primary);
+            padding: 4px 8px;
+            border-radius: 4px;
+            font-size: 12px;
+            width: 210px;
+            outline: none;
+        }
+        .bbg-narrow-input::placeholder {
+            color: #FFB300;
+            opacity: 0.85;
+        }
+        .bbg-sec-header {
+            padding: 6px 12px;
+            font-size: 12px;
+            font-weight: 700;
+            color: var(--text-primary);
+            background: rgba(150, 150, 150, 0.08);
+            border-top: 1px solid var(--border-color, #2a2e39);
+            border-bottom: 1px solid var(--border-color, #2a2e39);
+            letter-spacing: 0.2px;
+        }
+        .bbg-news-table {
+            width: 100%;
+            border-collapse: collapse;
+            font-size: 12.5px;
+        }
+        .bbg-news-row {
+            border-bottom: 1px solid rgba(150, 150, 150, 0.08);
+            cursor: pointer;
+            transition: background-color 0.1s;
+        }
+        .bbg-news-row:hover {
+            background: rgba(255, 179, 0, 0.09);
+        }
+        .bbg-news-row td {
+            padding: 5px 8px;
+            vertical-align: middle;
+        }
+        .bbg-col-idx {
+            width: 34px;
+            text-align: right;
+            color: var(--text-secondary);
+            font-variant-numeric: tabular-nums;
+            font-size: 11px;
+            padding-right: 4px !important;
+        }
+        .bbg-col-title {
+            color: #FFB300;
+            font-weight: 500;
+            line-height: 1.3;
+        }
+        .bbg-news-row:hover .bbg-col-title {
+            text-decoration: underline;
+        }
+        .bbg-col-src {
+            width: 72px;
+            text-align: right;
+            color: #FF8A65;
+            font-weight: 700;
+            font-size: 11px;
+            white-space: nowrap;
+        }
+        .bbg-col-time {
+            width: 58px;
+            text-align: right;
+            color: var(--text-secondary);
+            font-variant-numeric: tabular-nums;
+            font-size: 11.5px;
+            white-space: nowrap;
+            padding-right: 12px !important;
+        }
+        .bbg-footer-bar {
+            display: flex;
+            align-items: center;
+            gap: 10px;
+            flex-wrap: wrap;
+            padding: 7px 12px;
+            border-top: 1px solid var(--border-color, #2a2e39);
+            background: rgba(150, 150, 150, 0.05);
+            font-size: 11.5px;
+            color: var(--text-secondary);
+        }
+    </style>
+    `;
+}
+
+function renderTerminalNewsRows(items: any[], startIndex = 1): string {
+    if (!items || items.length === 0) {
+        return `<tr><td colspan="4" style="padding: 18px; text-align: center; color: var(--text-secondary); font-size: 12px;">Brak wiadomości spełniających kryteria.</td></tr>`;
+    }
+
+    return items
+        .map((item, i) => {
+            const idx = startIndex + i;
+            const timeStr = formatTerminalNewsTime(item.publishedIso);
+            const fullDateTip = `${item.publisher} (${item.provider}) · ${new Date(item.publishedIso).toLocaleString('pl-PL')}`;
+
+            return `
+                <tr class="bbg-news-row" data-news-id="${escapeNewsHtml(item.id)}" data-news-url="${escapeNewsHtml(item.link)}" title="${escapeNewsHtml(fullDateTip)}">
+                    <td class="bbg-col-idx">${idx})</td>
+                    <td class="bbg-col-title">${escapeNewsHtml(item.title)}</td>
+                    <td class="bbg-col-src">${escapeNewsHtml(item.sourceCode)}</td>
+                    <td class="bbg-col-time">${escapeNewsHtml(timeStr)}</td>
+                </tr>`;
+
+        })
+        .join('');
+}
+
+// ------------------------------------------
+// 1. ZAKŁADKA COMPANY NEWS (CN)
+// ------------------------------------------
+
+async function loadAndRenderNewsTab(forceRefresh = false) {
+    if (!currentLoadedTicker) {
+        renderNewsTab();
+        return;
+    }
+
+    const tk = currentLoadedTicker.toUpperCase();
+    if (!forceRefresh && companyNewsLoadedTicker === tk && currentCompanyNewsFull) {
+        renderNewsTab();
+        return;
+    }
+
+    companyNewsLoading = true;
+    renderNewsTab();
+
+    try {
+        const api = (window as any).electronAPI;
+        const res = api?.getCompanyNewsFull
+            ? await api.getCompanyNewsFull({
+                  ticker: tk,
+                  companyName: currentQuoteInfo?.name || tk,
+                  forceRefresh
+              })
+            : [];
+
+        if (currentLoadedTicker?.toUpperCase() === tk) {
+            currentCompanyNewsFull = Array.isArray(res) ? res : [];
+            companyNewsLoadedTicker = tk;
+        }
+    } catch (err) {
+        console.error('Błąd ładowania Company News:', err);
+        if (currentLoadedTicker?.toUpperCase() === tk) {
+            currentCompanyNewsFull = [];
+        }
+    } finally {
+        companyNewsLoading = false;
+        if (currentMainTab === 'news') renderNewsTab();
+    }
+}
+
+function renderNewsTab() {
+    const container = document.getElementById('news-container');
+    if (!container) return;
+
+    if (!currentLoadedTicker) {
+        container.innerHTML = `
+            <div style="text-align: center; padding: 60px 20px; color: var(--text-secondary);">
+                Wybierz spółkę z watchlisty lub wyszukiwarki, aby wyświetlić jej wiadomości (CN).
+            </div>`;
+        return;
+    }
+
+    const tk = currentLoadedTicker.toUpperCase();
+
+    if (companyNewsLoading) {
+        container.innerHTML = `
+            <div style="text-align: center; padding: 60px 20px; color: var(--text-secondary);">
+                <i class="fa-solid fa-circle-notch fa-spin" style="margin-right: 8px;"></i>
+                Pobieranie wiadomości z Yahoo, Google News, Seeking Alpha i Finviz dla <strong>${escapeNewsHtml(tk)}</strong>...
+            </div>`;
+        return;
+    }
+
+    const all = currentCompanyNewsFull || [];
+    const counts = {
+        ALL: all.length,
+        Yahoo: all.filter(x => x.provider === 'Yahoo').length,
+        'Google News': all.filter(x => x.provider === 'Google News').length,
+        Bing: all.filter(x => x.provider === 'Bing').length,
+        Nasdaq: all.filter(x => x.provider === 'Nasdaq').length,
+        'Seeking Alpha': all.filter(x => x.provider === 'Seeking Alpha').length
+    };
+
+
+    const q = companyNewsSearch.trim().toLowerCase();
+    const filtered = all.filter(item => {
+        if (companyNewsProviderFilter !== 'ALL' && item.provider !== companyNewsProviderFilter) return false;
+        if (q) {
+            const hay = `${item.title} ${item.publisher} ${item.sourceCode}`.toLowerCase();
+            if (!hay.includes(q)) return false;
+        }
+        return true;
+    });
+
+    const providers: (keyof typeof counts)[] = ['ALL', 'Yahoo', 'Google News', 'Bing', 'Nasdaq', 'Seeking Alpha'];
+
+    const filterBtns = providers
+        .map(p => `
+            <button class="toggle-btn cn-prov-btn ${companyNewsProviderFilter === p ? 'active' : ''}" data-prov="${p}" style="font-size: 11px; padding: 4px 9px;">
+                ${p === 'ALL' ? 'All Sources' : p} (${counts[p]})
+            </button>
+        `)
+        .join('');
+
+    container.innerHTML = `
+        ${getTerminalNewsCSS()}
+        <div style="display: flex; flex-direction: column; gap: 12px;">
+            <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px;">
+                <div>
+                    <h2 style="margin: 0; font-size: 17px; color: var(--text-primary);">
+                        Company News (CN) · <span style="color: var(--text-secondary); font-weight: 500;">${escapeNewsHtml(currentQuoteInfo?.name || tk)}</span>
+                    </h2>
+                </div>
+                <button id="cn-refresh-btn" class="toggle-btn" style="font-size: 11.5px; padding: 5px 10px;">
+                    <i class="fa-solid fa-rotate-right" style="margin-right: 5px;"></i>Odśwież
+                </button>
+            </div>
+
+            <div class="bbg-news-wrap">
+                <div class="bbg-news-toolbar">
+                    <input id="cn-narrow-input" class="bbg-narrow-input" type="text" value="${escapeNewsHtml(companyNewsSearch)}" placeholder="<Narrow> filtruj tytuł / źródło..." />
+                    <div style="display: flex; gap: 5px; flex-wrap: wrap;">${filterBtns}</div>
+                    <span style="margin-left: auto; font-size: 11px; color: var(--text-secondary);">
+                        Wyświetlono: <strong style="color: var(--text-primary);">${filtered.length}</strong>
+                    </span>
+                </div>
+
+                <div class="bbg-sec-header">Latest Stories for ${escapeNewsHtml(tk)}</div>
+                <table class="bbg-news-table">
+                    <tbody>
+                        ${renderTerminalNewsRows(filtered.slice(0, 100), 1)}
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    `;
+
+    container.querySelectorAll('.bbg-news-row').forEach(row => {
+        row.addEventListener('click', (e) => {
+            const id = (e.currentTarget as HTMLElement).dataset.newsId;
+            const item = all.find(x => x.id === id);
+            if (item) openNewsPreviewModal(item);
+        });
+    });
+
+
+    container.querySelectorAll('.cn-prov-btn').forEach(btn => {
+        btn.addEventListener('click', (e) => {
+            companyNewsProviderFilter = (e.currentTarget as HTMLElement).dataset.prov as any;
+            renderNewsTab();
+        });
+    });
+
+    document.getElementById('cn-refresh-btn')?.addEventListener('click', () => loadAndRenderNewsTab(true));
+
+    const inp = document.getElementById('cn-narrow-input') as HTMLInputElement | null;
+    inp?.addEventListener('input', (e) => {
+        companyNewsSearch = (e.currentTarget as HTMLInputElement).value;
+        renderNewsTab();
+        const fresh = document.getElementById('cn-narrow-input') as HTMLInputElement | null;
+        if (fresh) {
+            fresh.focus();
+            fresh.setSelectionRange(fresh.value.length, fresh.value.length);
+        }
+    });
+}
+
+// ------------------------------------------
+// 2. ZAKŁADKA TOP NEWS (OGÓLNA — STYL TOP)
+// ------------------------------------------
+
+async function loadAndRenderTopNewsTab(forceRefresh = false) {
+    if (!forceRefresh && currentTopNews && currentTopNews.length > 0) {
+        renderTopNewsTab();
+        return;
+    }
+    if (topNewsPaused && !forceRefresh) {
+        renderTopNewsTab();
+        return;
+    }
+
+    topNewsLoading = true;
+    renderTopNewsTab();
+
+    try {
+        const api = (window as any).electronAPI;
+        const res = api?.getTopNews ? await api.getTopNews(forceRefresh) : [];
+        currentTopNews = Array.isArray(res) ? res : [];
+    } catch (err) {
+        console.error('Błąd ładowania Top News:', err);
+        currentTopNews = [];
+    } finally {
+        topNewsLoading = false;
+        if (currentMainTab === 'topnews') renderTopNewsTab();
+    }
+}
+
+function renderTopNewsTab() {
+    const container = document.getElementById('topnews-container');
+    if (!container) return;
+
+    if (topNewsLoading) {
+        container.innerHTML = `
+            <div style="text-align: center; padding: 60px 20px; color: var(--text-secondary);">
+                <i class="fa-solid fa-circle-notch fa-spin" style="margin-right: 8px;"></i>
+                Ładowanie globalnego strumienia Top News (CNBC, MarketWatch, Google News, Seeking Alpha)...
+            </div>`;
+        return;
+    }
+
+    const all = currentTopNews || [];
+    const q = topNewsSearch.trim().toLowerCase();
+
+    const matchesFilter = (item: any) => {
+        if (topNewsCategoryFilter !== 'ALL') {
+            const cats: string[] = item.categories || [];
+            if (!cats.includes(topNewsCategoryFilter)) return false;
+        }
+        if (q) {
+            const hay = `${item.title} ${item.publisher} ${item.sourceCode}`.toLowerCase();
+            if (!hay.includes(q)) return false;
+        }
+        return true;
+    };
+
+    const filtered = all.filter(matchesFilter);
+
+    const topStories = filtered.filter(x => x.section === 'top').slice(0, 10);
+    const featuredStories = filtered.filter(x => x.section === 'featured').slice(0, 14);
+    const opinionStories = filtered.filter(x => x.section === 'opinion').slice(0, 12);
+
+    const startFeatured = topStories.length + 1;
+    const startOpinion = startFeatured + featuredStories.length;
+
+    const categories: (typeof topNewsCategoryFilter)[] = ['ALL', 'Deals', 'ESG', 'Finance', 'Eco & Gov', 'Tech'];
+    const catBtns = categories
+        .map(cat => `
+            <button class="toggle-btn top-cat-btn ${topNewsCategoryFilter === cat ? 'active' : ''}" data-cat="${cat}" style="font-size: 11px; padding: 3px 9px;">
+                ${cat === 'ALL' ? 'All Stories' : cat}
+            </button>
+        `)
+        .join('');
+
+    container.innerHTML = `
+        ${getTerminalNewsCSS()}
+        <div style="display: flex; flex-direction: column; gap: 12px;">
+            <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px;">
+                <h2 style="margin: 0; font-size: 17px; color: var(--text-primary);">
+                    TOP · Global Market News
+                </h2>
+                <div style="display: flex; gap: 6px;">
+                    <button id="top-pause-btn" class="toggle-btn ${topNewsPaused ? 'active' : ''}" style="font-size: 11.5px; padding: 5px 10px;">
+                        <i class="fa-solid ${topNewsPaused ? 'fa-play' : 'fa-pause'}" style="margin-right: 5px;"></i>${topNewsPaused ? 'Resume' : 'Pause'}
+                    </button>
+                    <button id="top-refresh-btn" class="toggle-btn" style="font-size: 11.5px; padding: 5px 10px;">
+                        <i class="fa-solid fa-rotate-right" style="margin-right: 5px;"></i>Odśwież
+                    </button>
+                </div>
+            </div>
+
+            <div class="bbg-news-wrap">
+                <div class="bbg-news-toolbar">
+                    <input id="top-narrow-input" class="bbg-narrow-input" type="text" value="${escapeNewsHtml(topNewsSearch)}" placeholder="<Narrow> szukaj w nagłówkach..." />
+                    <div style="display: flex; gap: 5px; flex-wrap: wrap;">${catBtns}</div>
+                </div>
+
+                <div class="bbg-sec-header">Top Stories · Global Markets</div>
+                <table class="bbg-news-table">
+                    <tbody>${renderTerminalNewsRows(topStories, 1)}</tbody>
+                </table>
+
+                <div class="bbg-sec-header">Featured Stories · Markets, Macro &amp; Tech</div>
+                <table class="bbg-news-table">
+                    <tbody>${renderTerminalNewsRows(featuredStories, startFeatured)}</tbody>
+                </table>
+
+                <div class="bbg-sec-header">Opinion, Research &amp; Analysis</div>
+                <table class="bbg-news-table">
+                    <tbody>${renderTerminalNewsRows(opinionStories, startOpinion)}</tbody>
+                </table>
+
+                <div class="bbg-footer-bar">
+                    <span>Źródła: <strong>CNBC</strong> · <strong>MarketWatch</strong> · <strong>Google News</strong> · <strong>Seeking Alpha</strong></span>
+                    <span style="margin-left: auto;">Łącznie w buforze: <strong>${filtered.length}</strong></span>
+                </div>
+            </div>
+        </div>
+    `;
+
+    container.querySelectorAll('.bbg-news-row').forEach(row => {
+        row.addEventListener('click', (e) => {
+            const id = (e.currentTarget as HTMLElement).dataset.newsId;
+            const item = all.find(x => x.id === id);
+            if (item) openNewsPreviewModal(item);
+        });
+    });
+
+
+    container.querySelectorAll('.top-cat-btn').forEach(btn => {
+        btn.addEventListener('click', (e) => {
+            topNewsCategoryFilter = (e.currentTarget as HTMLElement).dataset.cat as any;
+            renderTopNewsTab();
+        });
+    });
+
+    document.getElementById('top-pause-btn')?.addEventListener('click', () => {
+        topNewsPaused = !topNewsPaused;
+        renderTopNewsTab();
+    });
+
+    document.getElementById('top-refresh-btn')?.addEventListener('click', () => loadAndRenderTopNewsTab(true));
+
+    const inp = document.getElementById('top-narrow-input') as HTMLInputElement | null;
+    inp?.addEventListener('input', (e) => {
+        topNewsSearch = (e.currentTarget as HTMLInputElement).value;
+        renderTopNewsTab();
+        const fresh = document.getElementById('top-narrow-input') as HTMLInputElement | null;
+        if (fresh) {
+            fresh.focus();
+            fresh.setSelectionRange(fresh.value.length, fresh.value.length);
+        }
+    });
+}
+
+// ==========================================
+// --- READER MODAL (PODGLĄD ARTYKUŁU) ---
+// ==========================================
+
+let activeNewsPreviewReqId = 0;
+
+function closeNewsPreviewModal() {
+    document.getElementById('news-reader-modal-bg')?.remove();
+}
+
+async function openNewsPreviewModal(item: any) {
+    closeNewsPreviewModal();
+    const reqId = ++activeNewsPreviewReqId;
+
+    const fullDate = new Date(item.publishedIso).toLocaleString('pl-PL', {
+        day: '2-digit',
+        month: 'short',
+        year: 'numeric',
+        hour: '2-digit',
+        minute: '2-digit'
+    });
+
+    const modalBg = document.createElement('div');
+    modalBg.id = 'news-reader-modal-bg';
+    modalBg.style.cssText =
+        'position: fixed; inset: 0; background: rgba(0, 0, 0, 0.68); z-index: 10000; display: flex; align-items: center; justify-content: center; padding: 24px;';
+
+    modalBg.innerHTML = `
+        <div id="news-reader-card" style="background: var(--bg-primary, #131722); border: 1px solid var(--border-color, #2a2e39); border-radius: 10px; width: 780px; max-width: 94vw; max-height: 86vh; display: flex; flex-direction: column; overflow: hidden; box-shadow: 0 18px 48px rgba(0,0,0,0.55);">
+            <!-- Górny pasek narzędzi -->
+            <div style="display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 12px 16px; border-bottom: 1px solid var(--border-color, #2a2e39); background: var(--bg-secondary, rgba(150,150,150,0.06));">
+                <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap; min-width: 0;">
+                    <span style="background: rgba(255,138,101,0.18); color: #FF8A65; padding: 2px 7px; border-radius: 4px; font-size: 11px; font-weight: 700;">
+                        ${escapeNewsHtml(item.sourceCode || 'NEWS')}
+                    </span>
+                    <span style="font-size: 12px; font-weight: 600; color: var(--text-primary);">
+                        ${escapeNewsHtml(item.publisher || item.provider || '')}
+                    </span>
+                    <span style="font-size: 11.5px; color: var(--text-secondary);">
+                        · ${escapeNewsHtml(fullDate)}
+                    </span>
+                </div>
+
+                <div style="display: flex; align-items: center; gap: 8px; flex-shrink: 0;">
+                    <button id="news-reader-open-orig" style="background: var(--accent-color, #2962FF); color: #fff; border: none; border-radius: 6px; padding: 6px 12px; font-size: 12px; font-weight: 600; cursor: pointer; display: inline-flex; align-items: center; gap: 6px;">
+                        Otwórz oryginał <i class="fa-solid fa-arrow-up-right-from-square" style="font-size: 10px;"></i>
+                    </button>
+                    <button id="news-reader-close" title="Zamknij (Esc)" style="background: none; border: 1px solid var(--border-color); color: var(--text-secondary); border-radius: 6px; width: 30px; height: 30px; cursor: pointer; font-size: 14px;">
+                        ✕
+                    </button>
+                </div>
+            </div>
+
+            <!-- Treść artykułu -->
+            <div id="news-reader-body" style="padding: 20px 24px; overflow-y: auto; flex: 1; line-height: 1.65; color: var(--text-primary);">
+                <h2 style="margin: 0 0 14px 0; font-size: 20px; line-height: 1.35; color: #FFB300;">
+                    ${escapeNewsHtml(item.title)}
+                </h2>
+                <div style="padding: 36px 0; text-align: center; color: var(--text-secondary); font-size: 13px;">
+                    <i class="fa-solid fa-circle-notch fa-spin" style="margin-right: 8px;"></i>
+                    Pobieranie pełnej treści artykułu...
+                </div>
+            </div>
+        </div>
+    `;
+
+    document.body.appendChild(modalBg);
+
+    let resolvedUrl = item.link;
+
+    const openOriginal = () => {
+        if (resolvedUrl) window.open(resolvedUrl, '_blank');
+    };
+
+    const onEsc = (e: KeyboardEvent) => {
+        if (e.key === 'Escape') {
+            closeNewsPreviewModal();
+            document.removeEventListener('keydown', onEsc);
+        }
+    };
+    document.addEventListener('keydown', onEsc);
+
+    modalBg.addEventListener('click', (e) => {
+        if (e.target === modalBg) {
+            closeNewsPreviewModal();
+            document.removeEventListener('keydown', onEsc);
+        }
+    });
+
+    document.getElementById('news-reader-close')?.addEventListener('click', () => {
+        closeNewsPreviewModal();
+        document.removeEventListener('keydown', onEsc);
+    });
+
+    document.getElementById('news-reader-open-orig')?.addEventListener('click', openOriginal);
+
+    // Pobieranie pełnej treści z main.ts
+    try {
+        const api = (window as any).electronAPI;
+        const res = api?.getNewsArticle ? await api.getNewsArticle(item.link) : null;
+
+        // Jeśli użytkownik w międzyczasie zamknął okno lub kliknął inny artykuł
+        if (reqId !== activeNewsPreviewReqId) return;
+        const bodyEl = document.getElementById('news-reader-body');
+        if (!bodyEl) return;
+
+        if (res?.finalUrl) resolvedUrl = res.finalUrl;
+
+        const bylineHtml = res?.byline
+            ? `<div style="font-size: 12px; color: var(--text-secondary); margin-bottom: 14px;">${escapeNewsHtml(res.byline)}</div>`
+            : '';
+
+        const imgHtml = res?.image
+            ? `<img src="${escapeNewsHtml(res.image)}" alt="" style="width: 100%; max-height: 300px; object-fit: cover; border-radius: 8px; margin-bottom: 16px; border: 1px solid var(--border-color);" onerror="this.style.display='none';" />`
+            : '';
+
+        if (res?.ok && Array.isArray(res.paragraphs) && res.paragraphs.length > 0) {
+            const contentHtml = res.paragraphs
+                .map((p: string) => {
+                    if (p.startsWith('## ')) {
+                        return `<h3 style="margin: 18px 0 8px 0; font-size: 15px; font-weight: 700; color: var(--text-primary);">${escapeNewsHtml(p.slice(3))}</h3>`;
+                    }
+                    return `<p style="margin: 0 0 13px 0; font-size: 14px; color: var(--text-primary);">${escapeNewsHtml(p)}</p>`;
+                })
+                .join('');
+
+            bodyEl.innerHTML = `
+                <h2 style="margin: 0 0 8px 0; font-size: 20px; line-height: 1.35; color: #FFB300;">
+                    ${escapeNewsHtml(item.title)}
+                </h2>
+                ${bylineHtml}
+                ${imgHtml}
+                ${contentHtml}
+                <div style="margin-top: 22px; padding-top: 14px; border-top: 1px solid var(--border-color); display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap;">
+                    <span style="font-size: 11.5px; color: var(--text-secondary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 480px;">
+                        ${escapeNewsHtml(resolvedUrl)}
+                    </span>
+                    <button id="news-reader-footer-orig" class="toggle-btn" style="font-size: 12px; padding: 6px 12px;">
+                        Czytaj na oryginalnej stronie ↗
+                    </button>
+                </div>
+            `;
+            document.getElementById('news-reader-footer-orig')?.addEventListener('click', openOriginal);
+        } else {
+            const snippetHtml = item.description
+                ? `<p style="margin: 0 0 16px 0; font-size: 14px; color: var(--text-primary);">${escapeNewsHtml(item.description)}</p>`
+                : '';
+
+            bodyEl.innerHTML = `
+                <h2 style="margin: 0 0 10px 0; font-size: 20px; line-height: 1.35; color: #FFB300;">
+                    ${escapeNewsHtml(item.title)}
+                </h2>
+                ${bylineHtml}
+                ${imgHtml}
+                ${snippetHtml}
+                <div style="background: rgba(255, 179, 0, 0.09); border: 1px solid rgba(255, 179, 0, 0.35); border-radius: 8px; padding: 14px 16px; display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap;">
+                    <div style="font-size: 12.5px; color: var(--text-secondary);">
+                        ${escapeNewsHtml(res?.blockedReason || 'Nie udało się pobrać pełnej treści tego artykułu.')}
+                    </div>
+                    <button id="news-reader-fallback-orig" style="background: var(--accent-color, #2962FF); color: #fff; border: none; border-radius: 6px; padding: 7px 14px; font-size: 12px; font-weight: 600; cursor: pointer;">
+                        Otwórz w przeglądarce ↗
+                    </button>
+                </div>
+            `;
+            document.getElementById('news-reader-fallback-orig')?.addEventListener('click', openOriginal);
+        }
+    } catch {
+        if (reqId !== activeNewsPreviewReqId) return;
+        const bodyEl = document.getElementById('news-reader-body');
+        if (bodyEl) {
+            bodyEl.innerHTML = `
+                <h2 style="margin: 0 0 12px 0; font-size: 20px; color: #FFB300;">${escapeNewsHtml(item.title)}</h2>
+                <p style="color: var(--text-secondary); font-size: 13px;">Wystąpił błąd podczas pobierania podglądu. Użyj przycisku „Otwórz oryginał” u góry.</p>
+            `;
+        }
+    }
 }
