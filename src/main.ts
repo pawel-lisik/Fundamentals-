@@ -1,4 +1,4 @@
-import { app, BrowserWindow, ipcMain, shell } from 'electron';
+import { app, BrowserWindow, ipcMain, shell, WebContentsView } from 'electron';
 import * as path from 'path';
 
 import { registerTaHandlers } from './taHandlers';
@@ -3405,4 +3405,198 @@ ipcMain.handle('get-news-article', async (_event, rawUrl: string) => {
 
     articlePreviewCache.set(url, { ts: Date.now(), data: finalPayload });
     return finalPayload;
+});
+
+// ==========================================
+// --- IN-APP DOCUMENT VIEWER (PDF / SEC) ---
+// ==========================================
+
+function openInAppDocumentWindow(rawUrl: string, title = 'Document Viewer') {
+    const url = String(rawUrl || '').trim();
+    if (!url) return;
+
+    const TOOLBAR_H = 46;
+    const win = new BrowserWindow({
+        width: 1180,
+        height: 840,
+        title,
+        backgroundColor: '#131722'
+    });
+
+    const toolbarView = new WebContentsView({
+        webPreferences: {
+            nodeIntegration: true,
+            contextIsolation: false
+        }
+    });
+
+    const contentView = new WebContentsView({
+        webPreferences: {
+            contextIsolation: true,
+            nodeIntegration: false,
+            plugins: true // wbudowany czytnik PDF Chromium
+        }
+    });
+
+    win.contentView.addChildView(toolbarView);
+    win.contentView.addChildView(contentView);
+
+    const layout = () => {
+        if (win.isDestroyed()) return;
+        const { width, height } = win.getContentBounds();
+        toolbarView.setBounds({ x: 0, y: 0, width, height: TOOLBAR_H });
+        contentView.setBounds({ x: 0, y: TOOLBAR_H, width, height: Math.max(0, height - TOOLBAR_H) });
+    };
+    layout();
+    win.on('resize', layout);
+
+    // Nagłówek SEC User-Agent dla dokumentów z sec.gov
+    contentView.webContents.session.webRequest.onBeforeSendHeaders(
+        { urls: ['https://www.sec.gov/*', 'https://data.sec.gov/*'] },
+        (details, callback) => {
+            details.requestHeaders['User-Agent'] = SEC_HEADERS['User-Agent'];
+            callback({ requestHeaders: details.requestHeaders });
+        }
+    );
+
+    // Linki klikane wewnątrz dokumentu (np. indeks SEC -> załącznik) otwierają się w tym samym oknie
+    contentView.webContents.setWindowOpenHandler(({ url: nextUrl }) => {
+        if (nextUrl.startsWith('http://') || nextUrl.startsWith('https://')) {
+            contentView.webContents.loadURL(nextUrl);
+        }
+        return { action: 'deny' };
+    });
+
+    const viewerId = win.id;
+    const safeTitle = title.replace(/</g, '&lt;').replace(/>/g, '&gt;');
+
+    const toolbarHtml = `<!DOCTYPE html>
+<html>
+<head><meta charset="utf-8"><style>
+    * { box-sizing: border-box; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
+    body { margin: 0; height: 46px; background: #181c27; color: #e2e8f0; display: flex; align-items: center; gap: 8px; padding: 0 12px; border-bottom: 1px solid #2a2e39; overflow: hidden; }
+    button { background: #232837; color: #e2e8f0; border: 1px solid #353b4d; border-radius: 5px; padding: 5px 9px; font-size: 12px; cursor: pointer; white-space: nowrap; }
+    button:hover { background: #2d3448; }
+    .title { font-size: 12px; color: #94a3b8; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 240px; }
+    .find-box { display: flex; align-items: center; gap: 5px; margin-left: auto; }
+    input { width: 220px; padding: 5px 9px; border-radius: 5px; border: 1px solid #3b4256; background: #0f131c; color: #fff; font-size: 12px; outline: none; }
+    input:focus { border-color: #2962FF; }
+    .count { font-size: 11.5px; color: #94a3b8; min-width: 48px; text-align: center; font-variant-numeric: tabular-nums; }
+    .ext-btn { background: #2962FF; border-color: #2962FF; color: #fff; font-weight: 600; }
+    .ext-btn:hover { background: #1e53e5; }
+</style></head>
+<body>
+    <button id="back" title="Wstecz">←</button>
+    <button id="fwd" title="Dalej">→</button>
+    <span class="title" id="doc-title" title="${safeTitle}">${safeTitle}</span>
+    <div class="find-box">
+        <input id="q" type="text" placeholder="Szukaj w dokumencie (Cmd/Ctrl+F)..." />
+        <span class="count" id="cnt"></span>
+        <button id="prev" title="Poprzedni (Shift+Enter)">▲</button>
+        <button id="next" title="Następny (Enter)">▼</button>
+        <button id="clr" title="Wyczyść">✕</button>
+    </div>
+    <button id="ext" class="ext-btn" title="Otwórz w zewnętrznej przeglądarce">Przeglądarka ↗</button>
+    <script>
+        const { ipcRenderer } = require('electron');
+        const id = ${viewerId};
+        const q = document.getElementById('q');
+        const cnt = document.getElementById('cnt');
+
+        const sendFind = (forward, findNext) => {
+            const text = q.value.trim();
+            if (!text) {
+                cnt.textContent = '';
+                ipcRenderer.send('doc-viewer-cmd', { id, action: 'stopFind' });
+                return;
+            }
+            ipcRenderer.send('doc-viewer-cmd', { id, action: 'find', text, forward, findNext });
+        };
+
+        q.addEventListener('input', () => sendFind(true, false));
+        q.addEventListener('keydown', (e) => {
+            if (e.key === 'Enter') {
+                e.preventDefault();
+                sendFind(!e.shiftKey, true);
+            } else if (e.key === 'Escape') {
+                q.value = '';
+                sendFind(true, false);
+            }
+        });
+        document.getElementById('next').onclick = () => sendFind(true, true);
+        document.getElementById('prev').onclick = () => sendFind(false, true);
+        document.getElementById('clr').onclick = () => { q.value = ''; sendFind(true, false); q.focus(); };
+        document.getElementById('back').onclick = () => ipcRenderer.send('doc-viewer-cmd', { id, action: 'back' });
+        document.getElementById('fwd').onclick = () => ipcRenderer.send('doc-viewer-cmd', { id, action: 'fwd' });
+        document.getElementById('ext').onclick = () => ipcRenderer.send('doc-viewer-cmd', { id, action: 'external' });
+
+        ipcRenderer.on('doc-viewer-find-result', (_e, res) => {
+            cnt.textContent = q.value.trim() ? (res.matches > 0 ? res.active + ' / ' + res.matches : '0 / 0') : '';
+        });
+        ipcRenderer.on('doc-viewer-focus-find', () => { q.focus(); q.select(); });
+        ipcRenderer.on('doc-viewer-title', (_e, t) => {
+            const el = document.getElementById('doc-title');
+            if (el && t) { el.textContent = t; el.title = t; }
+        });
+    </script>
+</body>
+</html>`;
+
+    toolbarView.webContents.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(toolbarHtml));
+    contentView.webContents.loadURL(url, { userAgent: NEWS_FETCH_HEADERS['User-Agent'] });
+
+    // Przechwytywanie Cmd+F / Ctrl+F na dokumencie i na pasku
+    const bindFindShortcut = (wc: Electron.WebContents) => {
+        wc.on('before-input-event', (event, input) => {
+            if ((input.meta || input.control) && input.key.toLowerCase() === 'f') {
+                event.preventDefault();
+                toolbarView.webContents.focus();
+                toolbarView.webContents.send('doc-viewer-focus-find');
+            }
+        });
+    };
+    bindFindShortcut(contentView.webContents);
+    bindFindShortcut(toolbarView.webContents);
+
+    contentView.webContents.on('found-in-page', (_event, result) => {
+        if (!toolbarView.webContents.isDestroyed()) {
+            toolbarView.webContents.send('doc-viewer-find-result', {
+                active: result.activeMatchOrdinal,
+                matches: result.matches
+            });
+        }
+    });
+
+    contentView.webContents.on('page-title-updated', (_e, newTitle) => {
+        if (newTitle && !toolbarView.webContents.isDestroyed()) {
+            toolbarView.webContents.send('doc-viewer-title', newTitle);
+            win.setTitle(newTitle);
+        }
+    });
+
+    const onCmd = (_event: Electron.IpcMainEvent, msg: any) => {
+        if (!msg || msg.id !== viewerId || win.isDestroyed()) return;
+        const wc = contentView.webContents;
+        if (msg.action === 'find' && msg.text) {
+            wc.findInPage(msg.text, { forward: msg.forward !== false, findNext: Boolean(msg.findNext) });
+        } else if (msg.action === 'stopFind') {
+            wc.stopFindInPage('clearSelection');
+        } else if (msg.action === 'back' && wc.navigationHistory.canGoBack()) {
+            wc.navigationHistory.goBack();
+        } else if (msg.action === 'fwd' && wc.navigationHistory.canGoForward()) {
+            wc.navigationHistory.goForward();
+        } else if (msg.action === 'external') {
+            shell.openExternal(wc.getURL() || url);
+        }
+    };
+
+    ipcMain.on('doc-viewer-cmd', onCmd);
+    win.on('closed', () => {
+        ipcMain.removeListener('doc-viewer-cmd', onCmd);
+    });
+}
+
+ipcMain.handle('open-in-app-document', (_event, params: { url: string; title?: string }) => {
+    openInAppDocumentWindow(params?.url, params?.title);
+    return { ok: true };
 });

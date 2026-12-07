@@ -5285,6 +5285,7 @@ interface CalendarState {
     evts: any[];
     eco: any[];
     error: string | null;
+    searchQuery: string;
 }
 
 const calendarState: CalendarState = {
@@ -5296,7 +5297,8 @@ const calendarState: CalendarState = {
     loading: false,
     evts: [],
     eco: [],
-    error: null
+    error: null,
+    searchQuery: ''
 };
 
 function getCalendarCountriesList(): string[] {
@@ -5465,6 +5467,17 @@ function renderCalendarView() {
     if (calendarState.typeFilter === 'all' || calendarState.typeFilter === 'eco') {
         merged = merged.concat(filteredEco);
     }
+
+    const calQ = calendarState.searchQuery.trim().toLowerCase();
+    if (calQ) {
+        merged = merged.filter((ev) => {
+            const hay = ev.kind === 'EVTS'
+                ? `${ev.ticker} ${ev.name} ${(ev.watchlists || []).join(' ')} ${ev.session}`
+                : `${ev.title} ${ev.country} ${ev.currency} ${ev.category} ${ev.period || ''}`;
+            return hay.toLowerCase().includes(calQ);
+        });
+    }
+
     merged.sort((a, b) => a.dateIso.localeCompare(b.dateIso));
 
     // Karty podsumowania (KPI)
@@ -5696,7 +5709,15 @@ function renderCalendarView() {
                     ${mkBtn('countries', 'PL', 'PL', calendarState.countries === 'PL')}
                     ${mkBtn('countries', 'US_PL_EU', 'US + PL + EU', calendarState.countries === 'US_PL_EU')}
                 </div>
+
+                <input id="cal-search-input" type="text" value="${calendarState.searchQuery.replace(/"/g, '&quot;')}"
+                    placeholder="Szukaj w kalendarzu (ticker, CPI, Fed, PL)..."
+                    style="padding: 5px 10px; border-radius: 6px; border: 1px solid var(--border-color); background: var(--search-bg); color: var(--text-primary); font-size: 12px; outline: none; width: 230px;" />
+
+
             </div>
+
+            
 
             <!-- Zbiorcza tabela chronologiczna -->
             <div style="overflow-x: auto; border-radius: 8px; border: 1px solid var(--border-color);">
@@ -5745,6 +5766,18 @@ function renderCalendarView() {
     document.getElementById('cal-refresh-btn')?.addEventListener('click', () => {
         loadCalendarTab(true);
     });
+
+    const calSearch = document.getElementById('cal-search-input') as HTMLInputElement | null;
+    calSearch?.addEventListener('input', (e) => {
+        calendarState.searchQuery = (e.currentTarget as HTMLInputElement).value;
+        renderCalendarView();
+        const fresh = document.getElementById('cal-search-input') as HTMLInputElement | null;
+        if (fresh) {
+            fresh.focus();
+            fresh.setSelectionRange(fresh.value.length, fresh.value.length);
+        }
+    });
+
 }
 
 
@@ -7977,18 +8010,26 @@ function renderFilingsTab() {
         </div>
     `;
 
-    // Kliknięcie wiersza -> bezpośrednie otwarcie dokumentu
+    // Kliknięcie wiersza -> otwarcie dokumentu SEC w oknie aplikacji z wyszukiwarką
     container.querySelectorAll('.sec-doc-row').forEach(row => {
         row.addEventListener('click', (e) => {
-            const url = (e.currentTarget as HTMLElement).dataset.directUrl;
-            if (url) window.open(url, '_blank');
+            const el = e.currentTarget as HTMLElement;
+            const url = el.dataset.directUrl;
+            const formTxt = el.querySelector('td:nth-child(3)')?.textContent?.trim() || 'SEC Filing';
+            if (url) openInAppDoc(url, `${currentLoadedTicker || ''} · ${formTxt}`);
         });
     });
 
-    // Kliknięcie w ikonę załączników nie otwiera jednocześnie głównego dokumentu
+    // Kliknięcie w ikonę załączników (Index) -> również w oknie aplikacji
     container.querySelectorAll('.sec-doc-index-link').forEach(link => {
-        link.addEventListener('click', (e) => e.stopPropagation());
+        link.addEventListener('click', (e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            const href = (e.currentTarget as HTMLAnchorElement).getAttribute('href');
+            if (href) openInAppDoc(href, `${currentLoadedTicker || ''} · SEC Index`);
+        });
     });
+
 
     // Filtry i kontrolki
     container.querySelectorAll('.sec-doc-cat-btn').forEach(btn => {
@@ -9287,9 +9328,11 @@ function renderTranscriptTab() {
                             Form 8-K · Data złożenia: <strong style="color: var(--text-primary);">${escapeTrHtml(secRel.filingDate)}</strong>
                             · Załącznik: <strong>${escapeTrHtml(secRel.exhibitName)}</strong>
                         </div>
-                        <a href="${escapeTrHtml(secRel.url)}" target="_blank" style="color: #448AFF; font-size: 12px; text-decoration: none; font-weight: 600;">
-                            Otwórz oryginał w SEC EDGAR <i class="fa-solid fa-arrow-up-right-from-square" style="margin-left: 4px;"></i>
-                        </a>
+                            <button class="tr-open-inapp" data-url="${escapeTrHtml(secRel.url)}" data-title="${escapeTrHtml(`${tk} SEC 8-K ${secRel.exhibitName}`)}"
+                                style="background: none; border: none; color: #448AFF; font-size: 12px; font-weight: 600; cursor: pointer; padding: 0;">
+                                Otwórz oryginał w SEC EDGAR <i class="fa-solid fa-arrow-up-right-from-square" style="margin-left: 4px;"></i>
+                            </button>
+
                     </div>
                     <div class="sec-release-body">
                         ${releaseBodyHtml}
@@ -9331,9 +9374,11 @@ function renderTranscriptTab() {
                                 Źródło: <strong>${escapeTrHtml(tr.source)}</strong>${tr.date ? ` · ${escapeTrHtml(tr.date)}` : ''} · ~${tr.wordCount.toLocaleString('pl-PL')} słów
                             </div>
                         </div>
-                        ${tr.url ? `<a href="${escapeTrHtml(tr.url)}" target="_blank" style="color: #448AFF; font-size: 12px; text-decoration: none; font-weight: 600;">
-                            Otwórz oryginał <i class="fa-solid fa-arrow-up-right-from-square" style="margin-left: 4px;"></i>
-                        </a>` : ''}
+                            ${tr.url ? `<button class="tr-open-inapp" data-url="${escapeTrHtml(tr.url)}" data-title="${escapeTrHtml(tr.title)}"
+                                style="background: none; border: none; color: #448AFF; font-size: 12px; font-weight: 600; cursor: pointer; padding: 0;">
+                                Otwórz oryginał <i class="fa-solid fa-arrow-up-right-from-square" style="margin-left: 4px;"></i>
+                            </button>` : ''}
+
                     </div>
 
                     <!-- Sekcje + wyszukiwarka fraz -->
@@ -9343,8 +9388,6 @@ function renderTranscriptTab() {
                             <button class="tr-sec-btn toggle-btn ${transcriptSectionView === 'prepared' ? 'active' : ''}" data-sec="prepared" style="font-size: 11px; padding: 4px 10px;">Prepared Remarks</button>
                             <button class="tr-sec-btn toggle-btn ${transcriptSectionView === 'qa' ? 'active' : ''}" data-sec="qa" style="font-size: 11px; padding: 4px 10px;">Q&amp;A</button>
                         </div>
-                        <input id="tr-search-input" type="text" value="${escapeTrHtml(transcriptSearchTerm)}" placeholder="Podświetl frazę (np. margin, capex)..."
-                            style="padding: 5px 10px; border-radius: 6px; border: 1px solid var(--border-color); background: var(--search-bg); color: var(--text-primary); font-size: 12px; outline: none; width: 230px;">
                     </div>
 
                     <div style="display: flex; gap: 5px; flex-wrap: wrap; align-items: center;">
@@ -9354,7 +9397,7 @@ function renderTranscriptTab() {
                     </div>
 
                     <div style="font-size: 13px; color: var(--text-primary); line-height: 1.68; max-height: 65vh; overflow-y: auto; padding-right: 8px;">
-                        ${highlightTrText(activeText, transcriptSearchTerm)}
+                        ${ highlightTrText(activeText, '') }
                     </div>
                 </div>`;
         }
@@ -9429,8 +9472,19 @@ function renderTranscriptTab() {
                     <i class="fa-solid fa-microphone-lines" style="margin-right: 6px;"></i>Full Transcript ${tr ? '✓' : ''}
                 </button>
             </div>
-
-            ${subTabContentHtml}
+            
+            <div style="display: flex; align-items: center; gap: 6px; flex-wrap: wrap; background: var(--bg-secondary); border: 1px solid var(--border-color); border-radius: 7px; padding: 7px 10px;">
+                <i class="fa-solid fa-magnifying-glass" style="font-size: 11px; color: var(--text-secondary);"></i>
+                <input id="tr-dom-find-input" type="text" value="${escapeTrHtml(transcriptSearchTerm)}" placeholder="Szukaj frazy w tej zakładce (Cmd/Ctrl+F, np. guidance, margin, capex)..."
+                    style="flex: 1; min-width: 220px; padding: 4px 8px; border-radius: 5px; border: 1px solid var(--border-color); background: var(--search-bg); color: var(--text-primary); font-size: 12px; outline: none;" />
+                <span id="tr-dom-find-count" style="font-size: 11.5px; color: var(--text-secondary); min-width: 48px; text-align: center;"></span>
+                <button id="tr-dom-find-prev" class="toggle-btn" style="font-size: 10px; padding: 3px 8px;" title="Poprzedni (Shift+Enter)">▲</button>
+                <button id="tr-dom-find-next" class="toggle-btn" style="font-size: 10px; padding: 3px 8px;" title="Następny (Enter)">▼</button>
+                <button id="tr-dom-find-clear" class="toggle-btn" style="font-size: 10px; padding: 3px 8px;" title="Wyczyść">✕</button>
+            </div>
+            <div id="tr-searchable-content">
+                ${subTabContentHtml}
+            </div>
         </div>
         ${pasteModalHtml}
     `;
@@ -9491,6 +9545,37 @@ function renderTranscriptTab() {
     };
     document.getElementById('tr-close-paste')?.addEventListener('click', closePaste);
     document.getElementById('tr-cancel-paste')?.addEventListener('click', closePaste);
+
+        const trFinder = attachDomSearch({
+        root: document.getElementById('tr-searchable-content'),
+        input: document.getElementById('tr-dom-find-input') as HTMLInputElement | null,
+        countEl: document.getElementById('tr-dom-find-count'),
+        prevBtn: document.getElementById('tr-dom-find-prev'),
+        nextBtn: document.getElementById('tr-dom-find-next'),
+        clearBtn: document.getElementById('tr-dom-find-clear'),
+        initialQuery: transcriptSearchTerm,
+        onQueryChange: (q) => { transcriptSearchTerm = q; }
+    });
+
+    // Szybkie chipy (guidance, margin, capex...) od razu wpisują frazę i skaczą do 1. trafienia
+    container.querySelectorAll('.tr-kw-chip').forEach(btn => {
+        btn.addEventListener('click', (e) => {
+            const kw = (e.currentTarget as HTMLElement).dataset.kw || '';
+            const nextVal = transcriptSearchTerm.toLowerCase() === kw.toLowerCase() ? '' : kw;
+            transcriptSearchTerm = nextVal;
+            const inp = document.getElementById('tr-dom-find-input') as HTMLInputElement | null;
+            if (inp) inp.value = nextVal;
+            trFinder?.runSearch(nextVal);
+        });
+    });
+
+    container.querySelectorAll('.tr-open-inapp').forEach(btn => {
+        btn.addEventListener('click', (e) => {
+            const el = e.currentTarget as HTMLElement;
+            if (el.dataset.url) openInAppDoc(el.dataset.url, el.dataset.title);
+        });
+    });
+
 
     document.getElementById('tr-submit-paste')?.addEventListener('click', async () => {
         const rawText = (document.getElementById('tr-paste-text') as HTMLTextAreaElement)?.value.trim() || '';
@@ -9784,9 +9869,10 @@ function renderEsgTab() {
                            <i class="fa-solid fa-lightbulb" style="color: #FFB300; margin-right: 6px;"></i>Key Insights (KnowESG)
                        </h3>
                        ${know.reportUrl ? `
-                       <a href="${escapeEsgHtml(know.reportUrl)}" target="_blank" style="text-decoration: none; color: #448AFF; font-size: 12px; font-weight: 600;">
+                       <button class="esg-open-inapp" data-url="${escapeEsgHtml(know.reportUrl)}" data-title="${escapeEsgHtml(`${d.ticker} ESG Report`)}"
+                           style="background: none; border: none; padding: 0; cursor: pointer; color: #448AFF; font-size: 12px; font-weight: 600;">
                            <i class="fa-solid fa-file-arrow-down" style="margin-right: 5px;"></i>${escapeEsgHtml(know.reportLabel || 'Download ESG Report')} ↗
-                       </a>` : ''}
+                       </button>` : ''}
                    </div>
                    <div style="display: flex; flex-direction: column; gap: 8px; font-size: 13px; color: var(--text-primary); line-height: 1.5;">
                        ${insightsList
@@ -9880,13 +9966,15 @@ function renderEsgTab() {
                 </div>
 
                 <div style="display: flex; gap: 8px; flex-wrap: wrap;">
-                    <a href="${escapeEsgHtml(reportHref)}" target="_blank" style="text-decoration: none; background: var(--accent-color, #2962FF); color: #fff; border-radius: 6px; padding: 6px 12px; font-size: 12px; font-weight: 600;">
+                    <button class="esg-open-inapp" data-url="${escapeEsgHtml(reportHref)}" data-title="${escapeEsgHtml(`${d.ticker} ESG Report`)}"
+                        style="border: none; cursor: pointer; background: var(--accent-color, #2962FF); color: #fff; border-radius: 6px; padding: 6px 12px; font-size: 12px; font-weight: 600;">
                         <i class="fa-solid fa-file-pdf" style="margin-right: 6px;"></i>${escapeEsgHtml(reportBtnLabel)}
-                    </a>
+                    </button>
                     ${d.secProxy ? `
-                    <a href="${escapeEsgHtml(d.secProxy.url)}" target="_blank" class="toggle-btn" style="text-decoration: none; font-size: 12px; padding: 6px 12px;">
+                    <button class="toggle-btn esg-open-inapp" data-url="${escapeEsgHtml(d.secProxy.url)}" data-title="${escapeEsgHtml(`${d.ticker} SEC ${d.secProxy.form}`)}"
+                        style="font-size: 12px; padding: 6px 12px; cursor: pointer;">
                         <i class="fa-solid fa-scale-balanced" style="margin-right: 5px;"></i>SEC ${escapeEsgHtml(d.secProxy.form)} (${escapeEsgHtml(d.secProxy.filingDate)})
-                    </a>` : ''}
+                    </button>` : ''}
                     <a href="${escapeEsgHtml(lseg.url)}" target="_blank" class="toggle-btn" style="text-decoration: none; font-size: 12px; padding: 6px 12px;">
                         LSEG Finder <i class="fa-solid fa-arrow-up-right-from-square" style="margin-left: 4px; font-size: 10px;"></i>
                     </a>
@@ -10049,6 +10137,14 @@ function renderEsgTab() {
     document.getElementById('esg-refresh-btn')?.addEventListener('click', () => {
         loadAndRenderEsgTab(true);
     });
+
+    container.querySelectorAll('.esg-open-inapp').forEach(btn => {
+        btn.addEventListener('click', (e) => {
+            const el = e.currentTarget as HTMLElement;
+            if (el.dataset.url) openInAppDoc(el.dataset.url, el.dataset.title);
+        });
+    });
+
 
     const triggerLsegCustomSearch = () => {
         const qVal = (document.getElementById('esg-lseg-query-input') as HTMLInputElement)?.value.trim();
@@ -10603,6 +10699,17 @@ async function openNewsPreviewModal(item: any) {
                     </button>
                 </div>
             </div>
+                        <!-- Pasek wyszukiwania w artykule -->
+            <div style="display: flex; align-items: center; gap: 6px; padding: 7px 16px; border-bottom: 1px solid var(--border-color, #2a2e39); background: rgba(150,150,150,0.03);">
+                <i class="fa-solid fa-magnifying-glass" style="font-size: 11px; color: var(--text-secondary);"></i>
+                <input id="news-reader-find-input" type="text" placeholder="Szukaj w artykule (Cmd/Ctrl+F)..."
+                    style="flex: 1; padding: 4px 8px; border-radius: 5px; border: 1px solid var(--border-color); background: var(--search-bg); color: var(--text-primary); font-size: 12px; outline: none;" />
+                <span id="news-reader-find-count" style="font-size: 11px; color: var(--text-secondary); min-width: 44px; text-align: center;"></span>
+                <button id="news-reader-find-prev" class="toggle-btn" style="font-size: 10px; padding: 3px 7px;" title="Poprzedni">▲</button>
+                <button id="news-reader-find-next" class="toggle-btn" style="font-size: 10px; padding: 3px 7px;" title="Następny">▼</button>
+                <button id="news-reader-find-clear" class="toggle-btn" style="font-size: 10px; padding: 3px 7px;" title="Wyczyść">✕</button>
+            </div>
+
 
             <!-- Treść artykułu -->
             <div id="news-reader-body" style="padding: 20px 24px; overflow-y: auto; flex: 1; line-height: 1.65; color: var(--text-primary);">
@@ -10717,6 +10824,15 @@ async function openNewsPreviewModal(item: any) {
             `;
             document.getElementById('news-reader-fallback-orig')?.addEventListener('click', openOriginal);
         }
+        attachDomSearch({
+            root: bodyEl,
+            input: document.getElementById('news-reader-find-input') as HTMLInputElement | null,
+            countEl: document.getElementById('news-reader-find-count'),
+            prevBtn: document.getElementById('news-reader-find-prev'),
+            nextBtn: document.getElementById('news-reader-find-next'),
+            clearBtn: document.getElementById('news-reader-find-clear')
+        });
+
     } catch {
         if (reqId !== activeNewsPreviewReqId) return;
         const bodyEl = document.getElementById('news-reader-body');
@@ -10728,3 +10844,204 @@ async function openNewsPreviewModal(item: any) {
         }
     }
 }
+
+
+// ==========================================
+// --- IN-APP VIEWER & DOM FIND (CMD/CTRL+F) ---
+// ==========================================
+
+function openInAppDoc(url: string, title?: string) {
+    if (!url) return;
+    const api = (window as any).electronAPI;
+    if (api?.openInAppDocument) {
+        api.openInAppDocument({ url, title: title || 'Document' });
+    } else {
+        window.open(url, '_blank');
+    }
+}
+(window as any).openInAppDoc = openInAppDoc;
+
+function injectInAppFindStylesOnce() {
+    if (document.getElementById('inapp-find-styles')) return;
+    const st = document.createElement('style');
+    st.id = 'inapp-find-styles';
+    st.textContent = `
+        mark.inapp-find-mark {
+            background: rgba(255, 193, 7, 0.38);
+            color: inherit;
+            padding: 0 2px;
+            border-radius: 3px;
+        }
+        mark.inapp-find-mark.inapp-find-active {
+            background: #FF9100;
+            color: #0b0e14;
+            font-weight: 700;
+        }
+    `;
+    document.head.appendChild(st);
+}
+
+function attachDomSearch(opts: {
+    root: HTMLElement | null;
+    input: HTMLInputElement | null;
+    countEl?: HTMLElement | null;
+    prevBtn?: HTMLElement | null;
+    nextBtn?: HTMLElement | null;
+    clearBtn?: HTMLElement | null;
+    initialQuery?: string;
+    onQueryChange?: (q: string) => void;
+}) {
+    const { root, input, countEl, prevBtn, nextBtn, clearBtn } = opts;
+    if (!root || !input) return;
+    injectInAppFindStylesOnce();
+
+    let marks: HTMLElement[] = [];
+    let activeIdx = -1;
+
+    const unwrapMarks = () => {
+        const existing = root.querySelectorAll('mark.inapp-find-mark');
+        existing.forEach((m) => {
+            const parent = m.parentNode;
+            if (!parent) return;
+            parent.replaceChild(document.createTextNode(m.textContent || ''), m);
+            parent.normalize();
+        });
+        marks = [];
+        activeIdx = -1;
+    };
+
+    const updateCounter = (query: string) => {
+        if (!countEl) return;
+        if (!query) {
+            countEl.textContent = '';
+        } else if (marks.length === 0) {
+            countEl.textContent = '0 / 0';
+        } else {
+            countEl.textContent = `${activeIdx + 1} / ${marks.length}`;
+        }
+    };
+
+    const focusMatch = (idx: number) => {
+        if (marks.length === 0) return;
+        marks.forEach((m) => m.classList.remove('inapp-find-active'));
+        activeIdx = ((idx % marks.length) + marks.length) % marks.length;
+        const target = marks[activeIdx];
+        target.classList.add('inapp-find-active');
+        target.scrollIntoView({ block: 'center', behavior: 'smooth' });
+        updateCounter(input.value.trim());
+    };
+
+    const runSearch = (query: string) => {
+        unwrapMarks();
+        const q = query.trim();
+        opts.onQueryChange?.(query);
+        if (q.length < 1) {
+            updateCounter('');
+            return;
+        }
+
+        const safeRe = new RegExp(q.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'gi');
+        const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, {
+            acceptNode: (node) => {
+                const p = node.parentElement;
+                if (!p || p.tagName === 'SCRIPT' || p.tagName === 'STYLE' || p.tagName === 'MARK') {
+                    return NodeFilter.FILTER_REJECT;
+                }
+                return node.nodeValue && safeRe.test(node.nodeValue)
+                    ? NodeFilter.FILTER_ACCEPT
+                    : NodeFilter.FILTER_SKIP;
+            }
+        });
+
+        const textNodes: Text[] = [];
+        let n: Node | null;
+        while ((n = walker.nextNode())) {
+            safeRe.lastIndex = 0;
+            textNodes.push(n as Text);
+        }
+
+        for (const textNode of textNodes) {
+            const val = textNode.nodeValue || '';
+            safeRe.lastIndex = 0;
+            const frag = document.createDocumentFragment();
+            let lastPos = 0;
+            let m: RegExpExecArray | null;
+            while ((m = safeRe.exec(val)) !== null) {
+                if (m.index > lastPos) {
+                    frag.appendChild(document.createTextNode(val.slice(lastPos, m.index)));
+                }
+                const mark = document.createElement('mark');
+                mark.className = 'inapp-find-mark';
+                mark.textContent = m[0];
+                frag.appendChild(mark);
+                marks.push(mark);
+                lastPos = m.index + m[0].length;
+                if (marks.length >= 400) break;
+            }
+            if (lastPos < val.length) {
+                frag.appendChild(document.createTextNode(val.slice(lastPos)));
+            }
+            textNode.parentNode?.replaceChild(frag, textNode);
+            if (marks.length >= 400) break;
+        }
+
+        if (marks.length > 0) {
+            focusMatch(0);
+        } else {
+            updateCounter(q);
+        }
+    };
+
+    input.addEventListener('input', () => runSearch(input.value));
+    input.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter') {
+            e.preventDefault();
+            if (marks.length > 0) focusMatch(activeIdx + (e.shiftKey ? -1 : 1));
+        } else if (e.key === 'Escape') {
+            input.value = '';
+            runSearch('');
+        }
+    });
+    prevBtn?.addEventListener('click', () => {
+        if (marks.length > 0) focusMatch(activeIdx - 1);
+    });
+    nextBtn?.addEventListener('click', () => {
+        if (marks.length > 0) focusMatch(activeIdx + 1);
+    });
+    clearBtn?.addEventListener('click', () => {
+        input.value = '';
+        runSearch('');
+        input.focus();
+    });
+
+    if (opts.initialQuery) {
+        input.value = opts.initialQuery;
+        runSearch(opts.initialQuery);
+    }
+
+    return { runSearch };
+}
+
+// Globalny skrót Cmd+F / Ctrl+F — automatycznie ustawia fokus na aktywnej wyszukiwarce
+document.addEventListener('keydown', (e) => {
+    if (!((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'f')) return;
+
+    const candidates = [
+        'news-reader-find-input', // otwarty podgląd artykułu
+        'tr-dom-find-input',      // Transcripts (AI / SEC 8-K / Full)
+        'cal-search-input',       // Calendar
+        'sec-doc-search',         // Documents (SEC Filings)
+        'cn-narrow-input',        // Company News
+        'top-narrow-input'        // Top News
+    ];
+
+    for (const id of candidates) {
+        const el = document.getElementById(id) as HTMLInputElement | null;
+        if (el && el.offsetParent !== null) {
+            e.preventDefault();
+            el.focus();
+            el.select();
+            return;
+        }
+    }
+});

@@ -60,6 +60,8 @@ contextBridge.exposeInMainWorld('electronAPI', {
         ipcRenderer.invoke('get-top-news', forceRefresh),
     getNewsArticle: (url: string) =>
         ipcRenderer.invoke('get-news-article', url),
+    openInAppDocument: (params: { url: string; title?: string }) =>
+        ipcRenderer.invoke('open-in-app-document', params),
 
 
 
