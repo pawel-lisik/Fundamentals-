@@ -63,6 +63,10 @@ contextBridge.exposeInMainWorld('electronAPI', {
     openInAppDocument: (params: { url: string; title?: string }) =>
         ipcRenderer.invoke('open-in-app-document', params),
 
+    getGlobalCorporateActions: (params: { category: string; forceRefresh?: boolean }) =>
+        ipcRenderer.invoke('get-global-corporate-actions', params),
+    getTickerCorporateActions: (params: { ticker: string; companyName?: string; forceRefresh?: boolean }) =>
+        ipcRenderer.invoke('get-ticker-corporate-actions', params),
 
 
 });

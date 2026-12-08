@@ -22,7 +22,55 @@
                 <button id="cancel-watchlist-btn" title="Anuluj" style="background: var(--search-bg); border: none; border-radius: 6px; cursor: pointer; padding: 8px 12px; font-size: 14px;">Cancel</button>
             </div>
         </div>
+    
+    
     </div>
+
+<!-- Bloomberg Command & Function Menu Modal -->
+<div id="bbg-menu-modal" class="bbg-modal-backdrop" style="display: none;">
+    <div class="bbg-modal-window" role="dialog" aria-modal="true" aria-label="Bloomberg Function Menu">
+        <!-- Górny pasek komend -->
+        <div class="bbg-cmd-bar">
+            <span class="bbg-cmd-prompt">&gt;</span>
+            <input
+                type="text"
+                id="bbg-cmd-input"
+                class="bbg-cmd-input"
+                autocomplete="off"
+                spellcheck="false"
+                placeholder="Wpisz komendę (np. NVDA FA, AAPL OWN, MSFT GP, EQS, TOP, lub nr 1-20)..."
+            />
+            <button id="bbg-cmd-go" class="bbg-go-btn" type="button">&lt;GO&gt;</button>
+            <button id="bbg-menu-close" class="bbg-cancel-btn" type="button" title="Zamknij (Esc)">
+                &lt;Cancel&gt; ✕
+            </button>
+        </div>
+
+        <!-- Podgląd rozpoznanej komendy -->
+        <div id="bbg-cmd-preview" class="bbg-cmd-preview" style="display: none;"></div>
+
+        <!-- Breadcrumb jak w Bloomberg Terminal -->
+<!-- Breadcrumb jak w Bloomberg Terminal -->
+<div class="bbg-breadcrumb-bar">
+    <div id="bbg-breadcrumb-path" class="bbg-breadcrumb-path"></div>
+    <button id="bbg-back-btn" class="bbg-scope-btn" type="button" style="display: none;">
+        <i class="fa-solid fa-arrow-left" style="margin-right: 4px;"></i>Back
+    </button>
+</div>
+
+
+        <!-- 2-kolumnowa siatka kategorii -->
+        <div id="bbg-menu-grid" class="bbg-menu-grid"></div>
+
+        <!-- Stopka -->
+        <div class="bbg-modal-footer">
+            <span>Skróty: <strong>NVDA FA</strong> · <strong>AAPL IS/BS/CF</strong> · <strong>NVDA DUPONT</strong> · <strong>EQS</strong> · <strong>TOP</strong></span>
+            <span>Ctrl/Cmd + K &nbsp;|&nbsp; Enter &lt;GO&gt; &nbsp;|&nbsp; Esc &lt;Cancel&gt;</span>
+        </div>
+    </div>
+</div>
+
+
     <div class="app-container">
         <!-- Lewa strona: Główna zawartość -->
         <div class="left-container"> 
@@ -183,6 +231,9 @@
 
                 <div id="news-container" style="display: none;"></div>
                 <div id="topnews-container" style="display: none;"></div>
+
+                <div id="corpactions-container" style="display: none;"></div>
+                <div id="tickeractions-container" style="display: none;"></div>
 
 
                 <div id="esg-container" style="display: none;"></div>
@@ -379,7 +430,7 @@
                     <span>Ownership</span>
                 </button>
 
-                <button class="main-tab-btn">
+                <button class="main-tab-btn" id="bbg-menu-btn">
                     <i class="fa-solid fa-bars"></i>
                     <span>Menu</span>
                 </button>
@@ -417,6 +468,17 @@
                     <i class="fa-regular fa-newspaper"></i>
                     <span>Top News</span>
                 </button>
+
+                <button class="main-tab-btn" data-maintab="corpactions">
+                    <i class="fa-regular fa-handshake"></i>
+                    <span>Corporate Actions</span>
+                </button>
+
+                <button class="main-tab-btn" data-maintab="tickeractions">
+                    <i class="fa-solid fa-handshake"></i>
+                    <span>Actions (Ticker)</span>
+                </button>
+
 
 
             </div>

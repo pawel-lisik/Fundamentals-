@@ -5,6 +5,8 @@ import { registerTaHandlers } from './taHandlers';
 import { registerTranscriptHandlers } from './transcriptAnalyzer';
 import { registerEsgHandlers } from './esgAnalyzer';
 
+import { registerCorporateActionsHandlers } from './corporateActions';
+
 import * as cheerio from 'cheerio';
 import * as https from 'https';
 
@@ -37,6 +39,13 @@ registerEsgHandlers({
     yahooFinance,
     resolveSecCik: (tk: string) => resolveSecCik(tk)
 });
+
+
+registerCorporateActionsHandlers({
+    yahooFinance,
+    resolveSecCik: (tk: string) => resolveSecCik(tk)
+});
+
 
 function createWindow() {
     const mainWindow = new BrowserWindow({

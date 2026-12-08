@@ -282,7 +282,7 @@ const METRICS_MAP: Record<string, MetricDef[]> = {
 };
 
 // Zmienne stanu (State)
-let currentMainTab: 'overview' | 'statements' | 'indicators' | 'dividends' | 'macro' | 'earnings' | 'ta' | 'calendar' | 'screener' | 'anr' | 'ownership' | 'filings' | 'supplychain' | 'transcript' | 'esg' | 'news' | 'topnews' = 'overview';
+let currentMainTab: 'overview' | 'statements' | 'indicators' | 'dividends' | 'macro' | 'earnings' | 'ta' | 'calendar' | 'screener' | 'anr' | 'ownership' | 'filings' | 'supplychain' | 'transcript' | 'esg' | 'news' | 'topnews' | 'corpactions' | 'tickeractions' = 'overview';
 let currentTab: 'income' | 'balance' | 'cashflow' = 'income'; // Podzakładka aktywna tylko w statements
 let currentPeriod: 'annual' | 'quarterly' = 'annual';
 
@@ -887,7 +887,9 @@ type MainTab =
     | 'transcript'
     | 'esg'
     | 'news'
-    | 'topnews';;
+    | 'topnews'
+    | 'corpactions'
+    | 'tickeractions';
 
 const VIEW_CONTAINERS = [
     'overview-info-container',
@@ -906,7 +908,9 @@ const VIEW_CONTAINERS = [
     'transcript-container',
     'esg-container',
     'news-container',
-    'topnews-container'
+    'topnews-container',
+    'corpactions-container',
+    'tickeractions-container'
 ] as const;
 
 const TAB_LAYOUT: Record<MainTab, {
@@ -934,7 +938,8 @@ const TAB_LAYOUT: Record<MainTab, {
     esg: { show: ['esg-container'] },
     news:    { show: ['news-container'] },
     topnews: { show: ['topnews-container'], standalone: true },
-
+    corpactions:   { show: ['corpactions-container'], standalone: true },
+    tickeractions: { show: ['tickeractions-container'] },
 
 
 
@@ -985,6 +990,8 @@ function renderActiveTab() {
     if (currentMainTab === 'esg') { loadAndRenderEsgTab(); return; }
     if (currentMainTab === 'news') { loadAndRenderNewsTab(); return; }
     if (currentMainTab === 'topnews') { loadAndRenderTopNewsTab(); return; }
+    if (currentMainTab === 'corpactions') { loadAndRenderCorpActionsTab(); return; }
+    if (currentMainTab === 'tickeractions') { loadAndRenderTickerActionsTab(); return; }
 
 
     if (rawSecData) {
@@ -1602,6 +1609,9 @@ async function loadSecData(ticker: string) {
     esgLoadedTicker = null;
     currentCompanyNewsFull = null;
     companyNewsLoadedTicker = null;
+    currentTickerActionsData = null;
+    tickerActionsLoadedTicker = null;
+
 
 
 
@@ -11044,4 +11054,1114 @@ document.addEventListener('keydown', (e) => {
             return;
         }
     }
+});
+
+
+// ==========================================
+// --- MODUŁ CORPORATE ACTIONS (GLOBAL + TICKER) ---
+// ==========================================
+
+type CorpActionTabKey =
+    | 'listed'
+    | 'delisted'
+    | 'splits'
+    | 'changes'
+    | 'spinoffs'
+    | 'bankruptcies'
+    | 'acquisitions'
+    | 'potential_mergers';
+
+const CORP_ACTION_TABS: { key: CorpActionTabKey; label: string }[] = [
+    { key: 'listed', label: 'Listed' },
+    { key: 'delisted', label: 'Delisted' },
+    { key: 'splits', label: 'Splits' },
+    { key: 'changes', label: 'Changes' },
+    { key: 'spinoffs', label: 'Spinoffs' },
+    { key: 'bankruptcies', label: 'Bankruptcies' },
+    { key: 'acquisitions', label: 'Acquisitions' },
+    { key: 'potential_mergers', label: 'Potential Mergers' }
+];
+
+// Stan globalnej zakładki
+let activeGlobalActionSubTab: CorpActionTabKey = 'listed';
+let globalActionsCacheUi: Partial<Record<CorpActionTabKey, any>> = {};
+let globalActionsLoading = false;
+let globalActionsSearch = '';
+
+// Stan zakładki per ticker
+let activeTickerActionSubTab: CorpActionTabKey | 'all' = 'all';
+let currentTickerActionsData: any = null;
+let tickerActionsLoadedTicker: string | null = null;
+let tickerActionsLoading = false;
+let tickerActionsSearch = '';
+
+function escapeCaHtml(str: string): string {
+    return String(str || '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;');
+}
+
+// --- 1. GLOBALNA ZAKŁADKA CORPORATE ACTIONS ---
+async function loadAndRenderCorpActionsTab(forceRefresh = false) {
+    const cat = activeGlobalActionSubTab;
+    if (!forceRefresh && globalActionsCacheUi[cat]) {
+        renderCorpActionsTab();
+        return;
+    }
+
+    globalActionsLoading = true;
+    renderCorpActionsTab();
+
+    try {
+        const api = (window as any).electronAPI;
+        const res = api?.getGlobalCorporateActions
+            ? await api.getGlobalCorporateActions({ category: cat, forceRefresh })
+            : null;
+        if (res) globalActionsCacheUi[cat] = res;
+    } catch (err) {
+        console.error('Błąd Corporate Actions:', err);
+    } finally {
+        globalActionsLoading = false;
+        if (currentMainTab === 'corpactions') renderCorpActionsTab();
+    }
+}
+
+function renderCorpActionsTab() {
+    const container = document.getElementById('corpactions-container');
+    if (!container) return;
+
+    const data = globalActionsCacheUi[activeGlobalActionSubTab];
+    const headers: string[] = data?.headers || [];
+    const allRows: string[][] = data?.rows || [];
+    const links: Record<string, string> = data?.links || {};
+
+    const q = globalActionsSearch.trim().toLowerCase();
+    const filteredRows = allRows
+        .map((row, origIdx) => ({ row, origIdx }))
+        .filter(({ row }) => !q || row.join(' ').toLowerCase().includes(q));
+
+    const tabsHtml = CORP_ACTION_TABS.map(t => `
+        <button class="toggle-btn ca-global-subtab ${activeGlobalActionSubTab === t.key ? 'active' : ''}" data-cat="${t.key}" style="font-size: 12px; padding: 6px 12px;">
+            ${t.label}
+        </button>
+    `).join('');
+
+    let tableContent = '';
+    if (globalActionsLoading) {
+        tableContent = `
+            <div style="text-align: center; padding: 56px 20px; color: var(--text-secondary);">
+                <i class="fa-solid fa-circle-notch fa-spin" style="margin-right: 8px;"></i>
+                Pobieranie danych (${activeGlobalActionSubTab === 'potential_mergers' ? 'ListingTrack.io' : 'StockAnalysis.com'})...
+            </div>`;
+    } else if (filteredRows.length === 0) {
+        tableContent = `
+            <div style="text-align: center; padding: 48px 20px; color: var(--text-secondary);">
+                Brak wyników do wyświetlenia.
+            </div>`;
+    } else {
+        const theadHtml = headers.map(h => `<th style="text-align: left;">${escapeCaHtml(h)}</th>`).join('');
+        const tbodyHtml = filteredRows.slice(0, 200).map(({ row, origIdx }) => {
+            const tds = row.map((cell, cIdx) => {
+                const isSymbolCol = /symbol|ticker/i.test(headers[cIdx] || '') && /^[A-Z]{1,5}(\.[A-Z])?$/.test(cell);
+                const targetTickerMatch = /^(target|acquirer)$/i.test(headers[cIdx] || '')
+                    ? cell.match(/^([A-Z]{1,5})\s*·\s*(.+)$/)
+                    : null;
+                const linkUrl = links[`${origIdx}:${cIdx}`];
+
+                if (isSymbolCol) {
+                    return `<td style="text-align: left;">
+                        <button class="ca-jump-ticker" data-ticker="${escapeCaHtml(cell)}" style="background: none; border: none; color: #448AFF; font-weight: 700; cursor: pointer; padding: 0;">
+                            ${escapeCaHtml(cell)}
+                        </button>
+                    </td>`;
+                }
+                if (targetTickerMatch) {
+                    const [, tkSym, compName] = targetTickerMatch;
+                    return `<td style="text-align: left;">
+                        <button class="ca-jump-ticker" data-ticker="${escapeCaHtml(tkSym)}" style="background: none; border: none; color: #448AFF; font-weight: 700; cursor: pointer; padding: 0; margin-right: 6px;">
+                            ${escapeCaHtml(tkSym)}
+                        </button>
+                        <span style="color: var(--text-secondary); font-size: 12px;">${escapeCaHtml(compName)}</span>
+                    </td>`;
+                }
+
+                if (linkUrl && cIdx <= 2) {
+                    return `<td style="text-align: left;">
+                        <a href="${escapeCaHtml(linkUrl)}" target="_blank" style="color: var(--text-primary); text-decoration: none;">${escapeCaHtml(cell)}</a>
+                    </td>`;
+                }
+                return `<td style="text-align: left; color: var(--text-primary);">${escapeCaHtml(cell)}</td>`;
+            }).join('');
+            return `<tr class="row-normal">${tds}</tr>`;
+        }).join('');
+
+        tableContent = `
+            <div style="overflow-x: auto; border-radius: 8px; border: 1px solid var(--border-color);">
+                <table class="tv-table" style="width: 100%; margin-bottom: 0;">
+                    <thead><tr>${theadHtml}</tr></thead>
+                    <tbody>${tbodyHtml}</tbody>
+                </table>
+            </div>`;
+    }
+
+    container.innerHTML = `
+        <div style="display: flex; flex-direction: column; gap: 14px;">
+            <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px;">
+                <div>
+                    <h2 style="margin: 0; font-size: 18px; color: var(--text-primary);">Corporate Actions</h2>
+                    <div style="font-size: 12px; color: var(--text-secondary); margin-top: 2px;">
+                        Źródło: ${data?.sourceUrl ? `<a href="${escapeCaHtml(data.sourceUrl)}" target="_blank" style="color: #448AFF; text-decoration: none;">${escapeCaHtml(data.sourceUrl)}</a>` : 'StockAnalysis / ListingTrack'}
+                    </div>
+                </div>
+                <button id="ca-global-refresh" class="toggle-btn" style="font-size: 12px; padding: 6px 12px;">
+                    <i class="fa-solid fa-rotate-right" style="margin-right: 6px;"></i>Odśwież
+                </button>
+            </div>
+
+            <div style="display: flex; gap: 6px; flex-wrap: wrap; border-bottom: 1px solid var(--border-color); padding-bottom: 10px;">
+                ${tabsHtml}
+            </div>
+
+            <div style="display: flex; align-items: center; gap: 10px;">
+                <input id="ca-global-search" type="text" value="${escapeCaHtml(globalActionsSearch)}" placeholder="Filtruj tabelę (ticker, nazwa, data)..."
+                    style="padding: 6px 10px; border-radius: 6px; border: 1px solid var(--border-color); background: var(--search-bg); color: var(--text-primary); font-size: 12px; width: 280px; outline: none;" />
+                <span style="font-size: 12px; color: var(--text-secondary);">Wierszy: <strong>${filteredRows.length}</strong></span>
+            </div>
+
+            ${tableContent}
+        </div>
+    `;
+
+    container.querySelectorAll('.ca-global-subtab').forEach(btn => {
+        btn.addEventListener('click', (e) => {
+            activeGlobalActionSubTab = (e.currentTarget as HTMLElement).dataset.cat as CorpActionTabKey;
+            loadAndRenderCorpActionsTab(false);
+        });
+    });
+
+    container.querySelectorAll('.ca-jump-ticker').forEach(btn => {
+        btn.addEventListener('click', (e) => {
+            const tk = (e.currentTarget as HTMLElement).dataset.ticker;
+            if (!tk) return;
+            const targetBtn = document.querySelector('.main-tab-btn[data-maintab="tickeractions"]') as HTMLButtonElement | null;
+            if (targetBtn) targetBtn.click();
+            loadSecData(tk);
+        });
+    });
+
+    document.getElementById('ca-global-refresh')?.addEventListener('click', () => loadAndRenderCorpActionsTab(true));
+
+    const searchInp = document.getElementById('ca-global-search') as HTMLInputElement | null;
+    searchInp?.addEventListener('input', (e) => {
+        globalActionsSearch = (e.currentTarget as HTMLInputElement).value;
+        renderCorpActionsTab();
+        const fresh = document.getElementById('ca-global-search') as HTMLInputElement | null;
+        if (fresh) {
+            fresh.focus();
+            fresh.setSelectionRange(fresh.value.length, fresh.value.length);
+        }
+    });
+}
+
+// --- 2. ZAKŁADKA CORPORATE ACTIONS DLA KONKRETNEGO TICKERA ---
+let tickerActionsReqId = 0;
+
+async function loadAndRenderTickerActionsTab(forceRefresh = false) {
+    if (!currentLoadedTicker) {
+        tickerActionsLoading = false;
+        renderTickerActionsTab();
+        return;
+    }
+
+    const tk = currentLoadedTicker.toUpperCase();
+    if (!forceRefresh && tickerActionsLoadedTicker === tk && currentTickerActionsData) {
+        tickerActionsLoading = false;
+        renderTickerActionsTab();
+        return;
+    }
+
+    const myReqId = ++tickerActionsReqId;
+    tickerActionsLoading = true;
+    renderTickerActionsTab();
+
+    try {
+        const api = (window as any).electronAPI;
+        const res = api?.getTickerCorporateActions
+            ? await api.getTickerCorporateActions({
+                  ticker: tk,
+                  companyName: currentQuoteInfo?.name || tk,
+                  forceRefresh
+              })
+            : null;
+        if (myReqId === tickerActionsReqId && currentLoadedTicker?.toUpperCase() === tk) {
+            currentTickerActionsData = res;
+            tickerActionsLoadedTicker = tk;
+        }
+    } catch (err) {
+        console.error('Błąd Ticker Corporate Actions:', err);
+    } finally {
+        if (myReqId === tickerActionsReqId) {
+            tickerActionsLoading = false;
+            if (currentMainTab === 'tickeractions') renderTickerActionsTab();
+        }
+    }
+}
+
+
+function renderTickerActionsTab() {
+    const container = document.getElementById('tickeractions-container');
+    if (!container) return;
+
+    if (!currentLoadedTicker) {
+        container.innerHTML = `
+            <div style="text-align: center; padding: 60px 20px; color: var(--text-secondary);">
+                Wybierz spółkę z watchlisty lub wyszukiwarki, aby zobaczyć jej pełną historię Corporate Actions.
+            </div>`;
+        return;
+    }
+
+    const tk = currentLoadedTicker.toUpperCase();
+
+    if (tickerActionsLoading) {
+        container.innerHTML = `
+            <div style="text-align: center; padding: 60px 20px; color: var(--text-secondary);">
+                <i class="fa-solid fa-circle-notch fa-spin" style="margin-right: 8px;"></i>
+                Pobieranie pełnej historii Corporate Actions (SEC EDGAR + Yahoo Splits + ListingTrack) dla <strong>${escapeCaHtml(tk)}</strong>...
+            </div>`;
+        return;
+    }
+
+    const buckets: Record<CorpActionTabKey, any[]> = currentTickerActionsData?.buckets || {
+        listed: [], delisted: [], splits: [], changes: [],
+        spinoffs: [], bankruptcies: [], acquisitions: [], potential_mergers: []
+    };
+
+    const allCombined = CORP_ACTION_TABS.flatMap(t => buckets[t.key] || [])
+        .sort((a, b) => (b.date || '').localeCompare(a.date || ''));
+
+    const activeRows = activeTickerActionSubTab === 'all'
+        ? allCombined
+        : (buckets[activeTickerActionSubTab] || []);
+
+    const q = tickerActionsSearch.trim().toLowerCase();
+    const filtered = activeRows.filter(r =>
+        !q || `${r.date} ${r.title} ${r.details || ''} ${r.extra || ''} ${r.source}`.toLowerCase().includes(q)
+    );
+
+    const tabsHtml = [
+        `<button class="toggle-btn ca-tk-subtab ${activeTickerActionSubTab === 'all' ? 'active' : ''}" data-cat="all" style="font-size: 12px; padding: 5px 11px;">All (${allCombined.length})</button>`,
+        ...CORP_ACTION_TABS.map(t => {
+            const cnt = (buckets[t.key] || []).length;
+            return `<button class="toggle-btn ca-tk-subtab ${activeTickerActionSubTab === t.key ? 'active' : ''}" data-cat="${t.key}" style="font-size: 12px; padding: 5px 11px; ${cnt === 0 ? 'opacity: 0.55;' : ''}">
+                ${t.label} (${cnt})
+            </button>`;
+        })
+    ].join('');
+
+    const catBadgeColor: Record<CorpActionTabKey, string> = {
+        listed: '#3CD859',
+        delisted: '#FF5252',
+        splits: '#448AFF',
+        changes: '#FFB300',
+        spinoffs: '#B388FF',
+        bankruptcies: '#FF1744',
+        acquisitions: '#00B0FF',
+        potential_mergers: '#FF9100'
+    };
+
+    const tbodyHtml = filtered.length === 0
+        ? `<tr><td colspan="5" style="text-align: center; padding: 36px; color: var(--text-secondary);">Brak zdarzeń w wybranej kategorii dla ${escapeCaHtml(tk)}.</td></tr>`
+        : filtered.map(r => {
+            const col = catBadgeColor[r.category as CorpActionTabKey] || '#448AFF';
+            return `
+                <tr class="row-normal ${r.url ? 'ca-tk-doc-row' : ''}" data-url="${escapeCaHtml(r.url || '')}" data-title="${escapeCaHtml(`${tk} · ${r.title}`)}" style="${r.url ? 'cursor: pointer;' : ''}">
+                    <td style="text-align: left; white-space: nowrap; color: var(--text-primary); font-weight: 500;">${escapeCaHtml(r.date || '—')}</td>
+                    <td style="text-align: left; white-space: nowrap;">
+                        <span style="background: ${col}24; color: ${col}; padding: 2px 7px; border-radius: 4px; font-size: 10.5px; font-weight: 700; text-transform: uppercase;">
+                            ${escapeCaHtml(String(r.category).replace('_', ' '))}
+                        </span>
+                    </td>
+                    <td style="text-align: left; font-weight: 600; color: var(--text-primary);">${escapeCaHtml(r.title)}</td>
+                    <td style="text-align: left; color: var(--text-secondary); font-size: 12px;">${escapeCaHtml(r.details || '—')}</td>
+                    <td style="text-align: right; white-space: nowrap; color: var(--text-secondary); font-size: 11.5px;">
+                        ${escapeCaHtml(r.source)} ${r.url ? '<i class="fa-solid fa-arrow-up-right-from-square" style="margin-left: 4px; color: #448AFF;"></i>' : ''}
+                    </td>
+                </tr>`;
+        }).join('');
+
+    container.innerHTML = `
+        <div style="display: flex; flex-direction: column; gap: 14px;">
+            <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px;">
+                <div>
+                    <h2 style="margin: 0; font-size: 18px; color: var(--text-primary);">
+                        Corporate Actions History · <span style="color: var(--text-secondary); font-weight: 500;">${escapeCaHtml(currentTickerActionsData?.companyName || tk)}</span>
+                    </h2>
+                    <div style="font-size: 12px; color: var(--text-secondary); margin-top: 2px;">
+                        Pełna historia z SEC EDGAR (wraz z archiwum i formerNames), Yahoo Finance (Splits) oraz ListingTrack (Rumors)
+                    </div>
+                </div>
+                <button id="ca-tk-refresh" class="toggle-btn" style="font-size: 12px; padding: 6px 12px;">
+                    <i class="fa-solid fa-rotate-right" style="margin-right: 6px;"></i>Odśwież
+                </button>
+            </div>
+
+            <div style="display: flex; gap: 6px; flex-wrap: wrap; border-bottom: 1px solid var(--border-color); padding-bottom: 10px;">
+                ${tabsHtml}
+            </div>
+
+            <div style="display: flex; align-items: center; gap: 10px;">
+                <input id="ca-tk-search" type="text" value="${escapeCaHtml(tickerActionsSearch)}" placeholder="Filtruj historię (np. split, 8-K, former name, 2020)..."
+                    style="padding: 6px 10px; border-radius: 6px; border: 1px solid var(--border-color); background: var(--search-bg); color: var(--text-primary); font-size: 12px; width: 300px; outline: none;" />
+                <span style="font-size: 12px; color: var(--text-secondary);">Zdarzeń: <strong>${filtered.length}</strong></span>
+            </div>
+
+            <div style="overflow-x: auto; border-radius: 8px; border: 1px solid var(--border-color);">
+                <table class="ca-history-table" style="width: 100%; margin-bottom: 0; table-layout: fixed; width: 100%; white-space: normal !important;">
+                    <thead>
+                        <tr>
+                            <th style="text-align: left; width: 105px;">Data</th>
+                            <th style="text-align: left; width: 145px;">Kategoria</th>
+                            <th style="text-align: left;">Zdarzenie</th>
+                            <th style="text-align: left;">Szczegóły</th>
+                            <th style="text-align: right; width: 120px;">Źródło</th>
+                        </tr>
+                    </thead>
+                    <tbody>${tbodyHtml}</tbody>
+                </table>
+            </div>
+        </div>
+    `;
+
+    container.querySelectorAll('.ca-tk-subtab').forEach(btn => {
+        btn.addEventListener('click', (e) => {
+            activeTickerActionSubTab = (e.currentTarget as HTMLElement).dataset.cat as any;
+            renderTickerActionsTab();
+        });
+    });
+
+    container.querySelectorAll('.ca-tk-doc-row').forEach(row => {
+        row.addEventListener('click', (e) => {
+            const el = e.currentTarget as HTMLElement;
+            if (el.dataset.url) openInAppDoc(el.dataset.url, el.dataset.title);
+        });
+    });
+
+    document.getElementById('ca-tk-refresh')?.addEventListener('click', () => loadAndRenderTickerActionsTab(true));
+
+    const searchInp = document.getElementById('ca-tk-search') as HTMLInputElement | null;
+    searchInp?.addEventListener('input', (e) => {
+        tickerActionsSearch = (e.currentTarget as HTMLInputElement).value;
+        renderTickerActionsTab();
+        const fresh = document.getElementById('ca-tk-search') as HTMLInputElement | null;
+        if (fresh) {
+            fresh.focus();
+            fresh.setSelectionRange(fresh.value.length, fresh.value.length);
+        }
+    });
+}
+
+
+
+// ==========================================
+// --- BLOOMBERG COMMAND & FUNCTION MENU ---
+// ==========================================
+// ==========================================
+// --- BLOOMBERG COMMAND & FUNCTION MENU ---
+// ==========================================
+
+type BbgLevelId = 'main' | 'equities' | 'analyze' | 'news_research' | 'economic';
+
+interface BbgActionDef {
+    code: string;
+    aliases?: string[];
+    label: string;
+    tab: MainTab;
+    subTab?: 'income' | 'balance' | 'cashflow';
+    dupont?: boolean;
+    scope: 'company' | 'market';
+}
+
+interface BbgMenuEntry {
+    kind: 'action' | 'folder';
+    category: string;
+    col: 1 | 2;
+    actionCode?: string;     // dla kind === 'action'
+    targetLevel?: BbgLevelId; // dla kind === 'folder'
+    label?: string;          // opcjonalne nadpisanie etykiety (dla folderów lub dynamicznych nazw)
+    highlight?: boolean;     // niebieskie wyróżnienie jak "Analyze APPLE INC Equity >"
+}
+
+interface BbgLevelDef {
+    id: BbgLevelId;
+    title: (ticker: string | null) => string;
+    parent: BbgLevelId | null;
+    entries: BbgMenuEntry[];
+}
+
+// 1. GLOBALNY REJESTR WSZYSTKICH KOMEND (działa z paska komend na każdym poziomie)
+const BBG_ACTIONS: Record<string, BbgActionDef> = {
+    DES:    { code: 'DES',    aliases: ['OV', 'OVERVIEW'],              label: 'Security Description',          tab: 'overview',      scope: 'company' },
+    CN:     { code: 'CN',     aliases: ['NEWS'],                        label: 'Individual Company News',       tab: 'news',          scope: 'company' },
+    SPLC:   { code: 'SPLC',   aliases: ['SUPPLY', 'CHAIN'],             label: 'Supply Chain Analysis',         tab: 'supplychain',   scope: 'company' },
+    CACT:   { code: 'CACT',   aliases: ['ACTIONS', 'TICKERACTIONS'],    label: 'Corporate Actions History',     tab: 'tickeractions', scope: 'company' },
+
+    FA:     { code: 'FA',     aliases: ['STATEMENTS', 'FIN'],           label: 'Financial Analysis',            tab: 'statements',    scope: 'company' },
+    IS:     { code: 'IS',     aliases: ['INCOME'],                      label: 'Income Statement',              tab: 'statements',    subTab: 'income',   scope: 'company' },
+    BS:     { code: 'BS',     aliases: ['BALANCE'],                     label: 'Balance Sheet',                 tab: 'statements',    subTab: 'balance',  scope: 'company' },
+    CF:     { code: 'CF',     aliases: ['CASHFLOW'],                    label: 'Cash Flow Statement',           tab: 'statements',    subTab: 'cashflow', scope: 'company' },
+    GF:     { code: 'GF',     aliases: ['RATIO', 'RATIOS', 'IND'],      label: 'Ratios & Valuation',            tab: 'indicators',    dupont: false,      scope: 'company' },
+    DUPONT: { code: 'DUPONT', aliases: ['ROE'],                         label: '5-Step DuPont Pyramid',         tab: 'indicators',    dupont: true,       scope: 'company' },
+    DVD:    { code: 'DVD',    aliases: ['DIV', 'DIVIDENDS'],            label: 'Dividends & Payout History',    tab: 'dividends',     scope: 'company' },
+
+    GP:     { code: 'GP',     aliases: ['TA', 'CHART', 'TECH'],         label: 'Technical & Price Chart',       tab: 'ta',            scope: 'company' },
+
+    EEG:    { code: 'EEG',    aliases: ['EE', 'FORECAST', 'EARNINGS'],  label: 'Earnings Estimates & Forecast', tab: 'earnings',      scope: 'company' },
+    ANR:    { code: 'ANR',    aliases: ['REC', 'ANALYSTS'],             label: 'Analyst Recommendations',       tab: 'anr',           scope: 'company' },
+    TRAN:   { code: 'TRAN',   aliases: ['TRANSCRIPT', 'CALL', '8K'],    label: 'Transcript Analyzer (AI/8-K)',  tab: 'transcript',    scope: 'company' },
+    DS:     { code: 'DS',     aliases: ['DOC', 'FILINGS', 'EDGAR'],     label: 'Company Document Search',       tab: 'filings',       scope: 'company' },
+
+    OWN:    { code: 'OWN',    aliases: ['HDS', 'INSIDERS', '13F'],      label: 'Ownership Summary & Form 4',    tab: 'ownership',     scope: 'company' },
+    BESG:   { code: 'BESG',   aliases: ['ESG', 'LSEG'],                 label: 'ESG & Governance Solutions',    tab: 'esg',           scope: 'company' },
+
+    TOP:    { code: 'TOP',    aliases: ['TOPNEWS'],                     label: 'Global Top Market News',        tab: 'topnews',       scope: 'market' },
+    EQS:    { code: 'EQS',    aliases: ['SCREEN', 'SCREENER'],          label: 'Equity Screening',              tab: 'screener',      scope: 'market' },
+    EVTS:   { code: 'EVTS',   aliases: ['ECO', 'CAL', 'CALENDAR'],      label: 'Events & Economic Calendar',    tab: 'calendar',      scope: 'market' },
+    ECST:   { code: 'ECST',   aliases: ['MACRO', 'FX', 'CURRENCIES'],   label: 'Macroeconomics & FX',           tab: 'macro',         scope: 'market' },
+    CACS:   { code: 'CACS',   aliases: ['CORP', 'CORPACTIONS'],         label: 'Global Corporate Actions',      tab: 'corpactions',   scope: 'market' }
+};
+
+const BBG_ALL_ACTIONS: BbgActionDef[] = Object.values(BBG_ACTIONS);
+
+// 2. HIERARCHIA POZIOMÓW MENU (Main Menu -> Equities -> Analyze Equity + podkategorie)
+const BBG_LEVELS: Record<BbgLevelId, BbgLevelDef> = {
+    main: {
+        id: 'main',
+        title: () => 'Main Menu of Functions',
+        parent: null,
+        entries: [
+            // Kolumna 1
+            { kind: 'folder', category: 'Markets', col: 1, targetLevel: 'equities', label: 'Equities' },
+
+
+            
+            { kind: 'action', category: 'Markets', col: 1, actionCode: 'ECST', label: 'Currencies & FX Rates' },
+            { kind: 'action', category: 'Markets', col: 1, actionCode: 'CACS' },
+
+            { kind: 'folder', category: 'News & Analysis', col: 1, targetLevel: 'news_research', label: 'News & Research' },
+            { kind: 'folder', category: 'News & Analysis', col: 1, targetLevel: 'economic', label: 'Economic Analysis' },
+
+            // Kolumna 2
+            { kind: 'folder', category: 'Active Security', col: 2, targetLevel: 'analyze', label: '__ANALYZE_CURRENT__', highlight: true },
+            { kind: 'action', category: 'Active Security', col: 2, actionCode: 'DES' },
+            { kind: 'action', category: 'Active Security', col: 2, actionCode: 'FA' },
+            { kind: 'action', category: 'Active Security', col: 2, actionCode: 'GP' },
+
+            { kind: 'action', category: 'Market Tools', col: 2, actionCode: 'EQS' },
+            { kind: 'action', category: 'Market Tools', col: 2, actionCode: 'EVTS' },
+            { kind: 'action', category: 'Market Tools', col: 2, actionCode: 'TOP' }
+        ]
+    },
+
+    equities: {
+        id: 'equities',
+        title: () => 'Equities',
+        parent: 'main',
+        entries: [
+            // Kolumna 1 (układ wzorowany na Bloomberg > Equities)
+            { kind: 'action', category: 'Market Surveillance', col: 1, actionCode: 'EVTS' },
+            { kind: 'action', category: 'Market Surveillance', col: 1, actionCode: 'TOP' },
+            { kind: 'action', category: 'Market Surveillance', col: 1, actionCode: 'CACS' },
+            { kind: 'action', category: 'Market Surveillance', col: 1, actionCode: 'DS' },
+
+            { kind: 'action', category: 'Idea Generation', col: 1, actionCode: 'EQS' },
+            { kind: 'action', category: 'Idea Generation', col: 1, actionCode: 'ANR' },
+            { kind: 'action', category: 'Idea Generation', col: 1, actionCode: 'SPLC' },
+
+            // Kolumna 2
+            { kind: 'folder', category: 'Security Analysis', col: 2, targetLevel: 'analyze', label: '__ANALYZE_CURRENT__', highlight: true },
+            { kind: 'action', category: 'Security Analysis', col: 2, actionCode: 'DES' },
+            { kind: 'action', category: 'Security Analysis', col: 2, actionCode: 'FA' },
+            { kind: 'action', category: 'Security Analysis', col: 2, actionCode: 'GF' },
+            { kind: 'action', category: 'Security Analysis', col: 2, actionCode: 'GP' },
+
+            { kind: 'action', category: 'Ownership & ESG', col: 2, actionCode: 'OWN' },
+            { kind: 'action', category: 'Ownership & ESG', col: 2, actionCode: 'BESG' }
+        ]
+    },
+
+    analyze: {
+        id: 'analyze',
+        title: (tk) => tk ? `Analyze ${tk} Equity` : 'Analyze Equity',
+        parent: 'equities',
+        entries: [
+            // Kolumna 1
+            { kind: 'action', category: 'Company Overview', col: 1, actionCode: 'DES' },
+            { kind: 'action', category: 'Company Overview', col: 1, actionCode: 'CN' },
+            { kind: 'action', category: 'Company Overview', col: 1, actionCode: 'SPLC' },
+            { kind: 'action', category: 'Company Overview', col: 1, actionCode: 'CACT' },
+
+            { kind: 'action', category: 'Financial Analysis', col: 1, actionCode: 'FA' },
+            { kind: 'action', category: 'Financial Analysis', col: 1, actionCode: 'IS' },
+            { kind: 'action', category: 'Financial Analysis', col: 1, actionCode: 'BS' },
+            { kind: 'action', category: 'Financial Analysis', col: 1, actionCode: 'CF' },
+            { kind: 'action', category: 'Financial Analysis', col: 1, actionCode: 'GF' },
+            { kind: 'action', category: 'Financial Analysis', col: 1, actionCode: 'DUPONT' },
+            { kind: 'action', category: 'Financial Analysis', col: 1, actionCode: 'DVD' },
+
+            // Kolumna 2
+            { kind: 'action', category: 'Charting & Technicals', col: 2, actionCode: 'GP' },
+
+            { kind: 'action', category: 'Research & Estimates', col: 2, actionCode: 'EEG' },
+            { kind: 'action', category: 'Research & Estimates', col: 2, actionCode: 'ANR' },
+            { kind: 'action', category: 'Research & Estimates', col: 2, actionCode: 'TRAN' },
+            { kind: 'action', category: 'Research & Estimates', col: 2, actionCode: 'DS' },
+
+            { kind: 'action', category: 'Ownership & ESG', col: 2, actionCode: 'OWN' },
+            { kind: 'action', category: 'Ownership & ESG', col: 2, actionCode: 'BESG' }
+        ]
+    },
+
+    news_research: {
+        id: 'news_research',
+        title: () => 'News & Research',
+        parent: 'main',
+        entries: [
+            { kind: 'action', category: 'News', col: 1, actionCode: 'TOP' },
+            { kind: 'action', category: 'News', col: 1, actionCode: 'CN' },
+
+            { kind: 'action', category: 'Research & Filings', col: 2, actionCode: 'TRAN' },
+            { kind: 'action', category: 'Research & Filings', col: 2, actionCode: 'DS' },
+            { kind: 'action', category: 'Research & Filings', col: 2, actionCode: 'ANR' },
+            { kind: 'action', category: 'Research & Filings', col: 2, actionCode: 'EEG' }
+        ]
+    },
+
+    economic: {
+        id: 'economic',
+        title: () => 'Economic Analysis',
+        parent: 'main',
+        entries: [
+            { kind: 'action', category: 'Macroeconomics & FX', col: 1, actionCode: 'ECST' },
+            { kind: 'action', category: 'Economic Calendar', col: 2, actionCode: 'EVTS' }
+        ]
+    }
+};
+
+let bbgCurrentLevel: BbgLevelId = 'analyze';
+let bbgSelectedIndex = -1;
+
+interface ResolvedBbgRow {
+    num: number;
+    kind: 'action' | 'folder';
+    category: string;
+    col: 1 | 2;
+    code?: string;
+    label: string;
+    highlight?: boolean;
+    action?: BbgActionDef;
+    targetLevel?: BbgLevelId;
+}
+
+function getBreadcrumbTrail(levelId: BbgLevelId): BbgLevelDef[] {
+    const trail: BbgLevelDef[] = [];
+    let cur: BbgLevelId | null = levelId;
+    while (cur) {
+        const def: BbgLevelDef = BBG_LEVELS[cur];
+        trail.unshift(def);
+        cur = def.parent;
+    }
+    return trail;
+}
+
+function getLevelRows(levelId: BbgLevelId, activeTicker: string | null): ResolvedBbgRow[] {
+    const level = BBG_LEVELS[levelId];
+    return level.entries.map((entry, idx) => {
+        if (entry.kind === 'folder') {
+            const label = entry.label === '__ANALYZE_CURRENT__'
+                ? (activeTicker ? `Analyze ${activeTicker} Equity` : 'Analyze Equity')
+                : (entry.label || '');
+            return {
+                num: idx + 1,
+                kind: 'folder',
+                category: entry.category,
+                col: entry.col,
+                label,
+                highlight: entry.highlight,
+                targetLevel: entry.targetLevel
+            };
+        }
+        const act = BBG_ACTIONS[entry.actionCode!];
+        return {
+            num: idx + 1,
+            kind: 'action',
+            category: entry.category,
+            col: entry.col,
+            code: act.code,
+            label: entry.label || act.label,
+            action: act
+        };
+    });
+}
+
+function findBbgActionByToken(token: string): BbgActionDef | null {
+    const t = token.trim().toUpperCase();
+    if (!t) return null;
+    return (
+        BBG_ALL_ACTIONS.find(
+            a => a.code === t || (a.aliases && a.aliases.includes(t))
+        ) || null
+    );
+}
+
+function isLikelyTickerToken(token: string): boolean {
+    return /^[A-Z0-9^][A-Z0-9.\-=]{0,9}$/.test(token);
+}
+
+interface ParsedBbgCommand {
+    ticker: string | null;
+    action: BbgActionDef | null;
+    levelNum: number | null;
+    filterText: string;
+}
+
+function parseBbgCommand(rawInput: string): ParsedBbgCommand {
+    const cleaned = rawInput.trim().toUpperCase();
+    if (!cleaned) return { ticker: null, action: null, levelNum: null, filterText: '' };
+
+    const parts = cleaned.split(/\s+/).filter(Boolean);
+
+    if (parts.length === 1) {
+        if (/^\d+$/.test(parts[0])) {
+            return { ticker: null, action: null, levelNum: parseInt(parts[0], 10), filterText: parts[0] };
+        }
+        const directAct = findBbgActionByToken(parts[0]);
+        if (directAct) return { ticker: null, action: directAct, levelNum: null, filterText: parts[0] };
+        return {
+            ticker: isLikelyTickerToken(parts[0]) ? parts[0] : null,
+            action: null,
+            levelNum: null,
+            filterText: parts[0]
+        };
+    }
+
+    // np. "NVDA FA" lub "FA NVDA"
+    const lastAct = findBbgActionByToken(parts[parts.length - 1]);
+    if (lastAct && isLikelyTickerToken(parts[0]) && !findBbgActionByToken(parts[0])) {
+        return { ticker: parts[0], action: lastAct, levelNum: null, filterText: parts[parts.length - 1] };
+    }
+
+    const firstAct = findBbgActionByToken(parts[0]);
+    if (firstAct && isLikelyTickerToken(parts[parts.length - 1])) {
+        return { ticker: parts[parts.length - 1], action: firstAct, levelNum: null, filterText: parts[0] };
+    }
+
+    if (isLikelyTickerToken(parts[0]) && !findBbgActionByToken(parts[0])) {
+        return { ticker: parts[0], action: null, levelNum: null, filterText: parts.slice(1).join(' ') };
+    }
+
+    return { ticker: null, action: null, levelNum: null, filterText: cleaned };
+}
+
+function syncDupontButtonVisual(active: boolean) {
+    const dupontBtn = document.getElementById('show-dupont-piramid');
+    const toggleWatchlistBtn = document.getElementById('hide-watchlist-btn') ?? document.getElementById('toggle-watchlist-btn');
+
+    isDupontViewActive = active;
+    if (active) {
+        document.body.classList.add('sidebar-hidden');
+        if (dupontBtn) {
+            dupontBtn.style.color = 'var(--text-primary)';
+            dupontBtn.innerHTML = '<i class="fa-solid fa-list"></i>';
+            dupontBtn.title = 'Wróć do standardowej listy wskaźników';
+        }
+        if (toggleWatchlistBtn) toggleWatchlistBtn.style.display = 'none';
+    } else {
+        if (dupontBtn) {
+            dupontBtn.style.color = 'var(--text-secondary)';
+            dupontBtn.innerHTML = '<i class="fa-solid fa-play fa-rotate-270"></i>';
+            dupontBtn.title = 'Otwórz piramidę Dupont';
+        }
+        if (toggleWatchlistBtn) toggleWatchlistBtn.style.display = 'block';
+    }
+}
+
+function navigateToBbgAction(action: BbgActionDef | null, explicitTicker: string | null) {
+    const targetTab: MainTab = action
+        ? action.tab
+        : (TAB_LAYOUT[currentMainTab].standalone ? 'overview' : currentMainTab);
+
+    document.querySelectorAll('.main-tab-btn').forEach(b => b.classList.remove('active'));
+    const tabBtn = document.querySelector(`.main-tab-btn[data-maintab="${targetTab}"]`);
+    if (tabBtn) tabBtn.classList.add('active');
+    currentMainTab = targetTab;
+
+    if (targetTab === 'statements' && action?.subTab) {
+        currentTab = action.subTab;
+        document.querySelectorAll('.tab-btn').forEach(b => {
+            const el = b as HTMLElement;
+            el.classList.toggle('active', el.dataset.tab === action.subTab);
+        });
+    }
+
+    if (targetTab === 'indicators' && action?.dupont !== undefined) {
+        syncDupontButtonVisual(action.dupont);
+    }
+
+    syncMainTabLayout(currentMainTab);
+
+    const tickerToUse = explicitTicker?.trim().toUpperCase() || null;
+
+    if (targetTab === 'ta') {
+        if (tickerToUse) {
+            currentLoadedTicker = tickerToUse;
+            pendingSecTicker = tickerToUse;
+            updateWatchlistButtonState();
+            sendTickerToTa(tickerToUse);
+        }
+        return;
+    }
+
+    if (TAB_LAYOUT[targetTab].standalone) {
+        renderActiveTab();
+        return;
+    }
+
+    const neededTicker = tickerToUse || (pendingSecTicker && pendingSecTicker !== lastSecLoadedTicker ? pendingSecTicker : null);
+    if (neededTicker && (neededTicker !== lastSecLoadedTicker || !rawSecData)) {
+        pendingSecTicker = null;
+        loadSecData(neededTicker);
+        return;
+    }
+
+    renderActiveTab();
+}
+
+function getVisibleBbgRows(rawQuery: string): { rows: ResolvedBbgRow[]; isGlobalSearch: boolean } {
+    const parsed = parseBbgCommand(rawQuery);
+    const activeTicker = parsed.ticker || currentLoadedTicker;
+    const levelRows = getLevelRows(bbgCurrentLevel, activeTicker);
+
+    const f = parsed.filterText.toLowerCase();
+    // Puste pole albo sam ticker (np. "NVDA") -> pokaż bieżący poziom hierarchii
+    if (!f || (parsed.ticker && !parsed.action && parsed.filterText === parsed.ticker)) {
+        return { rows: levelRows, isGlobalSearch: false };
+    }
+
+    // Wpisano numer pozycji (np. "1") -> dopasuj numer z aktualnego poziomu
+    if (parsed.levelNum !== null) {
+        return {
+            rows: levelRows.filter(r => r.num === parsed.levelNum),
+            isGlobalSearch: false
+        };
+    }
+
+    // Wpisano tekst/mnemonik -> szukaj globalnie po wszystkich funkcjach
+    const matchedActions = BBG_ALL_ACTIONS.filter(a => {
+        const hay = `${a.code} ${(a.aliases || []).join(' ')} ${a.label}`.toLowerCase();
+        return hay.includes(f);
+    });
+
+    const half = Math.ceil(matchedActions.length / 2);
+    const searchRows: ResolvedBbgRow[] = matchedActions.map((act, idx) => ({
+        num: idx + 1,
+        kind: 'action',
+        category: act.scope === 'company' ? 'Company Functions' : 'Market & Macro Functions',
+        col: idx < half ? 1 : 2,
+        code: act.code,
+        label: act.label,
+        action: act
+    }));
+
+    return { rows: searchRows, isGlobalSearch: true };
+}
+
+function setBbgLevel(levelId: BbgLevelId) {
+    bbgCurrentLevel = levelId;
+    bbgSelectedIndex = -1;
+    renderBbgMenu();
+}
+
+function renderBbgMenu() {
+    const grid = document.getElementById('bbg-menu-grid');
+    const previewEl = document.getElementById('bbg-cmd-preview');
+    const bcPathEl = document.getElementById('bbg-breadcrumb-path');
+    const backBtn = document.getElementById('bbg-back-btn');
+    const input = document.getElementById('bbg-cmd-input') as HTMLInputElement | null;
+    if (!grid || !input) return;
+
+    const raw = input.value;
+    const parsed = parseBbgCommand(raw);
+    const activeTicker = parsed.ticker || currentLoadedTicker;
+
+    // 1. Render klikalnego breadcrumba
+    if (bcPathEl) {
+        const trail = getBreadcrumbTrail(bbgCurrentLevel);
+        bcPathEl.innerHTML =
+            `<i class="fa-solid fa-house"></i>` +
+            trail
+                .map((lvl, idx) => {
+                    const isLast = idx === trail.length - 1;
+                    const title = lvl.title(activeTicker);
+                    const sep = idx > 0 ? `<span class="bbg-bc-sep">&gt;</span>` : '';
+                    return isLast
+                        ? `${sep}<span class="bbg-bc-current">${title}</span>`
+                        : `${sep}<span class="bbg-bc-link" data-bc-level="${lvl.id}">${title}</span>`;
+                })
+                .join('');
+
+        bcPathEl.querySelectorAll('.bbg-bc-link').forEach(el => {
+            el.addEventListener('click', (e) => {
+                const lvl = (e.currentTarget as HTMLElement).dataset.bcLevel as BbgLevelId;
+                if (lvl) {
+                    input.value = parsed.ticker ? `${parsed.ticker} ` : '';
+                    setBbgLevel(lvl);
+                    input.focus();
+                }
+            });
+        });
+    }
+
+    if (backBtn) {
+        backBtn.style.display = BBG_LEVELS[bbgCurrentLevel].parent ? 'inline-flex' : 'none';
+    }
+
+    // 2. Pasek podglądu komendy
+    const { rows, isGlobalSearch } = getVisibleBbgRows(raw);
+    if (bbgSelectedIndex >= rows.length) bbgSelectedIndex = rows.length - 1;
+
+    if (previewEl) {
+        if (parsed.levelNum !== null && rows.length === 1) {
+            const r = rows[0];
+            previewEl.style.display = 'flex';
+            previewEl.innerHTML = r.kind === 'folder'
+                ? `<span>Pozycja <strong>${r.num})</strong> → Otwórz podmenu <strong>${r.label}</strong></span><span style="opacity:0.8;">Enter &lt;GO&gt;</span>`
+                : `<span>Pozycja <strong>${r.num}) ${r.code}</strong> → Otwórz <strong>${r.label}</strong></span><span style="opacity:0.8;">Enter &lt;GO&gt;</span>`;
+        } else if (parsed.ticker && parsed.action) {
+            previewEl.style.display = 'flex';
+            previewEl.innerHTML = `
+                <span>Komenda: <strong>${parsed.ticker} ${parsed.action.code}</strong> → Załaduj <strong>${parsed.ticker}</strong> i otwórz <strong>${parsed.action.label}</strong></span>
+                <span style="opacity: 0.8;">Enter &lt;GO&gt;</span>`;
+        } else if (parsed.action) {
+            const desc = parsed.action.scope === 'market'
+                ? parsed.action.label
+                : `${parsed.action.label}${currentLoadedTicker ? ` (${currentLoadedTicker})` : ''}`;
+            previewEl.style.display = 'flex';
+            previewEl.innerHTML = `
+                <span>Funkcja: <strong>${parsed.action.code}</strong> → Otwórz <strong>${desc}</strong></span>
+                <span style="opacity: 0.8;">Enter &lt;GO&gt;</span>`;
+        } else if (parsed.ticker && raw.trim().split(/\s+/).length === 1) {
+            previewEl.style.display = 'flex';
+            previewEl.innerHTML = `
+                <span>Ticker: <strong>${parsed.ticker}</strong> → Wybierz funkcję z menu lub naciśnij Enter, aby załadować <strong>${parsed.ticker}</strong></span>
+                <span style="opacity: 0.8;">np. dopisz FA / GP / OWN</span>`;
+        } else {
+            previewEl.style.display = 'none';
+        }
+    }
+
+    // 3. Render 2-kolumnowej siatki
+    if (rows.length === 0) {
+        grid.innerHTML = `
+            <div style="grid-column: span 2; text-align: center; padding: 36px 12px; color: #7c8291; font-size: 13px;">
+                Brak pasującej funkcji dla „${raw.trim()}”. Naciśnij <strong>Enter</strong>, aby wyszukać jako ticker.
+            </div>`;
+        return;
+    }
+
+    const renderColumn = (colNum: 1 | 2) => {
+        const colRows = rows.filter(r => r.col === colNum);
+        const byCat = new Map<string, ResolvedBbgRow[]>();
+        for (const r of colRows) {
+            if (!byCat.has(r.category)) byCat.set(r.category, []);
+            byCat.get(r.category)!.push(r);
+        }
+
+        let html = '<div class="bbg-col">';
+        for (const [catName, items] of byCat.entries()) {
+            html += `<div><div class="bbg-category-title">${catName}</div>`;
+            for (const item of items) {
+                const flatIdx = rows.indexOf(item);
+                const selClass = flatIdx === bbgSelectedIndex ? 'selected' : '';
+
+                if (item.kind === 'folder') {
+                    const hlClass = item.highlight ? 'is-highlight' : '';
+                    html += `
+                        <div class="bbg-menu-item is-folder ${hlClass} ${selClass}" data-row-idx="${flatIdx}">
+                            <span class="bbg-item-num">${item.num})</span>
+                            <span class="bbg-folder-label">${item.label}</span>
+                            <span class="bbg-folder-arrow">&gt;</span>
+                        </div>`;
+                } else {
+                    html += `
+                        <div class="bbg-menu-item ${selClass}" data-row-idx="${flatIdx}">
+                            <span class="bbg-item-num">${item.num})</span>
+                            <span class="bbg-item-code">${item.code}</span>
+                            <span class="bbg-item-label">${item.label}</span>
+                        </div>`;
+                }
+            }
+            html += '</div>';
+        }
+        html += '</div>';
+        return html;
+    };
+
+    const searchHeader = isGlobalSearch
+        ? `<div style="grid-column: span 2; font-size: 11px; color: #9ca3af; margin-bottom: -8px;">Wyniki wyszukiwania globalnego (${rows.length}):</div>`
+        : '';
+
+    grid.innerHTML = searchHeader + renderColumn(1) + renderColumn(2);
+
+    grid.querySelectorAll('.bbg-menu-item').forEach(el => {
+        el.addEventListener('click', (e) => {
+            const idx = Number((e.currentTarget as HTMLElement).dataset.rowIdx);
+            const row = rows[idx];
+            if (!row) return;
+            activateBbgRow(row, parsed.ticker, input);
+        });
+    });
+}
+
+function activateBbgRow(row: ResolvedBbgRow, explicitTicker: string | null, input: HTMLInputElement) {
+    if (row.kind === 'folder' && row.targetLevel) {
+        input.value = explicitTicker ? `${explicitTicker} ` : '';
+        setBbgLevel(row.targetLevel);
+        input.focus();
+        return;
+    }
+    if (row.action) {
+        closeBbgMenu();
+        navigateToBbgAction(row.action, explicitTicker);
+    }
+}
+
+function executeBbgCommandInput() {
+    const input = document.getElementById('bbg-cmd-input') as HTMLInputElement | null;
+    if (!input) return;
+
+    const raw = input.value.trim();
+    if (!raw) return;
+
+    const parsed = parseBbgCommand(raw);
+    const { rows } = getVisibleBbgRows(raw);
+
+    if (bbgSelectedIndex >= 0 && rows[bbgSelectedIndex]) {
+        activateBbgRow(rows[bbgSelectedIndex], parsed.ticker, input);
+        return;
+    }
+
+    if (parsed.levelNum !== null && rows.length === 1) {
+        activateBbgRow(rows[0], parsed.ticker, input);
+        return;
+    }
+
+    if (parsed.action) {
+        closeBbgMenu();
+        navigateToBbgAction(parsed.action, parsed.ticker);
+        return;
+    }
+
+    if (parsed.ticker && parsed.filterText && parsed.filterText !== parsed.ticker && rows.length > 0) {
+        activateBbgRow(rows[0], parsed.ticker, input);
+        return;
+    }
+
+    if (parsed.ticker && raw.split(/\s+/).length === 1) {
+        closeBbgMenu();
+        navigateToBbgAction(null, parsed.ticker);
+        return;
+    }
+
+    if (rows.length > 0) {
+        activateBbgRow(rows[0], parsed.ticker, input);
+    }
+}
+
+function openBbgMenu(initialLevel?: BbgLevelId) {
+    const modal = document.getElementById('bbg-menu-modal');
+    const input = document.getElementById('bbg-cmd-input') as HTMLInputElement | null;
+    if (!modal || !input) return;
+
+    bbgCurrentLevel = initialLevel || (currentLoadedTicker ? 'analyze' : 'main');
+    bbgSelectedIndex = -1;
+    input.value = '';
+    modal.style.display = 'flex';
+    renderBbgMenu();
+    setTimeout(() => input.focus(), 10);
+}
+
+function closeBbgMenu() {
+    const modal = document.getElementById('bbg-menu-modal');
+    if (modal) modal.style.display = 'none';
+}
+
+document.addEventListener('DOMContentLoaded', () => {
+    const menuBtn = document.getElementById('bbg-menu-btn');
+    const modal = document.getElementById('bbg-menu-modal');
+    const closeBtn = document.getElementById('bbg-menu-close');
+    const goBtn = document.getElementById('bbg-cmd-go');
+    const backBtn = document.getElementById('bbg-back-btn');
+    const input = document.getElementById('bbg-cmd-input') as HTMLInputElement | null;
+
+    menuBtn?.addEventListener('click', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        if (modal?.style.display === 'flex') closeBbgMenu();
+        else openBbgMenu();
+    });
+
+    closeBtn?.addEventListener('click', closeBbgMenu);
+    goBtn?.addEventListener('click', executeBbgCommandInput);
+
+    backBtn?.addEventListener('click', () => {
+        const parent = BBG_LEVELS[bbgCurrentLevel].parent;
+        if (parent) {
+            setBbgLevel(parent);
+            input?.focus();
+        }
+    });
+
+    modal?.addEventListener('click', (e) => {
+        if (e.target === modal) closeBbgMenu();
+    });
+
+    input?.addEventListener('input', () => {
+        bbgSelectedIndex = -1;
+        renderBbgMenu();
+    });
+
+    input?.addEventListener('keydown', (e) => {
+        const { rows } = getVisibleBbgRows(input.value);
+        if (e.key === 'Enter') {
+            e.preventDefault();
+            executeBbgCommandInput();
+        } else if (e.key === 'Escape') {
+            e.preventDefault();
+            closeBbgMenu();
+        } else if (e.key === 'Backspace' && input.value === '' && BBG_LEVELS[bbgCurrentLevel].parent) {
+            // Backspace na pustym pasku cofa poziom wyżej (jak w terminalu)
+            e.preventDefault();
+            setBbgLevel(BBG_LEVELS[bbgCurrentLevel].parent!);
+        } else if (e.key === 'ArrowDown' && rows.length > 0) {
+            e.preventDefault();
+            bbgSelectedIndex = (bbgSelectedIndex + 1) % rows.length;
+            renderBbgMenu();
+        } else if (e.key === 'ArrowUp' && rows.length > 0) {
+            e.preventDefault();
+            bbgSelectedIndex = bbgSelectedIndex <= 0 ? rows.length - 1 : bbgSelectedIndex - 1;
+            renderBbgMenu();
+        }
+    });
+
+    document.addEventListener('keydown', (e) => {
+        if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+            e.preventDefault();
+            if (modal?.style.display === 'flex') closeBbgMenu();
+            else openBbgMenu();
+        } else if (e.key === 'Escape' && modal?.style.display === 'flex') {
+            closeBbgMenu();
+        }
+    });
 });
