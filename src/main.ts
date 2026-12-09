@@ -4,6 +4,7 @@ import * as path from 'path';
 import { registerTaHandlers } from './taHandlers';
 import { registerTranscriptHandlers } from './transcriptAnalyzer';
 import { registerEsgHandlers } from './esgAnalyzer';
+import { registerKpicHandlers } from './kpicAnalyzer';
 
 import { registerCorporateActionsHandlers } from './corporateActions';
 
@@ -42,6 +43,10 @@ registerEsgHandlers({
 
 
 registerCorporateActionsHandlers({
+    yahooFinance,
+    resolveSecCik: (tk: string) => resolveSecCik(tk)
+});
+registerKpicHandlers({
     yahooFinance,
     resolveSecCik: (tk: string) => resolveSecCik(tk)
 });

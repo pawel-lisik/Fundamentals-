@@ -282,7 +282,7 @@ const METRICS_MAP: Record<string, MetricDef[]> = {
 };
 
 // Zmienne stanu (State)
-let currentMainTab: 'overview' | 'statements' | 'indicators' | 'dividends' | 'macro' | 'earnings' | 'ta' | 'calendar' | 'screener' | 'anr' | 'ownership' | 'filings' | 'supplychain' | 'transcript' | 'esg' | 'news' | 'topnews' | 'corpactions' | 'tickeractions' = 'overview';
+let currentMainTab: 'overview' | 'statements' | 'indicators' | 'dividends' | 'macro' | 'earnings' | 'ta' | 'calendar' | 'screener' | 'anr' | 'ownership' | 'filings' | 'supplychain' | 'transcript' | 'esg' | 'news' | 'topnews' | 'corpactions' | 'tickeractions' | 'finder' | 'companyCalendar' | 'watchlists' | 'kpic' = 'overview';
 let currentTab: 'income' | 'balance' | 'cashflow' = 'income'; // Podzakładka aktywna tylko w statements
 let currentPeriod: 'annual' | 'quarterly' = 'annual';
 
@@ -889,7 +889,12 @@ type MainTab =
     | 'news'
     | 'topnews'
     | 'corpactions'
-    | 'tickeractions';
+    | 'tickeractions'
+    | 'finder'
+    | 'companyCalendar'
+    | 'watchlists'
+    | 'kpic'
+    ;
 
 const VIEW_CONTAINERS = [
     'overview-info-container',
@@ -910,7 +915,11 @@ const VIEW_CONTAINERS = [
     'news-container',
     'topnews-container',
     'corpactions-container',
-    'tickeractions-container'
+    'tickeractions-container',
+    'finder-container',
+    'companyCalendar-container',
+    'watchlists-container',
+    'kpic-container'
 ] as const;
 
 const TAB_LAYOUT: Record<MainTab, {
@@ -940,8 +949,10 @@ const TAB_LAYOUT: Record<MainTab, {
     topnews: { show: ['topnews-container'], standalone: true },
     corpactions:   { show: ['corpactions-container'], standalone: true },
     tickeractions: { show: ['tickeractions-container'] },
-
-
+    finder: { show: ['finder-container'] },
+    watchlists: { show: ['watchlists-container'] },
+    kpic: { show: ['kpic-container'] },
+    companyCalendar: { show: ['companyCalendar-container'], standalone: true }
 
 };
 
@@ -992,7 +1003,10 @@ function renderActiveTab() {
     if (currentMainTab === 'topnews') { loadAndRenderTopNewsTab(); return; }
     if (currentMainTab === 'corpactions') { loadAndRenderCorpActionsTab(); return; }
     if (currentMainTab === 'tickeractions') { loadAndRenderTickerActionsTab(); return; }
-
+    if (currentMainTab === 'finder') { loadAndRenderFinderTab(); return; }
+    if (currentMainTab === 'companyCalendar') { loadAndRenderCompanyCalendarTab(); return; }
+    if (currentMainTab === 'watchlists') { loadAndRenderWatchlistsTab(); return; }
+    if (currentMainTab === 'kpic') { loadAndRenderKpicTab(); return; }
 
     if (rawSecData) {
         renderData();
@@ -1611,6 +1625,9 @@ async function loadSecData(ticker: string) {
     companyNewsLoadedTicker = null;
     currentTickerActionsData = null;
     tickerActionsLoadedTicker = null;
+    currentKpicData = null;
+    kpicLoadedTicker = null;
+    kpicSelectedMetricId = null;
 
 
 
@@ -9627,7 +9644,7 @@ function renderTranscriptTab() {
 
 
 // ==========================================
-// --- MODUŁ ESG ANALYSIS (BESG / LSEG) ---
+// --- MODUŁ ESG ANALYSIS (ESG / LSEG) ---
 // ==========================================
 
 let currentEsgData: any = null;
@@ -11471,7 +11488,8 @@ function renderTickerActionsTab() {
 // --- BLOOMBERG COMMAND & FUNCTION MENU ---
 // ==========================================
 
-type BbgLevelId = 'main' | 'equities' | 'analyze' | 'news_research' | 'economic';
+type BbgLevelId = string;
+
 
 interface BbgActionDef {
     code: string;
@@ -11515,7 +11533,7 @@ const BBG_ACTIONS: Record<string, BbgActionDef> = {
     DUPONT: { code: 'DUPONT', aliases: ['ROE'],                         label: '5-Step DuPont Pyramid',         tab: 'indicators',    dupont: true,       scope: 'company' },
     DVD:    { code: 'DVD',    aliases: ['DIV', 'DIVIDENDS'],            label: 'Dividends & Payout History',    tab: 'dividends',     scope: 'company' },
 
-    GP:     { code: 'GP',     aliases: ['TA', 'CHART', 'TECH'],         label: 'Technical & Price Chart',       tab: 'ta',            scope: 'company' },
+    GP:     { code: 'GP',     aliases: ['TA', 'CHART', 'TECH'],         label: 'Technical Chart',       tab: 'ta',            scope: 'company' },
 
     EEG:    { code: 'EEG',    aliases: ['EE', 'FORECAST', 'EARNINGS'],  label: 'Earnings Estimates & Forecast', tab: 'earnings',      scope: 'company' },
     ANR:    { code: 'ANR',    aliases: ['REC', 'ANALYSTS'],             label: 'Analyst Recommendations',       tab: 'anr',           scope: 'company' },
@@ -11523,13 +11541,20 @@ const BBG_ACTIONS: Record<string, BbgActionDef> = {
     DS:     { code: 'DS',     aliases: ['DOC', 'FILINGS', 'EDGAR'],     label: 'Company Document Search',       tab: 'filings',       scope: 'company' },
 
     OWN:    { code: 'OWN',    aliases: ['HDS', 'INSIDERS', '13F'],      label: 'Ownership Summary & Form 4',    tab: 'ownership',     scope: 'company' },
-    BESG:   { code: 'BESG',   aliases: ['ESG', 'LSEG'],                 label: 'ESG & Governance Solutions',    tab: 'esg',           scope: 'company' },
+    ESG:   { code: 'ESG',   aliases: ['ESG', 'LSEG'],                 label: 'ESG & Governance Solutions',    tab: 'esg',           scope: 'company' },
 
     TOP:    { code: 'TOP',    aliases: ['TOPNEWS'],                     label: 'Global Top Market News',        tab: 'topnews',       scope: 'market' },
     EQS:    { code: 'EQS',    aliases: ['SCREEN', 'SCREENER'],          label: 'Equity Screening',              tab: 'screener',      scope: 'market' },
-    EVTS:   { code: 'EVTS',   aliases: ['ECO', 'CAL', 'CALENDAR'],      label: 'Events & Economic Calendar',    tab: 'calendar',      scope: 'market' },
+    EVTS:   { code: 'EVTS',   aliases: ['ECO', 'CAL', 'CALENDAR'],      label: 'Events Calendar',    tab: 'calendar',      scope: 'market' },
     ECST:   { code: 'ECST',   aliases: ['MACRO', 'FX', 'CURRENCIES'],   label: 'Macroeconomics & FX',           tab: 'macro',         scope: 'market' },
-    CACS:   { code: 'CACS',   aliases: ['CORP', 'CORPACTIONS'],         label: 'Global Corporate Actions',      tab: 'corpactions',   scope: 'market' }
+    CACS:   { code: 'CACS',   aliases: ['CORP', 'CORPACTIONS'],         label: 'Global Corporate Actions',      tab: 'corpactions',   scope: 'market' },
+    
+    
+    SECF:   { code: 'SECF',   aliases: ['SECURITY', 'FINDER'],          label: 'Security Finder',                tab: 'finder',        scope: 'market' },
+    EVT:   { code: 'EVT',   aliases: ['EVENTS'],                        label: 'Company Events',                 tab: 'companyCalendar',      scope: 'market' },
+    WL:     { code: 'WL',     aliases: ['WATCHLIST'],                     label: 'Watchlists',                       tab: 'watchlists',     scope: 'market' },
+    KPIC:   { code: 'KPIC',   aliases: ['KEY', 'INDICATORS'],              label: 'KPI Comparison',                 tab: 'kpic',       scope: 'market' }
+  
 };
 
 const BBG_ALL_ACTIONS: BbgActionDef[] = Object.values(BBG_ACTIONS);
@@ -11542,15 +11567,23 @@ const BBG_LEVELS: Record<BbgLevelId, BbgLevelDef> = {
         parent: null,
         entries: [
             // Kolumna 1
+            { kind: 'folder', category: 'Markets', col: 1, targetLevel: 'sovereign', label: 'Sovereign' },
+            { kind: 'folder', category: 'Markets', col: 1, targetLevel: 'credit', label: 'Credit' },
             { kind: 'folder', category: 'Markets', col: 1, targetLevel: 'equities', label: 'Equities' },
+            { kind: 'folder', category: 'Markets', col: 1, targetLevel: 'indices', label: 'Indices' },
+            { kind: 'folder', category: 'Markets', col: 1, targetLevel: 'commodities', label: 'Commodities' },
+            { kind: 'folder', category: 'Markets', col: 1, targetLevel: 'currencies', label: 'Currencies' },
 
-
-            
             { kind: 'action', category: 'Markets', col: 1, actionCode: 'ECST', label: 'Currencies & FX Rates' },
             { kind: 'action', category: 'Markets', col: 1, actionCode: 'CACS' },
 
-            { kind: 'folder', category: 'News & Analysis', col: 1, targetLevel: 'news_research', label: 'News & Research' },
-            { kind: 'folder', category: 'News & Analysis', col: 1, targetLevel: 'economic', label: 'Economic Analysis' },
+            { kind: 'folder', category: 'News & Research', col: 1, targetLevel: 'news_research', label: 'News & Research' },
+            { kind: 'folder', category: 'Economic Analysis', col: 1, targetLevel: 'economic', label: 'Economic Analysis' },
+
+
+
+            { kind: 'folder', category: 'Professional Applications', col: 2, targetLevel: 'portfolio', label: 'Portfolio Management & Risk' },
+
 
             // Kolumna 2
             { kind: 'folder', category: 'Active Security', col: 2, targetLevel: 'analyze', label: '__ANALYZE_CURRENT__', highlight: true },
@@ -11570,24 +11603,31 @@ const BBG_LEVELS: Record<BbgLevelId, BbgLevelDef> = {
         parent: 'main',
         entries: [
             // Kolumna 1 (układ wzorowany na Bloomberg > Equities)
-            { kind: 'action', category: 'Market Surveillance', col: 1, actionCode: 'EVTS' },
-            { kind: 'action', category: 'Market Surveillance', col: 1, actionCode: 'TOP' },
+            { kind: 'action', category: 'Market Surveillance', col: 1, actionCode: 'SECF' },
+            // { kind: 'action', category: 'Market Surveillance', col: 1, actionCode: 'EVTS' },
+            // { kind: 'action', category: 'Market Surveillance', col: 1, actionCode: 'TOP' },
             { kind: 'action', category: 'Market Surveillance', col: 1, actionCode: 'CACS' },
-            { kind: 'action', category: 'Market Surveillance', col: 1, actionCode: 'DS' },
+            // { kind: 'action', category: 'Market Surveillance', col: 1, actionCode: 'DS' },
 
+            { kind: 'action', category: 'Idea Generation', col: 1, actionCode: 'WL' },
             { kind: 'action', category: 'Idea Generation', col: 1, actionCode: 'EQS' },
-            { kind: 'action', category: 'Idea Generation', col: 1, actionCode: 'ANR' },
-            { kind: 'action', category: 'Idea Generation', col: 1, actionCode: 'SPLC' },
+
+            { kind: 'action', category: 'Top-Down Analysis', col: 1, actionCode: 'KPIC' },
+
 
             // Kolumna 2
-            { kind: 'folder', category: 'Security Analysis', col: 2, targetLevel: 'analyze', label: '__ANALYZE_CURRENT__', highlight: true },
-            { kind: 'action', category: 'Security Analysis', col: 2, actionCode: 'DES' },
-            { kind: 'action', category: 'Security Analysis', col: 2, actionCode: 'FA' },
-            { kind: 'action', category: 'Security Analysis', col: 2, actionCode: 'GF' },
-            { kind: 'action', category: 'Security Analysis', col: 2, actionCode: 'GP' },
+            { kind: 'folder', category: '', col: 2, targetLevel: 'analyze', label: '__ANALYZE_CURRENT__', highlight: true },
 
-            { kind: 'action', category: 'Ownership & ESG', col: 2, actionCode: 'OWN' },
-            { kind: 'action', category: 'Ownership & ESG', col: 2, actionCode: 'BESG' }
+        ]
+    },
+
+    indices: {
+        id: 'indices',
+        title: () => 'Indices',
+        parent: 'main',
+        entries: [
+            { kind: 'action', category: 'World Economic Statistics', col: 1, actionCode: 'ECST' },
+            { kind: 'action', category: 'Economic Calendars', col: 2, actionCode: 'EVTS' }
         ]
     },
 
@@ -11599,27 +11639,35 @@ const BBG_LEVELS: Record<BbgLevelId, BbgLevelDef> = {
             // Kolumna 1
             { kind: 'action', category: 'Company Overview', col: 1, actionCode: 'DES' },
             { kind: 'action', category: 'Company Overview', col: 1, actionCode: 'CN' },
-            { kind: 'action', category: 'Company Overview', col: 1, actionCode: 'SPLC' },
-            { kind: 'action', category: 'Company Overview', col: 1, actionCode: 'CACT' },
 
-            { kind: 'action', category: 'Financial Analysis', col: 1, actionCode: 'FA' },
+
+            // { kind: 'action', category: 'Financial Analysis', col: 1, actionCode: 'FA' },
             { kind: 'action', category: 'Financial Analysis', col: 1, actionCode: 'IS' },
             { kind: 'action', category: 'Financial Analysis', col: 1, actionCode: 'BS' },
             { kind: 'action', category: 'Financial Analysis', col: 1, actionCode: 'CF' },
             { kind: 'action', category: 'Financial Analysis', col: 1, actionCode: 'GF' },
-            { kind: 'action', category: 'Financial Analysis', col: 1, actionCode: 'DUPONT' },
             { kind: 'action', category: 'Financial Analysis', col: 1, actionCode: 'DVD' },
+            
+
+            
+            { kind: 'action', category: 'Charting', col: 1, actionCode: 'GP' },
+            { kind: 'action', category: 'Charting', col: 1, actionCode: 'DUPONT' },
 
             // Kolumna 2
-            { kind: 'action', category: 'Charting & Technicals', col: 2, actionCode: 'GP' },
+            { kind: 'action', category: 'Company Analysis', col: 2, actionCode: 'DS' },
+            { kind: 'action', category: 'Company Analysis', col: 2, actionCode: 'ANR' },
+            { kind: 'action', category: 'Company Analysis', col: 2, actionCode: 'OWN' },
+            { kind: 'action', category: 'Company Analysis', col: 2, actionCode: 'ESG' },
+            { kind: 'action', category: 'Company Analysis', col: 2, actionCode: 'SPLC' },
+            { kind: 'action', category: 'Company Analysis', col: 2, actionCode: 'CACT' },
 
-            { kind: 'action', category: 'Research & Estimates', col: 2, actionCode: 'EEG' },
-            { kind: 'action', category: 'Research & Estimates', col: 2, actionCode: 'ANR' },
-            { kind: 'action', category: 'Research & Estimates', col: 2, actionCode: 'TRAN' },
-            { kind: 'action', category: 'Research & Estimates', col: 2, actionCode: 'DS' },
-
-            { kind: 'action', category: 'Ownership & ESG', col: 2, actionCode: 'OWN' },
-            { kind: 'action', category: 'Ownership & ESG', col: 2, actionCode: 'BESG' }
+            { kind: 'action', category: 'Earnings Analysis', col: 2, actionCode: 'EEG' }, 
+            { kind: 'action', category: 'Earnings Analysis', col: 2, actionCode: 'EVT' },           
+            { kind: 'action', category: 'Earnings Analysis', col: 2, actionCode: 'TRAN' },
+            
+            // comps, dcf i opcje 
+            
+            
         ]
     },
 
@@ -11643,8 +11691,9 @@ const BBG_LEVELS: Record<BbgLevelId, BbgLevelDef> = {
         title: () => 'Economic Analysis',
         parent: 'main',
         entries: [
-            { kind: 'action', category: 'Macroeconomics & FX', col: 1, actionCode: 'ECST' },
-            { kind: 'action', category: 'Economic Calendar', col: 2, actionCode: 'EVTS' }
+            { kind: 'action', category: 'World Economic Statistics', col: 1, actionCode: 'ECST' },
+            { kind: 'action', category: 'Economic Calendars', col: 2, actionCode: 'EVTS' },
+            { kind: 'action', category: 'Economic News', col: 2, actionCode: 'NECO' },
         ]
     }
 };
@@ -12079,11 +12128,19 @@ function executeBbgCommandInput() {
     }
 }
 
+let bbgCloseTimer: ReturnType<typeof setTimeout> | null = null;
+
 function openBbgMenu(initialLevel?: BbgLevelId) {
     const modal = document.getElementById('bbg-menu-modal');
     const input = document.getElementById('bbg-cmd-input') as HTMLInputElement | null;
     if (!modal || !input) return;
 
+    if (bbgCloseTimer) {
+        clearTimeout(bbgCloseTimer);
+        bbgCloseTimer = null;
+    }
+
+    modal.classList.remove('is-closing');
     bbgCurrentLevel = initialLevel || (currentLoadedTicker ? 'analyze' : 'main');
     bbgSelectedIndex = -1;
     input.value = '';
@@ -12094,8 +12151,16 @@ function openBbgMenu(initialLevel?: BbgLevelId) {
 
 function closeBbgMenu() {
     const modal = document.getElementById('bbg-menu-modal');
-    if (modal) modal.style.display = 'none';
+    if (!modal || modal.style.display === 'none' || modal.classList.contains('is-closing')) return;
+
+    modal.classList.add('is-closing');
+    bbgCloseTimer = setTimeout(() => {
+        modal.style.display = 'none';
+        modal.classList.remove('is-closing');
+        bbgCloseTimer = null;
+    }, 140);
 }
+
 
 document.addEventListener('DOMContentLoaded', () => {
     const menuBtn = document.getElementById('bbg-menu-btn');
@@ -12165,3 +12230,403 @@ document.addEventListener('DOMContentLoaded', () => {
         }
     });
 });
+
+function loadAndRenderFinderTab() {
+    return
+}
+
+function loadAndRenderCompanyCalendarTab() {
+    return
+}
+
+function loadAndRenderWatchlistsTab() {
+    return
+}
+
+// ==========================================
+// --- MODUŁ KPI COMPARISON / DRIVERS (KPIC) ---
+// ==========================================
+
+let currentKpicData: any = null;
+let kpicLoadedTicker: string | null = null;
+let kpicLoading = false;
+let kpicCategoryFilter: 'operational' | 'all' | 'segment' | 'financial' = 'operational';
+let kpicSourceMode: 'auto' | 'stockie' | 'businessofapps' | 'sec_edgar' = 'auto';
+let kpicSearchQuery = '';
+let kpicCustomUrl = '';
+let kpicSelectedMetricId: string | null = null;
+let kpicChartInstance: any = null;
+
+function escapeKpicHtml(str: string): string {
+    return String(str || '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;');
+}
+
+async function loadAndRenderKpicTab(forceRefresh = false) {
+    if (!currentLoadedTicker) {
+        renderKpicTab();
+        return;
+    }
+
+    const tk = currentLoadedTicker.toUpperCase();
+    if (!forceRefresh && kpicLoadedTicker === tk && currentKpicData) {
+        renderKpicTab();
+        return;
+    }
+
+    kpicLoading = true;
+    renderKpicTab();
+
+    try {
+        const api = (window as any).electronAPI;
+        const res = api?.getKpicData
+            ? await api.getKpicData({
+                  ticker: tk,
+                  companyName: currentQuoteInfo?.name || tk,
+                  customUrl: kpicCustomUrl || undefined,
+                  preferSource: kpicSourceMode,
+                  forceRefresh
+              })
+            : null;
+
+        if (currentLoadedTicker?.toUpperCase() === tk) {
+            currentKpicData = res;
+            kpicLoadedTicker = tk;
+            kpicSelectedMetricId = res?.metrics?.[0]?.id || null;
+        }
+    } catch (err) {
+        console.error('Błąd ładowania KPIC:', err);
+        if (currentLoadedTicker?.toUpperCase() === tk) {
+            currentKpicData = null;
+        }
+    } finally {
+        kpicLoading = false;
+        if (currentMainTab === 'kpic') renderKpicTab();
+    }
+}
+
+function renderKpicChart(metric: any) {
+    if (kpicChartInstance) {
+        kpicChartInstance.destroy();
+        kpicChartInstance = null;
+    }
+
+    const ctx = document.getElementById('kpic-main-chart') as HTMLCanvasElement | null;
+    if (!ctx || !metric || !Array.isArray(metric.series) || metric.series.length === 0) return;
+
+    const labels = metric.series.map((p: any) => p.period);
+    const values = metric.series.map((p: any) => p.value);
+
+    kpicChartInstance = new Chart(ctx, {
+        type: 'bar',
+        data: {
+            labels,
+            datasets: [
+                {
+                    label: `${metric.name}${metric.unit ? ` (${metric.unit})` : ''}`,
+                    data: values,
+                    backgroundColor: 'rgba(68, 138, 255, 0.78)',
+                    borderColor: '#448AFF',
+                    borderWidth: 1,
+                    borderRadius: 4,
+                    barPercentage: 0.65
+                }
+            ]
+        },
+        options: {
+            responsive: true,
+            maintainAspectRatio: false,
+            interaction: { mode: 'index', intersect: false },
+            plugins: {
+                legend: {
+                    display: true,
+                    position: 'top',
+                    labels: { color: 'var(--text-primary)', boxWidth: 10 }
+                },
+                tooltip: {
+                    callbacks: {
+                        label: (c: any) => {
+                            const pt = metric.series[c.dataIndex];
+                            return `${metric.name}: ${pt?.raw || c.parsed.y}${metric.unit && !String(pt?.raw || '').includes(metric.unit) ? ' ' + metric.unit : ''}`;
+                        }
+                    }
+                }
+            },
+            scales: {
+                x: { grid: { display: false }, ticks: { color: 'var(--text-secondary)' } },
+                y: { grid: { color: 'rgba(150,150,150,0.1)' }, ticks: { color: 'var(--text-secondary)' } }
+            }
+        }
+    });
+}
+
+function renderKpicTab() {
+    const container = document.getElementById('kpic-container');
+    if (!container) return;
+
+    if (!currentLoadedTicker) {
+        container.innerHTML = `
+            <div style="text-align: center; padding: 60px 20px; color: var(--text-secondary);">
+                Wybierz spółkę z watchlisty lub wyszukiwarki, aby pobrać jej drivery operacyjne (KPI).
+            </div>`;
+        return;
+    }
+
+    const tk = currentLoadedTicker.toUpperCase();
+
+    if (kpicLoading) {
+        container.innerHTML = `
+            <div style="text-align: center; padding: 64px 20px; color: var(--text-secondary);">
+                <i class="fa-solid fa-circle-notch fa-spin" style="font-size: 22px; margin-bottom: 10px; display: block; color: var(--accent-color, #2962FF);"></i>
+                Pobieranie driverów operacyjnych KPI dla <strong>${escapeKpicHtml(tk)}</strong> (Stockie.io → fallback SEC EDGAR)...
+            </div>`;
+        return;
+    }
+
+    const d = currentKpicData;
+    const allMetrics: any[] = Array.isArray(d?.metrics) ? d.metrics : [];
+    const highlights: string[] = Array.isArray(d?.highlights) ? d.highlights : [];
+
+    const counts = {
+        all: allMetrics.length,
+        operational: allMetrics.filter(m => m.category === 'operational').length,
+        segment: allMetrics.filter(m => m.category === 'segment').length,
+        financial: allMetrics.filter(m => m.category === 'financial').length
+    };
+
+    // Jeśli filtr operacyjny jest pusty, ale istnieją inne metryki, pokaż wszystkie
+    const effectiveFilter =
+        kpicCategoryFilter === 'operational' && counts.operational === 0 && counts.all > 0
+            ? 'all'
+            : kpicCategoryFilter;
+
+    const q = kpicSearchQuery.trim().toLowerCase();
+    const filtered = allMetrics.filter(m => {
+        if (effectiveFilter !== 'all' && m.category !== effectiveFilter) return false;
+        if (q && !m.name.toLowerCase().includes(q)) return false;
+        return true;
+    });
+
+    const activeMetric =
+        filtered.find(m => m.id === kpicSelectedMetricId) || filtered[0] || null;
+    if (activeMetric) kpicSelectedMetricId = activeMetric.id;
+
+    // Zbieramy unikalne okresy (np. ostatnie 8 kolumn) dla tabeli zbiorczej
+    const periodSortVal = (p: string): number => {
+        const s = String(p || '').trim();
+        let m = s.match(/^Q([1-4])\s*'?(\d{2,4})$/i);
+        if (m) return (m[2].length === 2 ? 2000 + Number(m[2]) : Number(m[2])) * 10 + Number(m[1]);
+        m = s.match(/^(\d{4})\s*Q([1-4])$/i);
+        if (m) return Number(m[1]) * 10 + Number(m[2]);
+        m = s.match(/^(?:FY\s*'?)?(\d{4})$/i);
+        if (m) return Number(m[1]) * 10;
+        return /^TTM$/i.test(s) ? 99999 : 0;
+    };
+
+    const periodSet = new Set<string>();
+    filtered.forEach(m => (m.series || []).forEach((p: any) => periodSet.add(p.period)));
+    const allPeriods = Array.from(periodSet)
+        .sort((a, b) => periodSortVal(a) - periodSortVal(b))
+        .slice(-8);
+
+
+
+    
+
+    const sourceBadge =
+        d?.source === 'stockie'
+            ? `<span style="background: rgba(60,216,89,0.18); color: #3CD859; padding: 2px 8px; border-radius: 4px; font-size: 11px; font-weight: 700;">STOCKIE.IO</span>`
+            : d?.source === 'businessofapps'
+            ? `<span style="background: rgba(0,176,255,0.18); color: #00B0FF; padding: 2px 8px; border-radius: 4px; font-size: 11px; font-weight: 700;">BUSINESS OF APPS</span>`
+            : d?.source === 'sec_edgar'
+            ? `<span style="background: rgba(255,179,0,0.18); color: #FFB300; padding: 2px 8px; border-radius: 4px; font-size: 11px; font-weight: 700;">SEC EDGAR (FALLBACK)</span>`
+            : `<span style="background: rgba(150,150,150,0.16); color: var(--text-secondary); padding: 2px 8px; border-radius: 4px; font-size: 11px; font-weight: 700;">BRAK DANYCH</span>`;
+
+
+
+    const catBadge = (cat: string) => {
+        if (cat === 'operational') return `<span style="background: rgba(68,138,255,0.16); color: #448AFF; padding: 1px 6px; border-radius: 3px; font-size: 10px; font-weight: 700;">DRIVER</span>`;
+        if (cat === 'segment') return `<span style="background: rgba(179,136,255,0.16); color: #B388FF; padding: 1px 6px; border-radius: 3px; font-size: 10px; font-weight: 700;">SEGMENT</span>`;
+        return `<span style="background: rgba(150,150,150,0.16); color: var(--text-secondary); padding: 1px 6px; border-radius: 3px; font-size: 10px; font-weight: 600;">FIN</span>`;
+    };
+
+    const tbodyHtml =
+        filtered.length === 0
+            ? `<tr><td colspan="${4 + allPeriods.length}" style="text-align: center; padding: 40px; color: var(--text-secondary);">Brak metryk KPI dla wybranych filtrów. Możesz zmienić źródło lub wkleić bezpośredni URL ze Stockie.io / BusinessOfApps.</td></tr>`
+            : filtered
+                  .map(m => {
+                      const isSel = activeMetric && m.id === activeMetric.id;
+                      const seriesMap = new Map<string, any>();
+                      (m.series || []).forEach((p: any) => seriesMap.set(p.period, p));
+
+                      const yoy = m.yoyChangePct;
+                      const yoyStr = yoy != null ? `${yoy >= 0 ? '+' : ''}${yoy.toFixed(1)}%` : '—';
+                      const yoyColor =
+                          yoy == null ? 'var(--text-secondary)' : yoy >= 0 ? 'var(--green, #3CD859)' : 'var(--red, #FF5252)';
+
+                      const periodCells = allPeriods
+                          .map(per => {
+                              const pt = seriesMap.get(per);
+                              return `<td style="text-align: right; color: var(--text-primary);">${pt ? escapeKpicHtml(pt.raw || String(pt.value ?? '—')) : '—'}</td>`;
+                          })
+                          .join('');
+
+                      return `
+                        <tr class="row-normal kpic-metric-row" data-metric-id="${escapeKpicHtml(m.id)}"
+                            style="cursor: pointer; ${isSel ? 'background: rgba(41,98,255,0.14);' : ''}">
+                            <td class="sticky-col" style="text-align: left; font-weight: ${isSel ? '700' : '500'}; color: var(--text-primary);">
+                                <div style="display: flex; align-items: center; gap: 6px;">
+                                    ${catBadge(m.category)}
+                                    <span>${escapeKpicHtml(m.name)}</span>
+                                </div>
+                            </td>
+                            <td style="text-align: right; color: var(--text-secondary); font-size: 11px;">${escapeKpicHtml(m.unit || '—')}</td>
+                            <td style="text-align: right; font-weight: 700; color: var(--text-primary); white-space: nowrap;">
+                                ${escapeKpicHtml(m.latestValue)} <span style="font-size: 10px; color: var(--text-secondary); font-weight: 400;">(${escapeKpicHtml(m.latestPeriod)})</span>
+                            </td>
+                            <td style="text-align: right; font-weight: 700; color: ${yoyColor}; white-space: nowrap;">${yoyStr}</td>
+                            ${periodCells}
+                        </tr>`;
+                  })
+                  .join('');
+
+    const highlightsHtml =
+        highlights.length > 0
+            ? `<div style="background: var(--bg-secondary); border: 1px solid var(--border-color); border-left: 3px solid #FFB300; border-radius: 8px; padding: 14px 16px; display: flex; flex-direction: column; gap: 8px;">
+                   <h3 style="margin: 0; font-size: 14px; color: var(--text-primary);">Kluczowe statystyki operacyjne</h3>
+                   <div style="display: flex; flex-direction: column; gap: 6px; font-size: 12.5px; color: var(--text-primary); line-height: 1.45;">
+                       ${highlights.map(h => `<div>• ${escapeKpicHtml(h)}</div>`).join('')}
+                   </div>
+               </div>`
+            : '';
+
+    container.innerHTML = `
+        <div style="display: flex; flex-direction: column; gap: 16px;">
+            <!-- Nagłówek -->
+            <div style="display: flex; justify-content: space-between; align-items: flex-start; flex-wrap: wrap; gap: 10px;">
+                <div>
+                    <div style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap;">
+                        <h2 style="margin: 0; font-size: 18px; color: var(--text-primary);">
+                            Operational KPIs (KPIC) · <span style="color: var(--text-secondary); font-weight: 500;">${escapeKpicHtml(d?.companyName || currentQuoteInfo?.name || tk)}</span>
+                        </h2>
+                        ${sourceBadge}
+                    </div>
+                    <div style="font-size: 12px; color: var(--text-secondary); margin-top: 3px;">
+                        ${d?.sourceUrl ? `Źródło: <a href="${escapeKpicHtml(d.sourceUrl)}" target="_blank" style="color: #448AFF; text-decoration: none;">${escapeKpicHtml(d.sourceUrl)}</a>` : 'Stockie.io (primary) + BusinessOfApps.com (fallback)'}
+                    </div>
+                </div>
+
+                <div style="display: flex; gap: 6px; flex-wrap: wrap;">
+                    <button class="toggle-btn kpic-src-btn ${kpicSourceMode === 'auto' ? 'active' : ''}" data-src="auto" style="font-size: 11.5px; padding: 5px 10px;">Auto</button>
+                    <button class="toggle-btn kpic-src-btn ${kpicSourceMode === 'stockie' ? 'active' : ''}" data-src="stockie" style="font-size: 11.5px; padding: 5px 10px;">Stockie.io</button>
+                    <button class="toggle-btn kpic-src-btn ${kpicSourceMode === 'businessofapps' ? 'active' : ''}" data-src="businessofapps" style="font-size: 11.5px; padding: 5px 10px;">Business of Apps</button>
+                    <button class="toggle-btn kpic-src-btn ${kpicSourceMode === 'sec_edgar' ? 'active' : ''}" data-src="sec_edgar" style="font-size: 11.5px; padding: 5px 10px;">SEC EDGAR</button>
+                    <button id="kpic-refresh-btn" class="toggle-btn" style="font-size: 11.5px; padding: 5px 11px;">
+                        <i class="fa-solid fa-rotate-right" style="margin-right: 5px;"></i>Odśwież
+                    </button>
+                </div>
+
+            </div>
+
+            ${Array.isArray(d?.warnings) && d.warnings.length > 0 ? `
+            <div style="background: rgba(255,179,0,0.1); border: 1px solid rgba(255,179,0,0.35); color: #FFB300; border-radius: 6px; padding: 8px 12px; font-size: 12px;">
+                ${d.warnings.map((w: string) => `<div>• ${escapeKpicHtml(w)}</div>`).join('')}
+            </div>` : ''}
+
+            <!-- Pasek filtrów + ręczny URL -->
+            <div style="display: flex; gap: 8px; flex-wrap: wrap; align-items: center; background: var(--bg-secondary); border: 1px solid var(--border-color); border-radius: 8px; padding: 10px 12px;">
+                <button class="toggle-btn kpic-cat-btn ${effectiveFilter === 'operational' ? 'active' : ''}" data-cat="operational" style="font-size: 12px; padding: 5px 10px;">Drivery operacyjne (${counts.operational})</button>
+                <button class="toggle-btn kpic-cat-btn ${effectiveFilter === 'all' ? 'active' : ''}" data-cat="all" style="font-size: 12px; padding: 5px 10px;">Wszystkie (${counts.all})</button>
+                <button class="toggle-btn kpic-cat-btn ${effectiveFilter === 'segment' ? 'active' : ''}" data-cat="segment" style="font-size: 12px; padding: 5px 10px;">Segmenty (${counts.segment})</button>
+                <button class="toggle-btn kpic-cat-btn ${effectiveFilter === 'financial' ? 'active' : ''}" data-cat="financial" style="font-size: 12px; padding: 5px 10px;">Finansowe (${counts.financial})</button>
+
+                <input id="kpic-search-input" type="text" value="${escapeKpicHtml(kpicSearchQuery)}" placeholder="Filtruj KPI (np. subscribers, vehicles)..."
+                    style="padding: 5px 9px; border-radius: 6px; border: 1px solid var(--border-color); background: var(--search-bg); color: var(--text-primary); font-size: 12px; width: 210px; outline: none;" />
+
+                <div style="display: flex; gap: 6px; margin-left: auto; align-items: center;">
+                    <input id="kpic-custom-url" type="text" value="${escapeKpicHtml(kpicCustomUrl)}" placeholder="Opcjonalny URL (stockie.io lub sec.gov)..."
+                        style="padding: 5px 9px; border-radius: 6px; border: 1px solid var(--border-color); background: var(--search-bg); color: var(--text-primary); font-size: 11.5px; width: 250px; outline: none;" />
+                    <button id="kpic-load-url-btn" class="toggle-btn" style="font-size: 11.5px; padding: 5px 10px;">Pobierz URL</button>
+                </div>
+            </div>
+
+            <!-- Wykres wybranego drivera -->
+            ${activeMetric ? `
+            <div style="background: var(--bg-secondary); border: 1px solid var(--border-color); border-radius: 8px; padding: 14px;">
+                <div style="display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 8px; flex-wrap: wrap; gap: 8px;">
+                    <strong style="font-size: 14px; color: var(--text-primary);">${escapeKpicHtml(activeMetric.name)}</strong>
+                    <span style="font-size: 12px; color: var(--text-secondary);">Kliknij dowolny wiersz w tabeli poniżej, aby przełączyć wykres</span>
+                </div>
+                <div style="height: 240px; width: 100%; position: relative;">
+                    <canvas id="kpic-main-chart"></canvas>
+                </div>
+            </div>` : ''}
+
+            ${highlightsHtml}
+
+            <!-- Tabela historyczna KPI -->
+            <div style="overflow-x: auto; border-radius: 8px; border: 1px solid var(--border-color);">
+                <table class="tv-table" style="width: 100%; margin-bottom: 0;">
+                    <thead>
+                        <tr>
+                            <th class="sticky-col" style="text-align: left; min-width: 240px;">KPI / Driver operacyjny</th>
+                            <th style="text-align: right;">Jedn.</th>
+                            <th style="text-align: right;">Ostatni</th>
+                            <th style="text-align: right;">YoY</th>
+                            ${allPeriods.map(p => `<th style="text-align: right;">${escapeKpicHtml(p)}</th>`).join('')}
+                        </tr>
+                    </thead>
+                    <tbody>
+                        ${tbodyHtml}
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    `;
+
+    if (activeMetric) renderKpicChart(activeMetric);
+
+    // Event listenery
+    container.querySelectorAll('.kpic-metric-row').forEach(row => {
+        row.addEventListener('click', (e) => {
+            kpicSelectedMetricId = (e.currentTarget as HTMLElement).dataset.metricId || null;
+            renderKpicTab();
+        });
+    });
+
+    container.querySelectorAll('.kpic-cat-btn').forEach(btn => {
+        btn.addEventListener('click', (e) => {
+            kpicCategoryFilter = (e.currentTarget as HTMLElement).dataset.cat as any;
+            renderKpicTab();
+        });
+    });
+
+    container.querySelectorAll('.kpic-src-btn').forEach(btn => {
+        btn.addEventListener('click', (e) => {
+            kpicSourceMode = (e.currentTarget as HTMLElement).dataset.src as any;
+            loadAndRenderKpicTab(true);
+        });
+    });
+
+    document.getElementById('kpic-refresh-btn')?.addEventListener('click', () => loadAndRenderKpicTab(true));
+
+    document.getElementById('kpic-load-url-btn')?.addEventListener('click', () => {
+        kpicCustomUrl = (document.getElementById('kpic-custom-url') as HTMLInputElement)?.value.trim() || '';
+        loadAndRenderKpicTab(true);
+    });
+
+    const searchInp = document.getElementById('kpic-search-input') as HTMLInputElement | null;
+    searchInp?.addEventListener('input', (e) => {
+        kpicSearchQuery = (e.currentTarget as HTMLInputElement).value;
+        renderKpicTab();
+        const fresh = document.getElementById('kpic-search-input') as HTMLInputElement | null;
+        if (fresh) {
+            fresh.focus();
+            fresh.setSelectionRange(fresh.value.length, fresh.value.length);
+        }
+    });
+}
+

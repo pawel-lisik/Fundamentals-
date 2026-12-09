@@ -716,6 +716,57 @@ body {
 /* --- BLOOMBERG FUNCTION MENU MODAL ---      */
 /* ========================================== */
 
+@keyframes bbgBackdropFadeIn {
+    from {
+        opacity: 0;
+    }
+    to {
+        opacity: 1;
+    }
+}
+
+@keyframes bbgModalZoomIn {
+    from {
+        opacity: 0;
+        transform: scale(0.95) translateY(-6px);
+    }
+    to {
+        opacity: 1;
+        transform: scale(1) translateY(0);
+    }
+}
+
+@keyframes bbgBackdropFadeOut {
+    from {
+        opacity: 1;
+    }
+    to {
+        opacity: 0;
+    }
+}
+
+@keyframes bbgModalZoomOut {
+    from {
+        opacity: 1;
+        transform: scale(1) translateY(0);
+    }
+    to {
+        opacity: 0;
+        transform: scale(0.95) translateY(-6px);
+    }
+}
+
+.bbg-modal-backdrop.is-closing {
+    animation: bbgBackdropFadeOut 0.14s ease-in forwards;
+    pointer-events: none;
+}
+
+.bbg-modal-backdrop.is-closing .bbg-modal-window {
+    animation: bbgModalZoomOut 0.14s cubic-bezier(0.4, 0, 1, 1) forwards;
+}
+
+
+
 .bbg-modal-backdrop {
     position: fixed;
     inset: 0;
@@ -725,6 +776,7 @@ body {
     justify-content: center;
     align-items: flex-start;
     padding-top: 6vh;
+    animation: bbgBackdropFadeIn 0.15s ease-out forwards;
 }
 
 .bbg-modal-window {
@@ -740,6 +792,8 @@ body {
     overflow: hidden;
     font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
     color: #e6e8ec;
+    transform-origin: center top;
+    animation: bbgModalZoomIn 0.18s cubic-bezier(0.16, 1, 0.3, 1) forwards;
 }
 
 .bbg-cmd-bar {
@@ -1026,3 +1080,5 @@ body {
     color: #9ca3af;
     padding: 0 20px 8px 20px;
 }
+
+

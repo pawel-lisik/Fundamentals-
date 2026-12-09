@@ -67,6 +67,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
         ipcRenderer.invoke('get-global-corporate-actions', params),
     getTickerCorporateActions: (params: { ticker: string; companyName?: string; forceRefresh?: boolean }) =>
         ipcRenderer.invoke('get-ticker-corporate-actions', params),
+    getKpicData: (params: any) => ipcRenderer.invoke('get-kpic-data', params),
 
 
 });
