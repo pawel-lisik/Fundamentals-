@@ -5,6 +5,7 @@ import { registerTaHandlers } from './taHandlers';
 import { registerTranscriptHandlers } from './transcriptAnalyzer';
 import { registerEsgHandlers } from './esgAnalyzer';
 import { registerKpicHandlers } from './kpicAnalyzer';
+import { registerWeiHandlers } from './weiAnalyzer';
 
 import { registerCorporateActionsHandlers } from './corporateActions';
 
@@ -41,7 +42,7 @@ registerEsgHandlers({
     resolveSecCik: (tk: string) => resolveSecCik(tk)
 });
 
-
+registerWeiHandlers({ yahooFinance });
 registerCorporateActionsHandlers({
     yahooFinance,
     resolveSecCik: (tk: string) => resolveSecCik(tk)

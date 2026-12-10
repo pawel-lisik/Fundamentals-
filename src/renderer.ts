@@ -282,7 +282,7 @@ const METRICS_MAP: Record<string, MetricDef[]> = {
 };
 
 // Zmienne stanu (State)
-let currentMainTab: 'overview' | 'statements' | 'indicators' | 'dividends' | 'macro' | 'earnings' | 'ta' | 'calendar' | 'screener' | 'anr' | 'ownership' | 'filings' | 'supplychain' | 'transcript' | 'esg' | 'news' | 'topnews' | 'corpactions' | 'tickeractions' | 'finder' | 'companyCalendar' | 'watchlists' | 'kpic' = 'overview';
+let currentMainTab: 'overview' | 'statements' | 'indicators' | 'dividends' | 'macro' | 'earnings' | 'ta' | 'calendar' | 'screener' | 'anr' | 'ownership' | 'filings' | 'supplychain' | 'transcript' | 'esg' | 'news' | 'topnews' | 'corpactions' | 'tickeractions' | 'finder' | 'companyCalendar' | 'watchlists' | 'kpic' | 'neco' | 'wei'  = 'overview';
 let currentTab: 'income' | 'balance' | 'cashflow' = 'income'; // Podzakładka aktywna tylko w statements
 let currentPeriod: 'annual' | 'quarterly' = 'annual';
 
@@ -894,6 +894,8 @@ type MainTab =
     | 'companyCalendar'
     | 'watchlists'
     | 'kpic'
+    | 'neco'
+    | 'wei'
     ;
 
 const VIEW_CONTAINERS = [
@@ -919,7 +921,9 @@ const VIEW_CONTAINERS = [
     'finder-container',
     'companyCalendar-container',
     'watchlists-container',
-    'kpic-container'
+    'kpic-container',
+    'neco-container',
+    'wei-container',
 ] as const;
 
 const TAB_LAYOUT: Record<MainTab, {
@@ -952,7 +956,9 @@ const TAB_LAYOUT: Record<MainTab, {
     finder: { show: ['finder-container'] },
     watchlists: { show: ['watchlists-container'] },
     kpic: { show: ['kpic-container'] },
-    companyCalendar: { show: ['companyCalendar-container'], standalone: true }
+    neco: { show: ['neco-container'] },
+    companyCalendar: { show: ['companyCalendar-container'], standalone: true },
+    wei: {show: ['wei-container'], standalone: true }
 
 };
 
@@ -1007,6 +1013,8 @@ function renderActiveTab() {
     if (currentMainTab === 'companyCalendar') { loadAndRenderCompanyCalendarTab(); return; }
     if (currentMainTab === 'watchlists') { loadAndRenderWatchlistsTab(); return; }
     if (currentMainTab === 'kpic') { loadAndRenderKpicTab(); return; }
+    if (currentMainTab === 'neco') { loadAndRenderNecoTab(); return; }
+    if (currentMainTab === 'wei') { loadAndRenderWeiTab(); return; } 
 
     if (rawSecData) {
         renderData();
@@ -11497,26 +11505,47 @@ interface BbgActionDef {
     label: string;
     tab: MainTab;
     subTab?: 'income' | 'balance' | 'cashflow';
+    weiView?: 'wei' | 'imap';
     dupont?: boolean;
     scope: 'company' | 'market';
 }
 
 interface BbgMenuEntry {
-    kind: 'action' | 'folder';
+    kind: 'action' | 'folder' | 'header';
+    category?: string;
+    col: 1 | 2;
+    actionCode?: string;
+    targetLevel?: BbgLevelId;
+    label?: string;
+    highlight?: boolean;
+}
+
+interface ResolvedBbgRow {
+    num: number;
+    kind: 'action' | 'folder' | 'header';
     category: string;
     col: 1 | 2;
-    actionCode?: string;     // dla kind === 'action'
-    targetLevel?: BbgLevelId; // dla kind === 'folder'
-    label?: string;          // opcjonalne nadpisanie etykiety (dla folderów lub dynamicznych nazw)
-    highlight?: boolean;     // niebieskie wyróżnienie jak "Analyze APPLE INC Equity >"
+    code?: string;
+    label: string;
+    highlight?: boolean;
+    action?: BbgActionDef;
+    targetLevel?: BbgLevelId;
+}
+
+
+interface BbgCategoryHeaderTarget {
+    actionCode?: string;     // otwiera bezpośrednio zakładkę (np. 'TOP')
+    targetLevel?: BbgLevelId; // otwiera podmenu (np. 'economic')
 }
 
 interface BbgLevelDef {
     id: BbgLevelId;
     title: (ticker: string | null) => string;
     parent: BbgLevelId | null;
+    categoryHeaders?: Record<string, BbgCategoryHeaderTarget>;
     entries: BbgMenuEntry[];
 }
+
 
 // 1. GLOBALNY REJESTR WSZYSTKICH KOMEND (działa z paska komend na każdym poziomie)
 const BBG_ACTIONS: Record<string, BbgActionDef> = {
@@ -11546,14 +11575,18 @@ const BBG_ACTIONS: Record<string, BbgActionDef> = {
     TOP:    { code: 'TOP',    aliases: ['TOPNEWS'],                     label: 'Global Top Market News',        tab: 'topnews',       scope: 'market' },
     EQS:    { code: 'EQS',    aliases: ['SCREEN', 'SCREENER'],          label: 'Equity Screening',              tab: 'screener',      scope: 'market' },
     EVTS:   { code: 'EVTS',   aliases: ['ECO', 'CAL', 'CALENDAR'],      label: 'Events Calendar',    tab: 'calendar',      scope: 'market' },
-    ECST:   { code: 'ECST',   aliases: ['MACRO', 'FX', 'CURRENCIES'],   label: 'Macroeconomics & FX',           tab: 'macro',         scope: 'market' },
+    ECST:   { code: 'ECST',   aliases: ['MACRO', 'FX', 'CURRENCIES'],   label: 'World Economic Statistics',           tab: 'macro',         scope: 'market' },
     CACS:   { code: 'CACS',   aliases: ['CORP', 'CORPACTIONS'],         label: 'Global Corporate Actions',      tab: 'corpactions',   scope: 'market' },
     
     
     SECF:   { code: 'SECF',   aliases: ['SECURITY', 'FINDER'],          label: 'Security Finder',                tab: 'finder',        scope: 'market' },
     EVT:   { code: 'EVT',   aliases: ['EVENTS'],                        label: 'Company Events',                 tab: 'companyCalendar',      scope: 'market' },
     WL:     { code: 'WL',     aliases: ['WATCHLIST'],                     label: 'Watchlists',                       tab: 'watchlists',     scope: 'market' },
-    KPIC:   { code: 'KPIC',   aliases: ['KEY', 'INDICATORS'],              label: 'KPI Comparison',                 tab: 'kpic',       scope: 'market' }
+    KPIC:   { code: 'KPIC',   aliases: ['KEY', 'INDICATORS'],              label: 'KPI Comparison',                 tab: 'kpic',       scope: 'market' },
+    NECO:   { code: 'NECO',   aliases: ['NEWS', 'ECONOMIC'],              label: 'Economic News',                 tab: 'neco',       scope: 'market' },
+    WEI:  { code: 'WEI',  aliases: ['INDICES', 'INDEX'],        label: 'World Equity Indices', tab: 'wei', weiView: 'wei',  scope: 'market' },
+    IMAP: { code: 'IMAP', aliases: ['MAP', 'HEATMAP', 'GICS'],  label: 'Intraday Market Map',  tab: 'wei', weiView: 'imap', scope: 'market' },
+
   
 };
 
@@ -11565,8 +11598,12 @@ const BBG_LEVELS: Record<BbgLevelId, BbgLevelDef> = {
         id: 'main',
         title: () => 'Main Menu of Functions',
         parent: null,
+        // Tylko nagłówki wpisane tutaj są klikalne i mają strzałkę ">"
+        categoryHeaders: {
+            'News': { actionCode: 'TOP' }
+        },
         entries: [
-            // Kolumna 1
+            // Kolumna 1 — "Markets" nie ma wpisu w categoryHeaders, więc jest białe i bez ">"
             { kind: 'folder', category: 'Markets', col: 1, targetLevel: 'sovereign', label: 'Sovereign' },
             { kind: 'folder', category: 'Markets', col: 1, targetLevel: 'credit', label: 'Credit' },
             { kind: 'folder', category: 'Markets', col: 1, targetLevel: 'equities', label: 'Equities' },
@@ -11574,26 +11611,14 @@ const BBG_LEVELS: Record<BbgLevelId, BbgLevelDef> = {
             { kind: 'folder', category: 'Markets', col: 1, targetLevel: 'commodities', label: 'Commodities' },
             { kind: 'folder', category: 'Markets', col: 1, targetLevel: 'currencies', label: 'Currencies' },
 
-            { kind: 'action', category: 'Markets', col: 1, actionCode: 'ECST', label: 'Currencies & FX Rates' },
-            { kind: 'action', category: 'Markets', col: 1, actionCode: 'CACS' },
+            // Sekcja "News" — ma wpis w categoryHeaders, więc ma ">" i otwiera TOP
+            { kind: 'header', label: 'Top News', col: 1, actionCode: 'TOP' },
 
-            { kind: 'folder', category: 'News & Research', col: 1, targetLevel: 'news_research', label: 'News & Research' },
-            { kind: 'folder', category: 'Economic Analysis', col: 1, targetLevel: 'economic', label: 'Economic Analysis' },
-
-
-
-            { kind: 'folder', category: 'Professional Applications', col: 2, targetLevel: 'portfolio', label: 'Portfolio Management & Risk' },
-
+            { kind: 'header', label: 'Economic Analysis', col: 1, targetLevel: 'economic' },
 
             // Kolumna 2
-            { kind: 'folder', category: 'Active Security', col: 2, targetLevel: 'analyze', label: '__ANALYZE_CURRENT__', highlight: true },
-            { kind: 'action', category: 'Active Security', col: 2, actionCode: 'DES' },
-            { kind: 'action', category: 'Active Security', col: 2, actionCode: 'FA' },
-            { kind: 'action', category: 'Active Security', col: 2, actionCode: 'GP' },
+            { kind: 'folder', category: 'Professional Applications', col: 2, targetLevel: 'portfolio', label: 'Portfolio Management & Risk' },
 
-            { kind: 'action', category: 'Market Tools', col: 2, actionCode: 'EQS' },
-            { kind: 'action', category: 'Market Tools', col: 2, actionCode: 'EVTS' },
-            { kind: 'action', category: 'Market Tools', col: 2, actionCode: 'TOP' }
         ]
     },
 
@@ -11604,10 +11629,8 @@ const BBG_LEVELS: Record<BbgLevelId, BbgLevelDef> = {
         entries: [
             // Kolumna 1 (układ wzorowany na Bloomberg > Equities)
             { kind: 'action', category: 'Market Surveillance', col: 1, actionCode: 'SECF' },
-            // { kind: 'action', category: 'Market Surveillance', col: 1, actionCode: 'EVTS' },
-            // { kind: 'action', category: 'Market Surveillance', col: 1, actionCode: 'TOP' },
+            { kind: 'action', category: 'Market Surveillance', col: 1, actionCode: 'EVTS' },
             { kind: 'action', category: 'Market Surveillance', col: 1, actionCode: 'CACS' },
-            // { kind: 'action', category: 'Market Surveillance', col: 1, actionCode: 'DS' },
 
             { kind: 'action', category: 'Idea Generation', col: 1, actionCode: 'WL' },
             { kind: 'action', category: 'Idea Generation', col: 1, actionCode: 'EQS' },
@@ -11626,8 +11649,28 @@ const BBG_LEVELS: Record<BbgLevelId, BbgLevelDef> = {
         title: () => 'Indices',
         parent: 'main',
         entries: [
-            { kind: 'action', category: 'World Economic Statistics', col: 1, actionCode: 'ECST' },
-            { kind: 'action', category: 'Economic Calendars', col: 2, actionCode: 'EVTS' }
+            { kind: 'action', category: 'x', col: 1, actionCode: 'WEI' },
+
+            { kind: 'folder', category: '', col: 2, targetLevel: 'analyze_index', label: '__ANALYZE_CURRENT_INDEX__', highlight: true },
+        ]
+    },
+
+        analyze_index: {
+        id: 'analyze_index',
+        title: (tk) => {
+            const idx = getActiveIndexLabel(tk);
+            return idx ? `Analyze ${idx} Index` : 'Analyze Index';
+        },
+        parent: 'indices',
+        entries: [
+            // Kolumna 1
+            { kind: 'action', category: 'Index Overview', col: 1, actionCode: 'IMAP' },
+            { kind: 'action', category: 'Index Overview', col: 1, actionCode: 'WEI' },
+            { kind: 'action', category: 'Charting', col: 1, actionCode: 'GP' },
+
+            // Kolumna 2
+            { kind: 'action', category: 'News & Macro', col: 2, actionCode: 'TOP' },
+            { kind: 'action', category: 'News & Macro', col: 2, actionCode: 'ECST' },
         ]
     },
 
@@ -11691,9 +11734,10 @@ const BBG_LEVELS: Record<BbgLevelId, BbgLevelDef> = {
         title: () => 'Economic Analysis',
         parent: 'main',
         entries: [
-            { kind: 'action', category: 'World Economic Statistics', col: 1, actionCode: 'ECST' },
-            { kind: 'action', category: 'Economic Calendars', col: 2, actionCode: 'EVTS' },
-            { kind: 'action', category: 'Economic News', col: 2, actionCode: 'NECO' },
+            { kind: 'action', category: 'Economic Calendars', col: 1, actionCode: 'EVTS' },
+            { kind: 'action', category: 'Economic Data', col: 1, actionCode: 'ECST' },
+            
+            { kind: 'action', category: 'News & Research', col: 1, actionCode: 'NECO' },
         ]
     }
 };
@@ -11701,58 +11745,104 @@ const BBG_LEVELS: Record<BbgLevelId, BbgLevelDef> = {
 let bbgCurrentLevel: BbgLevelId = 'analyze';
 let bbgSelectedIndex = -1;
 
-interface ResolvedBbgRow {
-    num: number;
-    kind: 'action' | 'folder';
-    category: string;
-    col: 1 | 2;
-    code?: string;
-    label: string;
-    highlight?: boolean;
-    action?: BbgActionDef;
-    targetLevel?: BbgLevelId;
+function getActiveIndexLabel(explicitTicker: string | null): string | null {
+    if (explicitTicker) return explicitTicker;
+    if (weiState?.imapData?.index?.name) return weiState.imapData.index.name;
+    if (weiState?.imapIndexId) return weiState.imapIndexId;
+    if (currentLoadedTicker && currentLoadedTicker.startsWith('^')) return currentLoadedTicker;
+    return null;
 }
+
 
 function getBreadcrumbTrail(levelId: BbgLevelId): BbgLevelDef[] {
     const trail: BbgLevelDef[] = [];
     let cur: BbgLevelId | null = levelId;
     while (cur) {
-        const def: BbgLevelDef = BBG_LEVELS[cur];
+        const def: BbgLevelDef = getBbgLevelDef(cur);
         trail.unshift(def);
         cur = def.parent;
     }
     return trail;
 }
 
+function getBbgLevelDef(levelId: BbgLevelId): BbgLevelDef {
+    if (BBG_LEVELS[levelId]) return BBG_LEVELS[levelId];
+    const prettyName = levelId.replace(/_/g, ' ').replace(/\b\w/g, c => c.toUpperCase());
+    return {
+        id: levelId,
+        title: () => `${prettyName} (WIP)`,
+        parent: 'main',
+        entries: []
+    };
+}
+
 function getLevelRows(levelId: BbgLevelId, activeTicker: string | null): ResolvedBbgRow[] {
-    const level = BBG_LEVELS[levelId];
-    return level.entries.map((entry, idx) => {
-        if (entry.kind === 'folder') {
-            const label = entry.label === '__ANALYZE_CURRENT__'
-                ? (activeTicker ? `Analyze ${activeTicker} Equity` : 'Analyze Equity')
-                : (entry.label || '');
+    const level = getBbgLevelDef(levelId);
+    let itemNum = 0;
+
+    return level.entries.map((entry) => {
+        if (entry.kind === 'header') {
+            const act = entry.actionCode ? BBG_ACTIONS[entry.actionCode] : undefined;
             return {
-                num: idx + 1,
+                num: 0,
+                kind: 'header',
+                category: '',
+                col: entry.col,
+                label: entry.label || act?.label || '',
+                action: act,
+                targetLevel: entry.targetLevel
+            };
+        }
+
+        itemNum++;
+
+        if (entry.kind === 'folder') {
+            let label = entry.label || '';
+            if (entry.label === '__ANALYZE_CURRENT__') {
+                label = activeTicker ? `Analyze ${activeTicker} Equity` : 'Analyze Equity';
+            } else if (entry.label === '__ANALYZE_CURRENT_INDEX__') {
+                const idx = getActiveIndexLabel(activeTicker);
+                label = idx ? `Analyze ${idx} Index` : 'Analyze Index';
+            }
+
+            return {
+                num: itemNum,
                 kind: 'folder',
-                category: entry.category,
+                category: entry.category || '',
                 col: entry.col,
                 label,
                 highlight: entry.highlight,
                 targetLevel: entry.targetLevel
             };
         }
-        const act = BBG_ACTIONS[entry.actionCode!];
+
+
+        const act = entry.actionCode ? BBG_ACTIONS[entry.actionCode] : undefined;
         return {
-            num: idx + 1,
+            num: itemNum,
             kind: 'action',
-            category: entry.category,
+            category: entry.category || '',
             col: entry.col,
-            code: act.code,
-            label: entry.label || act.label,
+            code: act?.code || entry.actionCode || 'WIP',
+            label: entry.label || act?.label || 'Wkrótce...',
             action: act
         };
     });
 }
+
+function activateBbgRow(row: ResolvedBbgRow, explicitTicker: string | null, input: HTMLInputElement) {
+    if (row.targetLevel) {
+        input.value = explicitTicker ? `${explicitTicker} ` : '';
+        setBbgLevel(row.targetLevel);
+        input.focus();
+        return;
+    }
+    if (row.action) {
+        closeBbgMenu();
+        navigateToBbgAction(row.action, explicitTicker);
+    }
+}
+
 
 function findBbgActionByToken(token: string): BbgActionDef | null {
     const t = token.trim().toUpperCase();
@@ -11836,6 +11926,92 @@ function syncDupontButtonVisual(active: boolean) {
     }
 }
 
+
+const WEI_INDEX_ALIAS_MAP: Record<string, string> = {
+    // Americas
+    DJI: 'DJI', '^DJI': 'DJI', DOW: 'DJI',
+    SPX: 'SPX', '^GSPC': 'SPX', SP500: 'SPX', GSPC: 'SPX',
+    IXIC: 'IXIC', '^IXIC': 'IXIC', NDX: 'IXIC', NASDAQ: 'IXIC',
+    TSX: 'TSX', '^GSPTSE': 'TSX',
+    IPC: 'IPC', '^MXX': 'IPC',
+    IBOV: 'IBOV', '^BVSP': 'IBOV',
+    RUT: 'RUT', '^RUT': 'RUT', RUSSELL: 'RUT', RUSSELL2000: 'RUT',
+    // EMEA
+    SX5E: 'SX5E', '^STOXX50E': 'SX5E', STOXX50: 'SX5E',
+    UKX: 'UKX', '^FTSE': 'UKX', FTSE: 'UKX', FTSE100: 'UKX',
+    CAC: 'CAC', '^FCHI': 'CAC', CAC40: 'CAC',
+    DAX: 'DAX', '^GDAXI': 'DAX', GDAXI: 'DAX',
+    IBEX: 'IBEX', '^IBEX': 'IBEX',
+    FTSEMIB: 'FTSEMIB', 'FTSEMIB.MI': 'FTSEMIB',
+    OMX: 'OMX', '^OMX': 'OMX',
+    SMI: 'SMI', '^SSMI': 'SMI',
+    WIG20: 'WIG20', 'WIG20.WA': 'WIG20',
+    MWIG40: 'MWIG40', 'MWIG40.WA': 'MWIG40', MWIG: 'MWIG40',
+    SWIG80: 'SWIG80', 'SWIG80.WA': 'SWIG80', SWIG: 'SWIG80',
+    // Asia/Pacific
+    NKY: 'NKY', '^N225': 'NKY', NIKKEI: 'NKY',
+    HSI: 'HSI', '^HSI': 'HSI',
+    CSI300: 'CSI300', '000300.SS': 'CSI300',
+    AS51: 'AS51', '^AXJO': 'AS51', ASX200: 'AS51'
+};
+
+const WEI_INDEX_YAHOO_MAP: Record<string, string> = {
+    DJI: '^DJI',
+    SPX: '^GSPC',
+    IXIC: '^IXIC',
+    RUT: '^RUT',
+    TSX: '^GSPTSE',
+    IPC: '^MXX',
+    IBOV: '^BVSP',
+    SX5E: '^STOXX50E',
+    UKX: '^FTSE',
+    CAC: '^FCHI',
+    DAX: '^GDAXI',
+    IBEX: '^IBEX',
+    FTSEMIB: 'FTSEMIB.MI',
+    OMX: '^OMX',
+    SMI: '^SSMI',
+    WIG20: 'WIG20.WA',
+    MWIG40: 'MWIG40.WA',
+    SWIG80: 'SWIG80.WA',
+    NKY: '^N225',
+    HSI: '^HSI',
+    CSI300: '000300.SS',
+    AS51: '^AXJO'
+};
+
+function resolveWeiYahooSymbol(explicitTicker?: string | null): string | null {
+    const clean = explicitTicker?.trim().toUpperCase() || '';
+    if (clean) {
+        const mappedId = WEI_INDEX_ALIAS_MAP[clean];
+        if (mappedId && WEI_INDEX_YAHOO_MAP[mappedId]) return WEI_INDEX_YAHOO_MAP[mappedId];
+        return clean;
+    }
+
+    if (weiState.imapData?.index?.yahooSymbol) return weiState.imapData.index.yahooSymbol;
+    if (weiState.imapIndexId && WEI_INDEX_YAHOO_MAP[weiState.imapIndexId]) {
+        return WEI_INDEX_YAHOO_MAP[weiState.imapIndexId];
+    }
+    return null;
+}
+
+
+function resolveWeiIndexId(explicitTicker?: string | null): string {
+    const tryMap = (raw?: string | null) => {
+        if (!raw) return null;
+        const clean = raw.trim().toUpperCase();
+        return WEI_INDEX_ALIAS_MAP[clean] || null;
+    };
+
+    return (
+        tryMap(explicitTicker) ||
+        weiState.imapIndexId ||
+        tryMap(currentLoadedTicker) ||
+        'SPX'
+    );
+}
+
+
 function navigateToBbgAction(action: BbgActionDef | null, explicitTicker: string | null) {
     const targetTab: MainTab = action
         ? action.tab
@@ -11857,20 +12033,42 @@ function navigateToBbgAction(action: BbgActionDef | null, explicitTicker: string
     if (targetTab === 'indicators' && action?.dupont !== undefined) {
         syncDupontButtonVisual(action.dupont);
     }
+    if (targetTab === 'wei') {
+        if (action?.weiView === 'imap') {
+            weiState.view = 'imap';
+            weiState.imapIndexId = resolveWeiIndexId(explicitTicker);
+            weiState.imapSector = null;
+            weiState.imapIndustry = null;
+        } else if (action?.weiView === 'wei') {
+            weiState.view = 'wei';
+        }
+    }
+
 
     syncMainTabLayout(currentMainTab);
+
 
     const tickerToUse = explicitTicker?.trim().toUpperCase() || null;
 
     if (targetTab === 'ta') {
-        if (tickerToUse) {
-            currentLoadedTicker = tickerToUse;
-            pendingSecTicker = tickerToUse;
+        const isFromIndexContext =
+            bbgCurrentLevel === 'analyze_index' ||
+            weiState.view === 'imap' ||
+            Boolean(tickerToUse && WEI_INDEX_ALIAS_MAP[tickerToUse]);
+
+        const chartSymbol = isFromIndexContext
+            ? (resolveWeiYahooSymbol(tickerToUse) || tickerToUse)
+            : tickerToUse;
+
+        if (chartSymbol) {
+            currentLoadedTicker = chartSymbol;
+            pendingSecTicker = chartSymbol;
             updateWatchlistButtonState();
-            sendTickerToTa(tickerToUse);
+            sendTickerToTa(chartSymbol);
         }
         return;
     }
+
 
     if (TAB_LAYOUT[targetTab].standalone) {
         renderActiveTab();
@@ -11905,25 +12103,47 @@ function getVisibleBbgRows(rawQuery: string): { rows: ResolvedBbgRow[]; isGlobal
             isGlobalSearch: false
         };
     }
+    
 
-    // Wpisano tekst/mnemonik -> szukaj globalnie po wszystkich funkcjach
+// Wpisano tekst/mnemonik -> szukaj globalnie po folderach i funkcjach
+    const folderMatches: ResolvedBbgRow[] = Object.values(BBG_LEVELS)
+        .filter(lvl => lvl.id !== 'main' && lvl.title(activeTicker).toLowerCase().includes(f))
+        .map(lvl => ({
+            num: 0,
+            kind: 'folder' as const,
+            category: 'Menus & Categories',
+            col: 1 as const,
+            label: lvl.title(activeTicker),
+            highlight: lvl.id === 'analyze' || lvl.id === 'analyze_index',
+            targetLevel: lvl.id
+        }));
+
     const matchedActions = BBG_ALL_ACTIONS.filter(a => {
         const hay = `${a.code} ${(a.aliases || []).join(' ')} ${a.label}`.toLowerCase();
         return hay.includes(f);
     });
 
-    const half = Math.ceil(matchedActions.length / 2);
-    const searchRows: ResolvedBbgRow[] = matchedActions.map((act, idx) => ({
-        num: idx + 1,
-        kind: 'action',
-        category: act.scope === 'company' ? 'Company Functions' : 'Market & Macro Functions',
-        col: idx < half ? 1 : 2,
-        code: act.code,
-        label: act.label,
-        action: act
-    }));
+    const combined: ResolvedBbgRow[] = [
+        ...folderMatches,
+        ...matchedActions.map(act => ({
+            num: 0,
+            kind: 'action' as const,
+            category: act.scope === 'company' ? 'Company Functions' : 'Market & Macro Functions',
+            col: 1 as const,
+            code: act.code,
+            label: act.label,
+            action: act
+        }))
+    ];
 
-    return { rows: searchRows, isGlobalSearch: true };
+    const half = Math.ceil(combined.length / 2);
+    combined.forEach((row, idx) => {
+        row.num = idx + 1;
+        row.col = idx < half ? 1 : 2;
+    });
+
+    return { rows: combined, isGlobalSearch: true };
+
 }
 
 function setBbgLevel(levelId: BbgLevelId) {
@@ -11973,7 +12193,7 @@ function renderBbgMenu() {
     }
 
     if (backBtn) {
-        backBtn.style.display = BBG_LEVELS[bbgCurrentLevel].parent ? 'inline-flex' : 'none';
+    backBtn.style.display = getBbgLevelDef(bbgCurrentLevel).parent ? 'inline-flex' : 'none';
     }
 
     // 2. Pasek podglądu komendy
@@ -12019,18 +12239,52 @@ function renderBbgMenu() {
         return;
     }
 
+    const levelDef = getBbgLevelDef(bbgCurrentLevel);
+    const catHeaders = isGlobalSearch ? {} : (levelDef.categoryHeaders || {});
+
     const renderColumn = (colNum: 1 | 2) => {
         const colRows = rows.filter(r => r.col === colNum);
-        const byCat = new Map<string, ResolvedBbgRow[]>();
+
+        const groups: { catName: string; items: ResolvedBbgRow[] }[] = [];
         for (const r of colRows) {
-            if (!byCat.has(r.category)) byCat.set(r.category, []);
-            byCat.get(r.category)!.push(r);
+            if (r.kind === 'header') {
+                groups.push({ catName: '', items: [r] });
+                continue;
+            }
+            const last = groups[groups.length - 1];
+            if (last && last.items[0]?.kind !== 'header' && last.catName === r.category) {
+                last.items.push(r);
+            } else {
+                groups.push({ catName: r.category, items: [r] });
+            }
         }
 
         let html = '<div class="bbg-col">';
-        for (const [catName, items] of byCat.entries()) {
-            html += `<div><div class="bbg-category-title">${catName}</div>`;
-            for (const item of items) {
+        for (const group of groups) {
+            // Samodzielny nagłówek bez treści pod spodem
+            if (group.items.length === 1 && group.items[0].kind === 'header') {
+                const h = group.items[0];
+                const flatIdx = rows.indexOf(h);
+                const isClickable = Boolean(h.action || h.targetLevel);
+                const selClass = flatIdx === bbgSelectedIndex ? 'selected' : '';
+                html += `
+                    <div class="bbg-category-title ${isClickable ? 'is-clickable bbg-menu-item-trigger' : ''} ${selClass}"
+                         ${isClickable ? `data-row-idx="${flatIdx}"` : ''}>
+                        ${h.label}
+                    </div>`;
+                continue;
+            }
+
+            const catTarget = group.catName ? catHeaders[group.catName] : undefined;
+            const clickableClass = catTarget ? 'is-clickable' : '';
+            const dataAttr = catTarget ? `data-cat-header="${group.catName.replace(/"/g, '&quot;')}"` : '';
+
+            html += `<div>`;
+            if (group.catName) {
+                html += `<div class="bbg-category-title ${clickableClass}" ${dataAttr}>${group.catName}</div>`;
+            }
+
+            for (const item of group.items) {
                 const flatIdx = rows.indexOf(item);
                 const selClass = flatIdx === bbgSelectedIndex ? 'selected' : '';
 
@@ -12057,13 +12311,16 @@ function renderBbgMenu() {
         return html;
     };
 
+
+
     const searchHeader = isGlobalSearch
         ? `<div style="grid-column: span 2; font-size: 11px; color: #9ca3af; margin-bottom: -8px;">Wyniki wyszukiwania globalnego (${rows.length}):</div>`
         : '';
 
-    grid.innerHTML = searchHeader + renderColumn(1) + renderColumn(2);
+        grid.innerHTML = searchHeader + renderColumn(1) + renderColumn(2);
 
-    grid.querySelectorAll('.bbg-menu-item').forEach(el => {
+    // 1. Kliknięcie w pozycję menu lub folder (tego brakowało)
+    grid.querySelectorAll('.bbg-menu-item, .bbg-menu-item-trigger').forEach(el => {
         el.addEventListener('click', (e) => {
             const idx = Number((e.currentTarget as HTMLElement).dataset.rowIdx);
             const row = rows[idx];
@@ -12071,20 +12328,31 @@ function renderBbgMenu() {
             activateBbgRow(row, parsed.ticker, input);
         });
     });
+
+
+    // 2. Kliknięcie w klikalny nagłówek kategorii (np. News >)
+    grid.querySelectorAll('.bbg-category-title.is-clickable').forEach(el => {
+        el.addEventListener('click', (e) => {
+            const catName = (e.currentTarget as HTMLElement).dataset.catHeader || '';
+            const target = catHeaders[catName];
+            if (!target) return;
+
+            if (target.actionCode && BBG_ACTIONS[target.actionCode]) {
+                closeBbgMenu();
+                navigateToBbgAction(BBG_ACTIONS[target.actionCode], parsed.ticker);
+                return;
+            }
+            if (target.targetLevel) {
+                input.value = parsed.ticker ? `${parsed.ticker} ` : '';
+                setBbgLevel(target.targetLevel);
+                input.focus();
+            }
+        });
+    });
+
 }
 
-function activateBbgRow(row: ResolvedBbgRow, explicitTicker: string | null, input: HTMLInputElement) {
-    if (row.kind === 'folder' && row.targetLevel) {
-        input.value = explicitTicker ? `${explicitTicker} ` : '';
-        setBbgLevel(row.targetLevel);
-        input.focus();
-        return;
-    }
-    if (row.action) {
-        closeBbgMenu();
-        navigateToBbgAction(row.action, explicitTicker);
-    }
-}
+
 
 function executeBbgCommandInput() {
     const input = document.getElementById('bbg-cmd-input') as HTMLInputElement | null;
@@ -12180,8 +12448,9 @@ document.addEventListener('DOMContentLoaded', () => {
     closeBtn?.addEventListener('click', closeBbgMenu);
     goBtn?.addEventListener('click', executeBbgCommandInput);
 
+    // w DOMContentLoaded (backBtn):
     backBtn?.addEventListener('click', () => {
-        const parent = BBG_LEVELS[bbgCurrentLevel].parent;
+        const parent = getBbgLevelDef(bbgCurrentLevel).parent;
         if (parent) {
             setBbgLevel(parent);
             input?.focus();
@@ -12205,10 +12474,9 @@ document.addEventListener('DOMContentLoaded', () => {
         } else if (e.key === 'Escape') {
             e.preventDefault();
             closeBbgMenu();
-        } else if (e.key === 'Backspace' && input.value === '' && BBG_LEVELS[bbgCurrentLevel].parent) {
-            // Backspace na pustym pasku cofa poziom wyżej (jak w terminalu)
+        } else if (e.key === 'Backspace' && input.value === '' && getBbgLevelDef(bbgCurrentLevel).parent) {
             e.preventDefault();
-            setBbgLevel(BBG_LEVELS[bbgCurrentLevel].parent!);
+            setBbgLevel(getBbgLevelDef(bbgCurrentLevel).parent!);
         } else if (e.key === 'ArrowDown' && rows.length > 0) {
             e.preventDefault();
             bbgSelectedIndex = (bbgSelectedIndex + 1) % rows.length;
@@ -12630,3 +12898,981 @@ function renderKpicTab() {
     });
 }
 
+function loadAndRenderNecoTab() {
+    return
+}
+
+// ==========================================
+// --- MODUŁ WEI (WORLD EQUITY INDICES) + IMAP ---
+// ==========================================
+
+type WeiPeriodKey = '1M' | '3M' | 'YTD' | '1Y';
+type WeiCurrencyKey = 'USD' | 'EUR' | 'PLN';
+
+const weiState = {
+    view: 'wei' as 'wei' | 'imap',
+    loading: false,
+    period: '3M' as WeiPeriodKey,
+    targetCurrency: 'USD' as WeiCurrencyKey,
+    showMovers: true,
+    showVolatility: true,
+    overviewData: null as any,
+
+    // Stan widoku IMAP (Intraday Market Map)
+    imapLoading: false,
+    imapIndexId: null as string | null,
+    imapData: null as any,
+    imapLayout: 'both' as 'both' | 'table' | 'pie',
+    imapSector: null as string | null,
+    imapIndustry: null as string | null
+};
+
+function escapeWeiHtml(str: string): string {
+    return String(str || '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;');
+}
+
+function getWeiCSS(): string {
+    return `
+    <style>
+        .wei-shell {
+            background: var(--bg-secondary, #0b0e14);
+            border: 1px solid var(--border-color, #2a2e39);
+            border-radius: 6px;
+            overflow: hidden;
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, monospace;
+        }
+        .wei-banner {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            padding: 7px 12px;
+            background: linear-gradient(90deg, #7f1d1d 0%, #991b1b 100%);
+            color: #fff;
+            font-size: 13px;
+            font-weight: 700;
+            letter-spacing: 0.3px;
+        }
+        .wei-toolbar {
+            display: flex;
+            align-items: center;
+            gap: 10px;
+            flex-wrap: wrap;
+            padding: 7px 12px;
+            background: rgba(150, 150, 150, 0.06);
+            border-bottom: 1px solid var(--border-color, #2a2e39);
+            font-size: 12px;
+            color: var(--text-primary);
+        }
+        .wei-toolbar label {
+            display: inline-flex;
+            align-items: center;
+            gap: 5px;
+            cursor: pointer;
+            user-select: none;
+        }
+        .wei-select {
+            background: #d97706;
+            color: #111;
+            font-weight: 700;
+            border: none;
+            border-radius: 3px;
+            padding: 3px 7px;
+            font-size: 11.5px;
+            cursor: pointer;
+            outline: none;
+        }
+        .wei-table {
+            width: 100%;
+            border-collapse: collapse;
+            font-size: 12px;
+            font-variant-numeric: tabular-nums;
+        }
+        .wei-table th {
+            padding: 6px 8px;
+            text-align: right;
+            font-weight: 600;
+            color: var(--text-secondary);
+            background: rgba(150, 150, 150, 0.08);
+            border-bottom: 1px solid var(--border-color);
+            white-space: nowrap;
+        }
+        .wei-table th.left { text-align: left; }
+        .wei-region-row td {
+            padding: 6px 10px;
+            font-weight: 700;
+            color: var(--text-primary);
+            background: rgba(150, 150, 150, 0.05);
+            border-top: 1px solid var(--border-color);
+            border-bottom: 1px solid rgba(150, 150, 150, 0.12);
+        }
+        .wei-row {
+            border-bottom: 1px solid rgba(150, 150, 150, 0.08);
+            cursor: pointer;
+            transition: background-color 0.1s;
+        }
+        .wei-row:hover {
+            background: rgba(255, 179, 0, 0.10);
+        }
+        .wei-row td {
+            padding: 5px 8px;
+            text-align: right;
+            white-space: nowrap;
+            vertical-align: middle;
+        }
+        .wei-row td.left { text-align: left; }
+        .wei-idx-name { color: #FFB300; font-weight: 600; }
+        .wei-pos { color: #3CD859; font-weight: 600; }
+        .wei-neg { color: #FF5252; font-weight: 600; }
+        .wei-dim { color: var(--text-secondary); }
+        .wei-bar-wrap {
+            display: inline-flex;
+            align-items: center;
+            width: 66px;
+            height: 11px;
+            position: relative;
+        }
+        .wei-bar-half {
+            width: 50%;
+            height: 100%;
+            display: flex;
+            align-items: center;
+        }
+        .wei-bar-half.neg { justify-content: flex-end; border-right: 1px solid rgba(150,150,150,0.35); }
+        .wei-bar-half.pos { justify-content: flex-start; }
+        .wei-bar-fill.pos { height: 9px; background: #22c55e; }
+        .wei-bar-fill.neg { height: 9px; background: #ef4444; }
+        .imap-tooltip {
+            position: fixed;
+            pointer-events: none;
+            z-index: 10001;
+            background: #dbeafe;
+            color: #0f172a;
+            border: 1px solid #60a5fa;
+            border-radius: 4px;
+            padding: 7px 10px;
+            font-size: 11.5px;
+            line-height: 1.4;
+            box-shadow: 0 6px 18px rgba(0, 0, 0, 0.45);
+            display: none;
+        }
+        .imap-arc {
+            cursor: pointer;
+            transition: opacity 0.12s;
+        }
+        .imap-arc:hover {
+            opacity: 0.85;
+            stroke: #fff;
+            stroke-width: 1.5;
+        }
+        .imap-bc-link {
+            color: #60a5fa;
+            cursor: pointer;
+            text-decoration: none;
+        }
+        .imap-bc-link:hover {
+            text-decoration: underline;
+        }
+    </style>
+    `;
+}
+
+function build2DaySparklineSvg(spark: any, pctChg: number | null, width = 76, height = 22): string {
+    const prev: number[] = Array.isArray(spark?.prevDay) ? spark.prevDay : [];
+    const curr: number[] = Array.isArray(spark?.currDay) ? spark.currDay : [];
+    const all = [...prev, ...curr];
+    if (all.length < 2) return `<svg width="${width}" height="${height}"></svg>`;
+
+    const min = Math.min(...all);
+    const max = Math.max(...all);
+    const span = max - min || 1;
+    const pad = 2;
+
+    const toY = (v: number) => pad + (height - pad * 2) * (1 - (v - min) / span);
+    const totalPts = all.length;
+    const toX = (idx: number) => (idx / Math.max(1, totalPts - 1)) * width;
+
+    const prevPath = prev.length >= 2
+        ? prev.map((v, i) => `${i === 0 ? 'M' : 'L'}${toX(i).toFixed(1)},${toY(v).toFixed(1)}`).join(' ')
+        : '';
+
+    const currStartIdx = Math.max(0, prev.length - 1);
+    const currPts = prev.length > 0 && curr.length > 0 ? [prev[prev.length - 1], ...curr] : curr;
+    const currPath = currPts.length >= 2
+        ? currPts.map((v, i) => `${i === 0 ? 'M' : 'L'}${toX(currStartIdx + i).toFixed(1)},${toY(v).toFixed(1)}`).join(' ')
+        : '';
+
+    const splitX = prev.length > 0 && curr.length > 0 ? toX(prev.length - 1).toFixed(1) : null;
+    const currColor = (pctChg ?? 0) >= 0 ? '#3CD859' : '#FF5252';
+
+    return `
+        <svg width="${width}" height="${height}" viewBox="0 0 ${width} ${height}" style="display: block;">
+            ${splitX ? `<line x1="${splitX}" y1="0" x2="${splitX}" y2="${height}" stroke="rgba(150,150,150,0.35)" stroke-width="1" stroke-dasharray="2,2" />` : ''}
+            ${prevPath ? `<path d="${prevPath}" fill="none" stroke="#9ca3af" stroke-width="1.2" />` : ''}
+            ${currPath ? `<path d="${currPath}" fill="none" stroke="${currColor}" stroke-width="1.35" />` : ''}
+        </svg>`;
+}
+
+function buildDivergingBarHtml(pct: number | null, maxAbs = 2.5): string {
+    if (pct == null || !Number.isFinite(pct)) return '<div class="wei-bar-wrap"></div>';
+    const ratio = Math.min(1, Math.abs(pct) / maxAbs) * 100;
+    const isPos = pct >= 0;
+    return `
+        <div class="wei-bar-wrap">
+            <div class="wei-bar-half neg">${!isPos ? `<div class="wei-bar-fill neg" style="width:${ratio.toFixed(0)}%;"></div>` : ''}</div>
+            <div class="wei-bar-half pos">${isPos ? `<div class="wei-bar-fill pos" style="width:${ratio.toFixed(0)}%;"></div>` : ''}</div>
+        </div>`;
+}
+
+function getImapHeatColor(pct: number): string {
+    if (pct >= 2.0) return '#15803d';
+    if (pct >= 0.75) return '#166534';
+    if (pct > 0.05) return '#14532d';
+    if (pct >= -0.05) return '#374151';
+    if (pct > -0.75) return '#7f1d1d';
+    if (pct > -2.0) return '#991b1b';
+    return '#b91c1c';
+}
+
+function polarToCartesian(cx: number, cy: number, r: number, angleDeg: number) {
+    const rad = ((angleDeg - 90) * Math.PI) / 180;
+    return { x: cx + r * Math.cos(rad), y: cy + r * Math.sin(rad) };
+}
+
+function describeRingArc(cx: number, cy: number, rInner: number, rOuter: number, startAngle: number, endAngle: number): string {
+    // Zabezpieczenie dla pełnego koła 360°
+    const safeEnd = endAngle - startAngle >= 359.9 ? startAngle + 359.85 : endAngle;
+    const largeArc = safeEnd - startAngle > 180 ? 1 : 0;
+
+    const p1 = polarToCartesian(cx, cy, rOuter, startAngle);
+    const p2 = polarToCartesian(cx, cy, rOuter, safeEnd);
+    const p3 = polarToCartesian(cx, cy, rInner, safeEnd);
+    const p4 = polarToCartesian(cx, cy, rInner, startAngle);
+
+    return [
+        `M ${p1.x.toFixed(2)} ${p1.y.toFixed(2)}`,
+        `A ${rOuter} ${rOuter} 0 ${largeArc} 1 ${p2.x.toFixed(2)} ${p2.y.toFixed(2)}`,
+        `L ${p3.x.toFixed(2)} ${p3.y.toFixed(2)}`,
+        `A ${rInner} ${rInner} 0 ${largeArc} 0 ${p4.x.toFixed(2)} ${p4.y.toFixed(2)}`,
+        'Z'
+    ].join(' ');
+}
+
+function buildImapSunburstSvg(imap: any): string {
+    const size = 470;
+    const cx = size / 2;
+    const cy = size / 2;
+    const rCenter = 64;
+    const rInnerOut = 148;
+    const rOuterOut = 205;
+
+    const sectors: any[] = imap.sectors || [];
+    const activeSector = weiState.imapSector
+        ? sectors.find((s: any) => s.name === weiState.imapSector) || null
+        : null;
+    const activeIndustry = activeSector && weiState.imapIndustry
+        ? (activeSector.industries || []).find((ind: any) => ind.name === weiState.imapIndustry) || null
+        : null;
+
+    let centerTitle = `${imap.index.name} by GICS`;
+    let centerRet = imap.totalReturnPct ?? 0;
+
+    // Przygotowanie poziomów pierścieni (innerRing = poziom bieżący, outerRing = podpoziom)
+    type RingSlice = {
+        name: string;
+        returnPct: number;
+        weightPct: number;
+        count: number;
+        drillType: 'sector' | 'industry' | 'stock';
+        drillValue: string;
+        children?: RingSlice[];
+    };
+
+    let primarySlices: RingSlice[] = [];
+
+    if (!activeSector) {
+        primarySlices = sectors.map((s: any) => ({
+            name: s.name,
+            returnPct: s.returnPct,
+            weightPct: s.weightPct,
+            count: s.count,
+            drillType: 'sector',
+            drillValue: s.name,
+            children: (s.industries || []).map((ind: any) => ({
+                name: ind.name,
+                returnPct: ind.returnPct,
+                weightPct: ind.weightPct,
+                count: ind.count,
+                drillType: 'industry',
+                drillValue: `${s.name}|||${ind.name}`
+            }))
+        }));
+    } else if (!activeIndustry) {
+        centerTitle = activeSector.name;
+        centerRet = activeSector.returnPct;
+        const secCap = activeSector.marketCap || 1;
+        primarySlices = (activeSector.industries || []).map((ind: any) => ({
+            name: ind.name,
+            returnPct: ind.returnPct,
+            weightPct: (ind.marketCap / secCap) * 100,
+            count: ind.count,
+            drillType: 'industry',
+            drillValue: `${activeSector.name}|||${ind.name}`,
+            children: (ind.stocks || []).map((st: any) => ({
+                name: `${st.ticker} · ${st.name}`,
+                returnPct: st.changePct,
+                weightPct: (st.marketCap / secCap) * 100,
+                count: 1,
+                drillType: 'stock',
+                drillValue: st.yahooTicker
+            }))
+        }));
+    } else {
+        centerTitle = activeIndustry.name;
+        centerRet = activeIndustry.returnPct;
+        const indCap = activeIndustry.marketCap || 1;
+        primarySlices = (activeIndustry.stocks || []).map((st: any) => ({
+            name: `${st.ticker} · ${st.name}`,
+            returnPct: st.changePct,
+            weightPct: (st.marketCap / indCap) * 100,
+            count: 1,
+            drillType: 'stock',
+            drillValue: st.yahooTicker
+        }));
+    }
+
+    const totalWeight = primarySlices.reduce((a, s) => a + Math.max(s.weightPct, 0.1), 0) || 1;
+    let curAngle = 0;
+    const paths: string[] = [];
+    const labels: string[] = [];
+
+    for (const slice of primarySlices) {
+        const sweep = (Math.max(slice.weightPct, 0.1) / totalWeight) * 360;
+        const startA = curAngle;
+        const endA = curAngle + sweep;
+        curAngle = endA;
+
+        const hasOuter = Array.isArray(slice.children) && slice.children.length > 0;
+        const rOutForPrimary = hasOuter ? rInnerOut : rOuterOut;
+        const dPath = describeRingArc(cx, cy, rCenter + 2, rOutForPrimary, startA, endA);
+
+        paths.push(`
+            <path class="imap-arc"
+                d="${dPath}"
+                fill="${getImapHeatColor(slice.returnPct)}"
+                stroke="#0b0e14" stroke-width="1"
+                data-drill-type="${slice.drillType}"
+                data-drill-val="${escapeWeiHtml(slice.drillValue)}"
+                data-tip-name="${escapeWeiHtml(slice.name)}"
+                data-tip-ret="${slice.returnPct.toFixed(2)}"
+                data-tip-wt="${slice.weightPct.toFixed(2)}"
+                data-tip-cnt="${slice.count}" />
+        `);
+
+        // Zewnętrzny pierścień (branże lub spółki)
+        if (hasOuter && slice.children) {
+            const subTotal = slice.children.reduce((a, c) => a + Math.max(c.weightPct, 0.05), 0) || 1;
+            let subAngle = startA;
+            for (const sub of slice.children) {
+                const subSweep = (Math.max(sub.weightPct, 0.05) / subTotal) * sweep;
+                const subEnd = subAngle + subSweep;
+                const subPath = describeRingArc(cx, cy, rInnerOut + 2, rOuterOut, subAngle, subEnd);
+                paths.push(`
+                    <path class="imap-arc"
+                        d="${subPath}"
+                        fill="${getImapHeatColor(sub.returnPct)}"
+                        stroke="#0b0e14" stroke-width="0.9"
+                        data-drill-type="${sub.drillType}"
+                        data-drill-val="${escapeWeiHtml(sub.drillValue)}"
+                        data-tip-name="${escapeWeiHtml(sub.name)}"
+                        data-tip-ret="${sub.returnPct.toFixed(2)}"
+                        data-tip-wt="${sub.weightPct.toFixed(2)}"
+                        data-tip-cnt="${sub.count}" />
+                `);
+                subAngle = subEnd;
+            }
+        }
+
+        // Etykieta zewnętrzna dla większych wycinków (>= 18°)
+        if (sweep >= 18) {
+            const midA = (startA + endA) / 2;
+            const pos = polarToCartesian(cx, cy, rOuterOut + 14, midA);
+            const anchor = pos.x >= cx ? 'start' : 'end';
+            const shortName = slice.name.length > 20 ? slice.name.slice(0, 19) + '…' : slice.name;
+            const retStr = `${slice.returnPct >= 0 ? '+' : ''}${slice.returnPct.toFixed(2)}%`;
+            labels.push(`
+                <text x="${pos.x.toFixed(1)}" y="${pos.y.toFixed(1)}" text-anchor="${anchor}" fill="#e2e8f0" font-size="10" style="pointer-events:none;">
+                    <tspan x="${pos.x.toFixed(1)}" dy="0">${escapeWeiHtml(shortName)}</tspan>
+                    <tspan x="${pos.x.toFixed(1)}" dy="11" fill="${slice.returnPct >= 0 ? '#3CD859' : '#FF5252'}" font-weight="700">${retStr}</tspan>
+                </text>
+            `);
+        }
+    }
+
+    const centerRetStr = `${centerRet >= 0 ? '+' : ''}${centerRet.toFixed(2)}%`;
+    const shortCenter = centerTitle.length > 18 ? centerTitle.slice(0, 17) + '…' : centerTitle;
+
+    return `
+        <svg viewBox="-65 -20 ${size + 130} ${size + 40}" style="width: 100%; max-width: 560px; height: auto; display: block; margin: 0 auto;">
+            ${paths.join('')}
+            <circle cx="${cx}" cy="${cy}" r="${rCenter}" fill="${getImapHeatColor(centerRet)}" stroke="#1e293b" stroke-width="1.5"
+                class="imap-center-back" style="cursor: pointer;" />
+            <text x="${cx}" y="${cy - 4}" text-anchor="middle" fill="#f8fafc" font-size="10.5" font-weight="700" style="pointer-events:none;">
+                ${escapeWeiHtml(shortCenter)}
+            </text>
+            <text x="${cx}" y="${cy + 12}" text-anchor="middle" fill="#e2e8f0" font-size="11" font-weight="700" style="pointer-events:none;">
+                ${centerRetStr}
+            </text>
+            ${labels.join('')}
+        </svg>`;
+}
+
+async function loadAndRenderWeiTab(forceRefresh = false) {
+    if (weiState.view === 'imap' && weiState.imapIndexId) {
+        await loadWeiImap(weiState.imapIndexId, forceRefresh);
+        return;
+    }
+
+    if (!forceRefresh && weiState.overviewData &&
+        weiState.overviewData.period === weiState.period &&
+        weiState.overviewData.targetCurrency === weiState.targetCurrency) {
+        renderWeiTab();
+        return;
+    }
+
+    weiState.loading = true;
+    renderWeiTab();
+
+    try {
+        const api = (window as any).electronAPI;
+        const res = api?.getWeiOverview
+            ? await api.getWeiOverview({
+                  period: weiState.period,
+                  targetCurrency: weiState.targetCurrency,
+                  forceRefresh
+              })
+            : null;
+        weiState.overviewData = res;
+    } catch (err) {
+        console.error('Błąd ładowania WEI:', err);
+    } finally {
+        weiState.loading = false;
+        if (currentMainTab === 'wei') renderWeiTab();
+    }
+}
+
+async function loadWeiImap(indexId: string, forceRefresh = false) {
+    weiState.view = 'imap';
+    weiState.imapIndexId = indexId;
+
+    const yahooSym = WEI_INDEX_YAHOO_MAP[indexId];
+    if (yahooSym) {
+        currentLoadedTicker = yahooSym;
+        pendingSecTicker = yahooSym;
+    }
+
+    if (!forceRefresh && weiState.imapData?.index?.id === indexId) {
+        renderWeiTab();
+        return;
+    }
+
+    weiState.imapSector = null;
+    weiState.imapIndustry = null;
+    weiState.imapLoading = true;
+    renderWeiTab();
+
+    try {
+        const api = (window as any).electronAPI;
+        const res = api?.getWeiImap
+            ? await api.getWeiImap({ indexId, forceRefresh })
+            : null;
+        weiState.imapData = res;
+    } catch (err) {
+        console.error('Błąd ładowania IMAP:', err);
+        weiState.imapData = null;
+    } finally {
+        weiState.imapLoading = false;
+        if (currentMainTab === 'wei') renderWeiTab();
+    }
+}
+
+function renderWeiOverviewView(container: HTMLElement) {
+    const data = weiState.overviewData;
+    const rows: any[] = data?.rows || [];
+    const regions: Array<{ num: number; name: string }> = [
+        { num: 1, name: 'Americas' },
+        { num: 2, name: 'EMEA' },
+        { num: 3, name: 'Asia/Pacific' }
+    ];
+
+    const colSpan = 6 + (weiState.showMovers ? 1 : 0) + (weiState.showVolatility ? 2 : 0) + 2;
+
+    let tbodyHtml = '';
+    if (weiState.loading) {
+        tbodyHtml = `
+            <tr>
+                <td colspan="${colSpan}" style="text-align: center; padding: 54px; color: var(--text-secondary);">
+                    <i class="fa-solid fa-circle-notch fa-spin" style="margin-right: 8px;"></i>
+                    Pobieranie światowych indeksów giełdowych (WEI)...
+                </td>
+            </tr>`;
+    } else if (rows.length === 0) {
+        tbodyHtml = `
+            <tr>
+                <td colspan="${colSpan}" style="text-align: center; padding: 48px; color: var(--text-secondary);">
+                    Brak danych indeksów. Kliknij Odśwież.
+                </td>
+            </tr>`;
+    } else {
+        const fmtPct = (v: number | null) => {
+            if (v == null || !Number.isFinite(v)) return '<span class="wei-dim">—</span>';
+            const cls = v >= 0 ? 'wei-pos' : 'wei-neg';
+            return `<span class="${cls}">${v >= 0 ? '+' : ''}${v.toFixed(2)}%</span>`;
+        };
+
+        for (const reg of regions) {
+            const regRows = rows.filter(r => r.region === reg.name);
+            if (regRows.length === 0) continue;
+
+            tbodyHtml += `
+                <tr class="wei-region-row">
+                    <td colspan="${colSpan}" class="left">${reg.num}) ${reg.name}</td>
+                </tr>`;
+
+            for (const r of regRows) {
+                const netCls = r.netChg == null ? 'wei-dim' : r.netChg >= 0 ? 'wei-pos' : 'wei-neg';
+                const netStr = r.netChg != null ? `${r.netChg >= 0 ? '+' : ''}${r.netChg.toFixed(2)}` : '—';
+                const valStr = r.value != null
+                    ? `${r.value.toFixed(2)}${r.delayed ? ' <span class="wei-dim" style="font-size:10px;">d</span>' : ''}`
+                    : '—';
+                const advDclStr = r.adv != null && r.dcl != null
+                    ? `<span style="color:#FFB300;">${r.adv}</span> / <span class="wei-dim">${r.dcl}</span>`
+                    : '<span class="wei-dim">—</span>';
+
+                tbodyHtml += `
+                    <tr class="wei-row" data-index-id="${escapeWeiHtml(r.id)}" title="Kliknij, aby otworzyć mapę sektorową IMAP dla ${escapeWeiHtml(r.name)}">
+                        <td class="left">
+                            <span class="wei-dim" style="margin-right: 6px;">${r.num})</span>
+                            <span class="wei-idx-name">${escapeWeiHtml(r.name)}</span>
+                        </td>
+                        <td style="padding: 2px 6px;">${build2DaySparklineSvg(r.sparkline, r.pctChg)}</td>
+                        <td style="font-weight: 600; color: var(--text-primary);">${valStr}</td>
+                        <td class="${netCls}">${netStr}</td>
+                        <td>
+                            <div style="display: inline-flex; align-items: center; gap: 6px; justify-content: flex-end;">
+                                ${buildDivergingBarHtml(r.pctChg)}
+                                <span style="min-width: 54px; text-align: right;">${fmtPct(r.pctChg)}</span>
+                            </div>
+                        </td>
+                        <td style="color: #FFB300;">${escapeWeiHtml(r.marketTime)}</td>
+                        ${weiState.showMovers ? `<td>${advDclStr}</td>` : ''}
+                        ${weiState.showVolatility ? `
+                            <td style="color: #FFB300;">${r.vol10d != null ? r.vol10d.toFixed(2) : '—'}</td>
+                            <td style="color: #FFB300;">${r.vol30d != null ? r.vol30d.toFixed(2) : '—'}</td>
+                        ` : ''}
+                        <td>${fmtPct(r.periodReturnLocal)}</td>
+                        <td>${fmtPct(r.periodReturnCur)}</td>
+                    </tr>`;
+            }
+        }
+    }
+
+    container.innerHTML = `
+        ${getWeiCSS()}
+        <div class="wei-shell">
+            <div class="wei-banner">
+                <span>WEI · World Equity Indices</span>
+                <button id="wei-refresh-btn" style="background: rgba(0,0,0,0.28); color: #fff; border: 1px solid rgba(255,255,255,0.25); border-radius: 4px; padding: 3px 10px; font-size: 11.5px; cursor: pointer;">
+                    <i class="fa-solid fa-rotate-right" style="margin-right: 5px;"></i>Odśwież
+                </button>
+            </div>
+
+            <div class="wei-toolbar">
+                <label>
+                    <input type="checkbox" id="wei-chk-movers" ${weiState.showMovers ? 'checked' : ''} />
+                    Movers (Adv/Dcl)
+                </label>
+                <label>
+                    <input type="checkbox" id="wei-chk-vol" ${weiState.showVolatility ? 'checked' : ''} />
+                    Volatility (10D / 30D)
+                </label>
+
+                <div style="display: inline-flex; align-items: center; gap: 6px; margin-left: 8px;">
+                    <span class="wei-dim">Okres:</span>
+                    <select id="wei-period-sel" class="wei-select">
+                        <option value="1M" ${weiState.period === '1M' ? 'selected' : ''}>%Chg 1M</option>
+                        <option value="3M" ${weiState.period === '3M' ? 'selected' : ''}>%Chg 3M</option>
+                        <option value="YTD" ${weiState.period === 'YTD' ? 'selected' : ''}>%Chg YTD</option>
+                        <option value="1Y" ${weiState.period === '1Y' ? 'selected' : ''}>%Chg 1Y</option>
+                    </select>
+                </div>
+
+                <div style="display: inline-flex; align-items: center; gap: 6px;">
+                    <span class="wei-dim">Waluta:</span>
+                    <select id="wei-cur-sel" class="wei-select">
+                        <option value="USD" ${weiState.targetCurrency === 'USD' ? 'selected' : ''}>USD</option>
+                        <option value="EUR" ${weiState.targetCurrency === 'EUR' ? 'selected' : ''}>EUR</option>
+                        <option value="PLN" ${weiState.targetCurrency === 'PLN' ? 'selected' : ''}>PLN</option>
+                    </select>
+                </div>
+
+                <span class="wei-dim" style="margin-left: auto; font-size: 11px;">
+                    Kliknij dowolny indeks, aby otworzyć mapę sektorową <strong>IMAP</strong>
+                </span>
+            </div>
+
+            <div style="overflow-x: auto;">
+                <table class="wei-table">
+                    <thead>
+                        <tr>
+                            <th class="left">Index</th>
+                            <th style="text-align: center;">2Day</th>
+                            <th>Value</th>
+                            <th>Net Chg</th>
+                            <th>%Chg</th>
+                            <th>Time</th>
+                            ${weiState.showMovers ? '<th>Adv/Dcl</th>' : ''}
+                            ${weiState.showVolatility ? '<th>10D Vol</th><th>30D Vol</th>' : ''}
+                            <th>%${weiState.period}</th>
+                            <th>%${weiState.period} (${weiState.targetCurrency})</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        ${tbodyHtml}
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    `;
+
+    document.getElementById('wei-refresh-btn')?.addEventListener('click', () => loadAndRenderWeiTab(true));
+
+    document.getElementById('wei-chk-movers')?.addEventListener('change', (e) => {
+        weiState.showMovers = (e.currentTarget as HTMLInputElement).checked;
+        renderWeiTab();
+    });
+
+    document.getElementById('wei-chk-vol')?.addEventListener('change', (e) => {
+        weiState.showVolatility = (e.currentTarget as HTMLInputElement).checked;
+        renderWeiTab();
+    });
+
+    document.getElementById('wei-period-sel')?.addEventListener('change', (e) => {
+        weiState.period = (e.currentTarget as HTMLSelectElement).value as WeiPeriodKey;
+        loadAndRenderWeiTab(false);
+    });
+
+    document.getElementById('wei-cur-sel')?.addEventListener('change', (e) => {
+        weiState.targetCurrency = (e.currentTarget as HTMLSelectElement).value as WeiCurrencyKey;
+        loadAndRenderWeiTab(false);
+    });
+
+    container.querySelectorAll('.wei-row').forEach(row => {
+        row.addEventListener('click', (e) => {
+            const idxId = (e.currentTarget as HTMLElement).dataset.indexId;
+            if (idxId) loadWeiImap(idxId, false);
+        });
+    });
+}
+
+function renderWeiImapView(container: HTMLElement) {
+    if (weiState.imapLoading) {
+        container.innerHTML = `
+            ${getWeiCSS()}
+            <div class="wei-shell" style="padding: 60px 20px; text-align: center; color: var(--text-secondary);">
+                <i class="fa-solid fa-circle-notch fa-spin" style="margin-right: 8px;"></i>
+                Ładowanie mapy sektorowej IMAP (GICS)...
+            </div>`;
+        return;
+    }
+
+    const imap = weiState.imapData;
+    if (!imap) {
+        container.innerHTML = `
+            ${getWeiCSS()}
+            <div class="wei-shell" style="padding: 40px 20px; text-align: center; color: var(--text-secondary);">
+                Nie udało się pobrać danych IMAP.
+                <div style="margin-top: 12px;">
+                    <button id="imap-back-wei" class="toggle-btn">← Wróć do WEI</button>
+                </div>
+            </div>`;
+        document.getElementById('imap-back-wei')?.addEventListener('click', () => {
+            weiState.view = 'wei';
+            renderWeiTab();
+        });
+        return;
+    }
+
+    const idx = imap.index;
+    const sectors: any[] = imap.sectors || [];
+    const activeSector = weiState.imapSector
+        ? sectors.find((s: any) => s.name === weiState.imapSector) || null
+        : null;
+    const activeIndustry = activeSector && weiState.imapIndustry
+        ? (activeSector.industries || []).find((i: any) => i.name === weiState.imapIndustry) || null
+        : null;
+
+    const netCls = (idx.netChg ?? 0) >= 0 ? 'wei-pos' : 'wei-neg';
+    const netArrow = (idx.netChg ?? 0) >= 0 ? '↑' : '↓';
+
+    // Lista po prawej stronie (All Securities + aktualny poziom)
+    let listTitleCount = imap.totalCount;
+    let summaryRet = imap.totalReturnPct ?? 0;
+    let rightRows: { num: number; name: string; ret: number; drillType: string; drillVal: string; hasArrow: boolean; extra?: string }[] = [];
+
+    if (!activeSector) {
+        rightRows = sectors.map((s: any, i: number) => ({
+            num: i + 2,
+            name: s.name,
+            ret: s.returnPct,
+            drillType: 'sector',
+            drillVal: s.name,
+            hasArrow: true,
+            extra: `${s.count}`
+        }));
+    } else if (!activeIndustry) {
+        listTitleCount = activeSector.count;
+        summaryRet = activeSector.returnPct;
+        rightRows = (activeSector.industries || []).map((ind: any, i: number) => ({
+            num: i + 2,
+            name: ind.name,
+            ret: ind.returnPct,
+            drillType: 'industry',
+            drillVal: `${activeSector.name}|||${ind.name}`,
+            hasArrow: true,
+            extra: `${ind.count}`
+        }));
+    } else {
+        listTitleCount = activeIndustry.count;
+        summaryRet = activeIndustry.returnPct;
+        rightRows = (activeIndustry.stocks || []).map((st: any, i: number) => ({
+            num: i + 2,
+            name: `${st.ticker} · ${st.name}`,
+            ret: st.changePct,
+            drillType: 'stock',
+            drillVal: st.yahooTicker,
+            hasArrow: false,
+            extra: st.price != null ? st.price.toFixed(2) : ''
+        }));
+    }
+
+    const fmtRet = (v: number) => `<span class="${v >= 0 ? 'wei-pos' : 'wei-neg'}">${v >= 0 ? '+' : ''}${v.toFixed(2)}%</span>`;
+
+    const rightTableHtml = `
+        <div style="overflow-x: auto;">
+            <table class="wei-table">
+                <thead>
+                    <tr>
+                        <th class="left">Name</th>
+                        <th>Return</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    <tr class="wei-row" data-drill-type="root" data-drill-val="">
+                        <td class="left"><span class="wei-dim">1)</span> <span class="wei-idx-name">All Securities</span></td>
+                        <td>
+                            <div style="display: inline-flex; align-items: center; gap: 6px; justify-content: flex-end;">
+                                ${buildDivergingBarHtml(summaryRet, 3)}
+                                <span style="min-width: 54px; text-align: right;">${fmtRet(summaryRet)}</span>
+                            </div>
+                        </td>
+                    </tr>
+                    ${rightRows.map(r => `
+                        <tr class="wei-row imap-table-row" data-drill-type="${r.drillType}" data-drill-val="${escapeWeiHtml(r.drillVal)}">
+                            <td class="left" style="max-width: 240px; overflow: hidden; text-overflow: ellipsis;">
+                                <span class="wei-dim">${r.num})</span>
+                                ${r.hasArrow ? '<span class="wei-dim" style="margin: 0 3px;">&gt;</span>' : ''}
+                                <span class="wei-idx-name">${escapeWeiHtml(r.name)}</span>
+                            </td>
+                            <td>
+                                <div style="display: inline-flex; align-items: center; gap: 6px; justify-content: flex-end;">
+                                    ${buildDivergingBarHtml(r.ret, 3)}
+                                    <span style="min-width: 54px; text-align: right;">${fmtRet(r.ret)}</span>
+                                </div>
+                            </td>
+                        </tr>
+                    `).join('')}
+                </tbody>
+            </table>
+        </div>`;
+
+    const pieHtml = sectors.length > 0
+        ? buildImapSunburstSvg(imap)
+        : `<div style="padding: 48px 20px; text-align: center; color: var(--text-secondary);">Brak składników GICS ze skanera dla indeksu ${escapeWeiHtml(idx.name)}.</div>`;
+
+    const gridCols = weiState.imapLayout === 'both' ? 'minmax(320px, 1.25fr) minmax(260px, 0.9fr)' : '1fr';
+
+    container.innerHTML = `
+        ${getWeiCSS()}
+        <div class="wei-shell">
+            <!-- Górny pasek notowań indeksu (styl Bloomberg IMAP) -->
+            <div style="padding: 10px 14px; display: flex; flex-direction: column; gap: 5px; border-bottom: 1px solid var(--border-color);">
+                <div style="display: flex; align-items: center; gap: 14px; flex-wrap: wrap;">
+                    <strong style="font-size: 16px; color: var(--text-primary);">${escapeWeiHtml(idx.name)}</strong>
+                    <span class="${netCls}" style="font-size: 16px;">
+                        ${netArrow} ${idx.value != null ? idx.value.toFixed(2) : '—'}
+                    </span>
+                    <span class="${netCls}" style="font-size: 14px;">
+                        ${idx.netChg != null ? `${idx.netChg >= 0 ? '+' : ''}${idx.netChg.toFixed(2)}` : ''}
+                        ${idx.pctChg != null ? `(${idx.pctChg >= 0 ? '+' : ''}${idx.pctChg.toFixed(2)}%)` : ''}
+                    </span>
+                    ${build2DaySparklineSvg(idx.sparkline, idx.pctChg, 92, 22)}
+                    <div style="margin-left: auto; display: flex; gap: 6px;">
+                        <button id="imap-back-wei" class="toggle-btn" style="font-size: 11.5px; padding: 4px 10px;">← WEI</button>
+                        <button id="imap-refresh-btn" class="toggle-btn" style="font-size: 11.5px; padding: 4px 10px;">
+                            <i class="fa-solid fa-rotate-right"></i>
+                        </button>
+                    </div>
+                </div>
+                <div style="font-size: 12px; color: var(--text-secondary); display: flex; gap: 14px; flex-wrap: wrap;">
+                    <span>At <strong style="color:#FFB300;">${escapeWeiHtml(idx.marketTime)}</strong></span>
+                    <span>O <strong style="color:var(--text-primary);">${idx.open != null ? idx.open.toFixed(2) : '—'}</strong></span>
+                    <span>H <strong style="color:var(--text-primary);">${idx.high != null ? idx.high.toFixed(2) : '—'}</strong></span>
+                    <span>L <strong style="color:var(--text-primary);">${idx.low != null ? idx.low.toFixed(2) : '—'}</strong></span>
+                    <span>Prev <strong style="color:var(--text-primary);">${idx.prevClose != null ? idx.prevClose.toFixed(2) : '—'}</strong></span>
+                    <span style="margin-left: auto;"><strong>${listTitleCount}</strong> Securities</span>
+                </div>
+            </div>
+
+            <div class="wei-banner">
+                <span>IMAP · Intraday Market Map (${escapeWeiHtml(idx.name)})</span>
+                <span style="font-size: 11.5px; font-weight: 500; opacity: 0.9;">Intraday Return by GICS Sector</span>
+            </div>
+
+            <!-- Breadcrumb + zakładki widoku -->
+            <div class="wei-toolbar" style="justify-content: space-between;">
+                <div style="display: flex; align-items: center; gap: 6px; font-size: 12px;">
+                    <span class="imap-bc-link" data-bc="wei">WEI</span>
+                    <span class="wei-dim">&gt;</span>
+                    <span class="imap-bc-link" data-bc="gics">${escapeWeiHtml(idx.name)} &gt; GICS</span>
+                    ${activeSector ? `
+                        <span class="wei-dim">&gt;</span>
+                        <span class="imap-bc-link" data-bc="sector">${escapeWeiHtml(activeSector.name)}</span>
+                    ` : ''}
+                    ${activeIndustry ? `
+                        <span class="wei-dim">&gt;</span>
+                        <strong style="color: #FFB300;">${escapeWeiHtml(activeIndustry.name)}</strong>
+                    ` : ''}
+                </div>
+
+                <div style="display: flex; gap: 4px;">
+                    <button class="toggle-btn imap-layout-btn ${weiState.imapLayout === 'both' ? 'active' : ''}" data-layout="both" style="font-size: 11px; padding: 3px 9px;">Pie Chart &amp; Table</button>
+                    <button class="toggle-btn imap-layout-btn ${weiState.imapLayout === 'table' ? 'active' : ''}" data-layout="table" style="font-size: 11px; padding: 3px 9px;">Table</button>
+                    <button class="toggle-btn imap-layout-btn ${weiState.imapLayout === 'pie' ? 'active' : ''}" data-layout="pie" style="font-size: 11px; padding: 3px 9px;">Pie Chart</button>
+                </div>
+            </div>
+
+            <!-- Główna siatka IMAP -->
+            <div style="display: grid; grid-template-columns: ${gridCols}; gap: 12px; padding: 14px; align-items: start;">
+                ${weiState.imapLayout !== 'table' ? `<div style="position: relative;">${pieHtml}</div>` : ''}
+                ${weiState.imapLayout !== 'pie' ? `<div style="border-left: ${weiState.imapLayout === 'both' ? '1px solid var(--border-color)' : 'none'}; padding-left: ${weiState.imapLayout === 'both' ? '10px' : '0'};">${rightTableHtml}</div>` : ''}
+            </div>
+        </div>
+        <div id="imap-hover-tooltip" class="imap-tooltip"></div>
+    `;
+
+    const handleDrill = (type: string, val: string) => {
+        if (type === 'root') {
+            weiState.imapSector = null;
+            weiState.imapIndustry = null;
+            renderWeiTab();
+        } else if (type === 'sector') {
+            weiState.imapSector = val;
+            weiState.imapIndustry = null;
+            renderWeiTab();
+        } else if (type === 'industry') {
+            const [sec, ind] = val.split('|||');
+            weiState.imapSector = sec;
+            weiState.imapIndustry = ind;
+            renderWeiTab();
+        } else if (type === 'stock' && val) {
+            openScreenerTicker(val, 'overview');
+        }
+    };
+
+    document.getElementById('imap-back-wei')?.addEventListener('click', () => {
+        weiState.view = 'wei';
+        renderWeiTab();
+    });
+
+    document.getElementById('imap-refresh-btn')?.addEventListener('click', () => {
+        if (weiState.imapIndexId) loadWeiImap(weiState.imapIndexId, true);
+    });
+
+    container.querySelectorAll('.imap-layout-btn').forEach(btn => {
+        btn.addEventListener('click', (e) => {
+            weiState.imapLayout = (e.currentTarget as HTMLElement).dataset.layout as any;
+            renderWeiTab();
+        });
+    });
+
+    container.querySelectorAll('.imap-bc-link').forEach(el => {
+        el.addEventListener('click', (e) => {
+            const bc = (e.currentTarget as HTMLElement).dataset.bc;
+            if (bc === 'wei') weiState.view = 'wei';
+            else if (bc === 'gics') { weiState.imapSector = null; weiState.imapIndustry = null; }
+            else if (bc === 'sector') { weiState.imapIndustry = null; }
+            renderWeiTab();
+        });
+    });
+
+    // Kliknięcie środka koła cofa o 1 poziom
+    container.querySelector('.imap-center-back')?.addEventListener('click', () => {
+        if (weiState.imapIndustry) weiState.imapIndustry = null;
+        else if (weiState.imapSector) weiState.imapSector = null;
+        else weiState.view = 'wei';
+        renderWeiTab();
+    });
+
+    container.querySelectorAll('.imap-table-row').forEach(row => {
+        row.addEventListener('click', (e) => {
+            const el = e.currentTarget as HTMLElement;
+            handleDrill(el.dataset.drillType || '', el.dataset.drillVal || '');
+        });
+    });
+
+    const tooltip = document.getElementById('imap-hover-tooltip');
+    container.querySelectorAll('.imap-arc').forEach(arc => {
+        arc.addEventListener('click', (e) => {
+            const el = e.currentTarget as HTMLElement;
+            handleDrill(el.dataset.drillType || '', el.dataset.drillVal || '');
+        });
+
+        arc.addEventListener('mousemove', (e) => {
+            if (!tooltip) return;
+            const me = e as MouseEvent;
+            const el = e.currentTarget as HTMLElement;
+            const name = el.dataset.tipName || '';
+            const ret = Number(el.dataset.tipRet || 0);
+            const wt = el.dataset.tipWt || '0';
+            const cnt = el.dataset.tipCnt || '0';
+            tooltip.style.display = 'block';
+            tooltip.style.left = `${me.clientX + 14}px`;
+            tooltip.style.top = `${me.clientY + 14}px`;
+            tooltip.innerHTML = `
+                <strong>${escapeWeiHtml(name)}</strong><br/>
+                Total Return: <strong style="color:${ret >= 0 ? '#15803d' : '#b91c1c'};">${ret >= 0 ? '+' : ''}${ret.toFixed(2)}%</strong><br/>
+                Weight (%): ${wt}%<br/>
+                Count: ${cnt}<br/>
+                <span style="opacity:0.75; font-size:10.5px;">Click to drill down.</span>
+            `;
+        });
+
+        arc.addEventListener('mouseleave', () => {
+            if (tooltip) tooltip.style.display = 'none';
+        });
+    });
+}
+
+function renderWeiTab() {
+    const container = document.getElementById('wei-container');
+    if (!container) return;
+    if (weiState.view === 'imap') {
+        renderWeiImapView(container);
+    } else {
+        renderWeiOverviewView(container);
+    }
+}

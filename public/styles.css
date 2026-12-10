@@ -959,24 +959,38 @@ body {
     gap: 16px;
 }
 
+
+
 .bbg-category-title {
     color: #ffffff;
     font-size: 13.5px;
     font-weight: 700;
     margin-bottom: 5px;
-    padding-left: 28px;
+    padding: 3px 8px 3px 28px;
+    border-radius: 4px;
     letter-spacing: 0.2px;
     display: flex;
     align-items: center;
     gap: 6px;
+    user-select: none;
 }
 
-.bbg-category-title::after {
+.bbg-category-title.is-clickable {
+    cursor: pointer;
+    transition: background 0.12s, color 0.12s;
+}
+
+.bbg-category-title.is-clickable::after {
     content: ">";
-    color: #6b7280;
-    font-weight: 400;
+    color: #ffffff;
+    font-weight: 600;
     font-size: 12px;
 }
+
+.bbg-category-title.is-clickable:hover {
+    background: rgba(255, 255, 255, 0.08);
+}
+
 
 .bbg-menu-item {
     display: grid;

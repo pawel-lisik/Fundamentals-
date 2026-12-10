@@ -68,6 +68,10 @@ contextBridge.exposeInMainWorld('electronAPI', {
     getTickerCorporateActions: (params: { ticker: string; companyName?: string; forceRefresh?: boolean }) =>
         ipcRenderer.invoke('get-ticker-corporate-actions', params),
     getKpicData: (params: any) => ipcRenderer.invoke('get-kpic-data', params),
+getWeiOverview: (params?: { period?: string; targetCurrency?: string; forceRefresh?: boolean }) =>
+    ipcRenderer.invoke('get-wei-overview', params),
+getWeiImap: (params: { indexId: string; forceRefresh?: boolean }) =>
+    ipcRenderer.invoke('get-wei-imap', params),
 
 
 });
