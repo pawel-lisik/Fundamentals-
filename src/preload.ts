@@ -72,6 +72,8 @@ getWeiOverview: (params?: { period?: string; targetCurrency?: string; forceRefre
     ipcRenderer.invoke('get-wei-overview', params),
 getWeiImap: (params: { indexId: string; forceRefresh?: boolean }) =>
     ipcRenderer.invoke('get-wei-imap', params),
+getCompanyRisks: (params: { ticker: string; formType?: '10-K' | '10-Q'; forceRefresh?: boolean }) =>
+    ipcRenderer.invoke('get-company-risks', params),
 
 
 });

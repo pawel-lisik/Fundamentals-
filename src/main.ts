@@ -24,6 +24,12 @@ import {
     SplcNodeRaw
 } from './fallbackScraper';
 
+import { registerRiskHandlers } from './riskAnalyzer';
+
+// w sekcji rejestracji handlerów:
+registerRiskHandlers({
+    resolveSecCik: (tk: string) => resolveSecCik(tk)
+});
 
 
 

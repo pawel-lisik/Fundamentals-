@@ -282,7 +282,7 @@ const METRICS_MAP: Record<string, MetricDef[]> = {
 };
 
 // Zmienne stanu (State)
-let currentMainTab: 'overview' | 'statements' | 'indicators' | 'dividends' | 'macro' | 'earnings' | 'ta' | 'calendar' | 'screener' | 'anr' | 'ownership' | 'filings' | 'supplychain' | 'transcript' | 'esg' | 'news' | 'topnews' | 'corpactions' | 'tickeractions' | 'finder' | 'companyCalendar' | 'watchlists' | 'kpic' | 'neco' | 'wei'  = 'overview';
+let currentMainTab: 'overview' | 'statements' | 'indicators' | 'dividends' | 'macro' | 'earnings' | 'ta' | 'calendar' | 'screener' | 'anr' | 'ownership' | 'filings' | 'supplychain' | 'transcript' | 'esg' | 'news' | 'topnews' | 'corpactions' | 'tickeractions' | 'finder' | 'companyCalendar' | 'watchlists' | 'kpic' | 'neco' | 'wei' | 'rskc'  = 'overview';
 let currentTab: 'income' | 'balance' | 'cashflow' = 'income'; // Podzakładka aktywna tylko w statements
 let currentPeriod: 'annual' | 'quarterly' = 'annual';
 
@@ -896,6 +896,7 @@ type MainTab =
     | 'kpic'
     | 'neco'
     | 'wei'
+    | 'rskc'
     ;
 
 const VIEW_CONTAINERS = [
@@ -924,6 +925,7 @@ const VIEW_CONTAINERS = [
     'kpic-container',
     'neco-container',
     'wei-container',
+    'rskc-container'
 ] as const;
 
 const TAB_LAYOUT: Record<MainTab, {
@@ -958,7 +960,8 @@ const TAB_LAYOUT: Record<MainTab, {
     kpic: { show: ['kpic-container'] },
     neco: { show: ['neco-container'] },
     companyCalendar: { show: ['companyCalendar-container'], standalone: true },
-    wei: {show: ['wei-container'], standalone: true }
+    wei: {show: ['wei-container'], standalone: true },
+    rskc: { show: ['rskc-container'] },
 
 };
 
@@ -1015,6 +1018,8 @@ function renderActiveTab() {
     if (currentMainTab === 'kpic') { loadAndRenderKpicTab(); return; }
     if (currentMainTab === 'neco') { loadAndRenderNecoTab(); return; }
     if (currentMainTab === 'wei') { loadAndRenderWeiTab(); return; } 
+    if (currentMainTab === 'rskc') { loadAndRenderRskcTab(); return; }
+
 
     if (rawSecData) {
         renderData();
@@ -1636,6 +1641,8 @@ async function loadSecData(ticker: string) {
     currentKpicData = null;
     kpicLoadedTicker = null;
     kpicSelectedMetricId = null;
+    currentRskcData = null;
+    rskcLoadedTicker = null;
 
 
 
@@ -11067,7 +11074,8 @@ document.addEventListener('keydown', (e) => {
         'cal-search-input',       // Calendar
         'sec-doc-search',         // Documents (SEC Filings)
         'cn-narrow-input',        // Company News
-        'top-narrow-input'        // Top News
+        'top-narrow-input',        // Top News
+        'rskc-dom-find-input'
     ];
 
     for (const id of candidates) {
@@ -11586,6 +11594,7 @@ const BBG_ACTIONS: Record<string, BbgActionDef> = {
     NECO:   { code: 'NECO',   aliases: ['NEWS', 'ECONOMIC'],              label: 'Economic News',                 tab: 'neco',       scope: 'market' },
     WEI:  { code: 'WEI',  aliases: ['INDICES', 'INDEX'],        label: 'World Equity Indices', tab: 'wei', weiView: 'wei',  scope: 'market' },
     IMAP: { code: 'IMAP', aliases: ['MAP', 'HEATMAP', 'GICS'],  label: 'Intraday Market Map',  tab: 'wei', weiView: 'imap', scope: 'market' },
+    RSKC: { code: 'RSKC', aliases: ['RISK', 'RISKS', '1A'], label: 'Company Risk', tab: 'rskc', scope: 'company' },
 
   
 };
@@ -11681,7 +11690,9 @@ const BBG_LEVELS: Record<BbgLevelId, BbgLevelDef> = {
         entries: [
             // Kolumna 1
             { kind: 'action', category: 'Company Overview', col: 1, actionCode: 'DES' },
+            { kind: 'action', category: 'Company Overview', col: 1, actionCode: 'RSKC' },
             { kind: 'action', category: 'Company Overview', col: 1, actionCode: 'CN' },
+            
 
 
             // { kind: 'action', category: 'Financial Analysis', col: 1, actionCode: 'FA' },
@@ -13875,4 +13886,369 @@ function renderWeiTab() {
     } else {
         renderWeiOverviewView(container);
     }
+}
+
+
+// ==========================================
+// --- MODUŁ COMPANY RISK FACTORS (RSKC) ---
+// ==========================================
+
+let currentRskcData: any = null;
+let rskcLoadedTicker: string | null = null;
+let rskcLoading = false;
+let rskcFormType: '10-K' | '10-Q' = '10-K';
+let rskcCategoryFilter = 'ALL';
+let rskcSearchTerm = '';
+let rskcExpandedIds = new Set<string>();
+let rskcAllExpanded = false;
+
+const RSKC_QUICK_KEYWORDS = [
+    'tariff',
+    'AI',
+    'China',
+    'supply chain',
+    'cyber',
+    'litigation',
+    'debt',
+    'competition'
+];
+
+function escapeRskcHtml(str: string): string {
+    return String(str || '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;');
+}
+
+async function loadAndRenderRskcTab(forceRefresh = false) {
+    if (!currentLoadedTicker) {
+        renderRskcTab();
+        return;
+    }
+
+    const tk = currentLoadedTicker.toUpperCase();
+    const cacheMatches =
+        !forceRefresh &&
+        rskcLoadedTicker === tk &&
+        currentRskcData &&
+        ((rskcFormType === '10-Q' && currentRskcData.form === '10-Q') ||
+            (rskcFormType === '10-K' && currentRskcData.form !== '10-Q'));
+
+    if (cacheMatches) {
+        renderRskcTab();
+        return;
+    }
+
+    rskcLoading = true;
+    renderRskcTab();
+
+    try {
+        const api = (window as any).electronAPI;
+        const res = api?.getCompanyRisks
+            ? await api.getCompanyRisks({
+                  ticker: tk,
+                  formType: rskcFormType,
+                  forceRefresh
+              })
+            : null;
+
+        if (currentLoadedTicker?.toUpperCase() === tk) {
+            currentRskcData = res;
+            rskcLoadedTicker = tk;
+            rskcExpandedIds.clear();
+            rskcAllExpanded = false;
+            // Domyślnie rozwijamy pierwsze 3 sekcje dla wygody czytania
+            (res?.sections || []).slice(0, 3).forEach((s: any) => rskcExpandedIds.add(s.id));
+        }
+    } catch (err) {
+        console.error('Błąd ładowania RSKC:', err);
+        if (currentLoadedTicker?.toUpperCase() === tk) {
+            currentRskcData = null;
+        }
+    } finally {
+        rskcLoading = false;
+        if (currentMainTab === 'rskc') renderRskcTab();
+    }
+}
+
+function getRskcCatStyle(cat: string): { bg: string; fg: string } {
+    switch (cat) {
+        case 'Regulatory & Legal':     return { bg: 'rgba(255, 82, 82, 0.16)',   fg: '#FF5252' };
+        case 'Market & Macro':         return { bg: 'rgba(255, 179, 0, 0.16)',   fg: '#FFB300' };
+        case 'Tech, AI & Cyber':       return { bg: 'rgba(0, 176, 255, 0.16)',   fg: '#00B0FF' };
+        case 'Operations & Supply':    return { bg: 'rgba(179, 136, 255, 0.16)', fg: '#B388FF' };
+        case 'Financial & Debt':       return { bg: 'rgba(255, 112, 67, 0.16)',  fg: '#FF7043' };
+        case 'Competition & Strategy': return { bg: 'rgba(60, 216, 89, 0.16)',   fg: '#3CD859' };
+        default:                       return { bg: 'rgba(150, 150, 150, 0.16)', fg: 'var(--text-secondary)' };
+    }
+}
+
+function renderRskcTab() {
+    const container = document.getElementById('rskc-container');
+    if (!container) return;
+
+    if (!currentLoadedTicker) {
+        container.innerHTML = `
+            <div style="text-align: center; padding: 60px 20px; color: var(--text-secondary);">
+                Wybierz spółkę z watchlisty lub wyszukiwarki, aby wyświetlić czynniki ryzyka (SEC Item 1A · RSKC).
+            </div>`;
+        return;
+    }
+
+    const tk = currentLoadedTicker.toUpperCase();
+
+    if (rskcLoading) {
+        container.innerHTML = `
+            <div style="text-align: center; padding: 64px 20px; color: var(--text-secondary);">
+                <i class="fa-solid fa-circle-notch fa-spin" style="font-size: 22px; margin-bottom: 10px; display: block; color: var(--accent-color, #2962FF);"></i>
+                Pobieranie i parsowanie sekcji <strong>Item 1A. Risk Factors</strong> (${rskcFormType}) z SEC EDGAR dla <strong>${escapeRskcHtml(tk)}</strong>...
+            </div>`;
+        return;
+    }
+
+    const d = currentRskcData;
+    const allSections: any[] = Array.isArray(d?.sections) ? d.sections : [];
+
+    // Zliczanie kategorii
+    const catCounts: Record<string, number> = { ALL: allSections.length };
+    for (const sec of allSections) {
+        for (const c of sec.categories || []) {
+            catCounts[c] = (catCounts[c] || 0) + 1;
+        }
+    }
+
+    const categoryOrder = [
+        'ALL',
+        'Regulatory & Legal',
+        'Market & Macro',
+        'Tech, AI & Cyber',
+        'Operations & Supply',
+        'Financial & Debt',
+        'Competition & Strategy',
+        'Other'
+    ].filter(c => c === 'ALL' || (catCounts[c] || 0) > 0);
+
+    const filteredSections = allSections.filter(sec => {
+        if (rskcCategoryFilter !== 'ALL' && !(sec.categories || []).includes(rskcCategoryFilter)) {
+            return false;
+        }
+        return true;
+    });
+
+    const catPillsHtml = categoryOrder
+        .map(cat => `
+            <button class="toggle-btn rskc-cat-btn ${rskcCategoryFilter === cat ? 'active' : ''}" data-cat="${escapeRskcHtml(cat)}" style="font-size: 11.5px; padding: 4px 10px;">
+                ${cat === 'ALL' ? 'Wszystkie' : escapeRskcHtml(cat)} (${catCounts[cat] || 0})
+            </button>
+        `)
+        .join('');
+
+    const kwChipsHtml = RSKC_QUICK_KEYWORDS.map(kw => `
+        <button class="toggle-btn rskc-kw-chip ${rskcSearchTerm.toLowerCase() === kw.toLowerCase() ? 'active' : ''}" data-kw="${kw}" style="font-size: 11px; padding: 3px 8px;">
+            ${kw}
+        </button>
+    `).join('');
+
+    let bodyHtml = '';
+    if (d?.error && allSections.length === 0) {
+        bodyHtml = `
+            <div style="background: rgba(255,82,82,0.10); border: 1px solid rgba(255,82,82,0.35); color: #FF5252; border-radius: 8px; padding: 18px; font-size: 13px; display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap;">
+                <span>${escapeRskcHtml(d.error)}</span>
+                ${d.filingUrl ? `<button class="rskc-open-inapp toggle-btn" data-url="${escapeRskcHtml(d.filingUrl)}" data-title="${escapeRskcHtml(`${tk} ${d.form || 'SEC'}`)}">Otwórz raport w SEC ↗</button>` : ''}
+            </div>`;
+    } else if (filteredSections.length === 0) {
+        bodyHtml = `
+            <div style="text-align: center; padding: 42px; color: var(--text-secondary); background: var(--bg-secondary); border: 1px dashed var(--border-color); border-radius: 8px;">
+                Brak czynników ryzyka dla wybranej kategorii.
+            </div>`;
+    } else {
+        bodyHtml = filteredSections
+            .map((sec, idx) => {
+                const isOpen = rskcAllExpanded || rskcExpandedIds.has(sec.id) || rskcSearchTerm.trim().length > 0;
+                const badgesHtml = (sec.categories || [])
+                    .map((c: string) => {
+                        const st = getRskcCatStyle(c);
+                        return `<span style="background:${st.bg}; color:${st.fg}; padding: 1px 6px; border-radius: 3px; font-size: 10px; font-weight: 700; white-space: nowrap;">${escapeRskcHtml(c)}</span>`;
+                    })
+                    .join('');
+
+                const parasHtml = (sec.paragraphs || [])
+                    .map((p: string) => `<p style="margin: 0 0 10px 0; font-size: 13px; color: var(--text-primary); line-height: 1.62;">${escapeRskcHtml(p)}</p>`)
+                    .join('');
+
+                return `
+                    <div class="rskc-card" style="background: var(--bg-secondary); border: 1px solid var(--border-color); border-radius: 8px; overflow: hidden;">
+                        <div class="rskc-card-header" data-sec-id="${escapeRskcHtml(sec.id)}"
+                            style="padding: 11px 14px; cursor: pointer; display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; background: rgba(150,150,150,0.04);">
+                            <div style="display: flex; align-items: flex-start; gap: 8px; flex: 1;">
+                                <i class="fa-solid ${isOpen ? 'fa-chevron-down' : 'fa-chevron-right'}" style="font-size: 11px; color: var(--text-secondary); margin-top: 4px; width: 12px;"></i>
+                                <div>
+                                    <div style="font-size: 13.5px; font-weight: 700; color: var(--text-primary); line-height: 1.35;">
+                                        <span style="color: var(--text-secondary); font-weight: 500; margin-right: 4px;">${idx + 1}.</span>
+                                        ${escapeRskcHtml(sec.title)}
+                                    </div>
+                                    <div style="display: flex; gap: 5px; flex-wrap: wrap; margin-top: 5px;">
+                                        ${badgesHtml}
+                                    </div>
+                                </div>
+                            </div>
+                            <span style="font-size: 11px; color: var(--text-secondary); white-space: nowrap;">
+                                ${sec.paragraphs?.length || 0} akap.
+                            </span>
+                        </div>
+                        ${isOpen ? `<div style="padding: 12px 16px 6px 34px; border-top: 1px solid var(--border-color);">${parasHtml}</div>` : ''}
+                    </div>`;
+            })
+            .join('');
+    }
+
+    container.innerHTML = `
+        <div style="display: flex; flex-direction: column; gap: 14px;">
+            <!-- Nagłówek -->
+            <div style="display: flex; justify-content: space-between; align-items: flex-start; flex-wrap: wrap; gap: 10px;">
+                <div>
+                    <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
+                        <h2 style="margin: 0; font-size: 18px; color: var(--text-primary);">
+                            Company Risk Factors (RSKC) · <span style="color: var(--text-secondary); font-weight: 500;">${escapeRskcHtml(d?.companyName || currentQuoteInfo?.name || tk)}</span>
+                        </h2>
+                        ${d?.form ? `<span style="background: rgba(255,82,82,0.18); color: #FF5252; padding: 2px 8px; border-radius: 4px; font-size: 11px; font-weight: 700;">SEC ${escapeRskcHtml(d.form)} · Item 1A</span>` : ''}
+                    </div>
+                    <div style="font-size: 12px; color: var(--text-secondary); margin-top: 3px;">
+                        ${d?.filingDate ? `Data złożenia: <strong style="color: var(--text-primary);">${escapeRskcHtml(d.filingDate)}</strong>` : 'Brak daty raportu'}
+                        ${d?.reportDate ? ` · Okres: ${escapeRskcHtml(d.reportDate)}` : ''}
+                        ${d?.wordCount ? ` · ~${d.wordCount.toLocaleString('pl-PL')} słów · ${allSections.length} sekcji` : ''}
+                    </div>
+                </div>
+
+                <div style="display: flex; gap: 6px; flex-wrap: wrap;">
+                    <button class="toggle-btn rskc-form-btn ${rskcFormType === '10-K' ? 'active' : ''}" data-form="10-K" style="font-size: 11.5px; padding: 5px 10px;">10-K / 20-F (Roczny)</button>
+                    <button class="toggle-btn rskc-form-btn ${rskcFormType === '10-Q' ? 'active' : ''}" data-form="10-Q" style="font-size: 11.5px; padding: 5px 10px;">10-Q (Kwartalny)</button>
+                    ${d?.filingUrl ? `
+                    <button class="toggle-btn rskc-open-inapp" data-url="${escapeRskcHtml(d.filingUrl)}" data-title="${escapeRskcHtml(`${tk} · SEC ${d.form} Risk Factors`)}" style="font-size: 11.5px; padding: 5px 10px; color: #448AFF;">
+                        Oryginał SEC ↗
+                    </button>` : ''}
+                    <button id="rskc-toggle-all-btn" class="toggle-btn" style="font-size: 11.5px; padding: 5px 10px;">
+                        ${rskcAllExpanded ? 'Zwiń wszystkie' : 'Rozwiń wszystkie'}
+                    </button>
+                    <button id="rskc-refresh-btn" class="toggle-btn" style="font-size: 11.5px; padding: 5px 10px;">
+                        <i class="fa-solid fa-rotate-right" style="margin-right: 4px;"></i>Odśwież
+                    </button>
+                </div>
+            </div>
+
+            <!-- Kategorie ryzyk -->
+            <div style="display: flex; gap: 6px; flex-wrap: wrap; background: var(--bg-secondary); border: 1px solid var(--border-color); border-radius: 8px; padding: 10px 12px;">
+                ${catPillsHtml}
+            </div>
+
+            <!-- Wyszukiwarka DOM (Cmd/Ctrl+F) + szybkie frazy -->
+            <div style="display: flex; flex-direction: column; gap: 8px; background: var(--bg-secondary); border: 1px solid var(--border-color); border-radius: 8px; padding: 8px 12px;">
+                <div style="display: flex; align-items: center; gap: 6px; flex-wrap: wrap;">
+                    <i class="fa-solid fa-magnifying-glass" style="font-size: 11px; color: var(--text-secondary);"></i>
+                    <input id="rskc-dom-find-input" type="text" value="${escapeRskcHtml(rskcSearchTerm)}" placeholder="Szukaj w czynnikach ryzyka (Cmd/Ctrl+F, np. tariff, China, AI, lawsuit)..."
+                        style="flex: 1; min-width: 220px; padding: 4px 8px; border-radius: 5px; border: 1px solid var(--border-color); background: var(--search-bg); color: var(--text-primary); font-size: 12px; outline: none;" />
+                    <span id="rskc-dom-find-count" style="font-size: 11.5px; color: var(--text-secondary); min-width: 48px; text-align: center;"></span>
+                    <button id="rskc-dom-find-prev" class="toggle-btn" style="font-size: 10px; padding: 3px 8px;" title="Poprzedni (Shift+Enter)">▲</button>
+                    <button id="rskc-dom-find-next" class="toggle-btn" style="font-size: 10px; padding: 3px 8px;" title="Następny (Enter)">▼</button>
+                    <button id="rskc-dom-find-clear" class="toggle-btn" style="font-size: 10px; padding: 3px 8px;" title="Wyczyść">✕</button>
+                </div>
+                <div style="display: flex; gap: 5px; flex-wrap: wrap; align-items: center;">
+                    <span style="font-size: 11px; color: var(--text-secondary); margin-right: 4px;">Szybkie frazy:</span>
+                    ${kwChipsHtml}
+                </div>
+            </div>
+
+            <!-- Lista czynników ryzyka -->
+            <div id="rskc-searchable-content" style="display: flex; flex-direction: column; gap: 10px; padding-bottom: 24px;">
+                ${bodyHtml}
+            </div>
+        </div>
+    `;
+
+    // Event listenery
+    container.querySelectorAll('.rskc-form-btn').forEach(btn => {
+        btn.addEventListener('click', (e) => {
+            const nextForm = (e.currentTarget as HTMLElement).dataset.form as '10-K' | '10-Q';
+            if (nextForm && nextForm !== rskcFormType) {
+                rskcFormType = nextForm;
+                loadAndRenderRskcTab(false);
+            }
+        });
+    });
+
+    container.querySelectorAll('.rskc-cat-btn').forEach(btn => {
+        btn.addEventListener('click', (e) => {
+            rskcCategoryFilter = (e.currentTarget as HTMLElement).dataset.cat || 'ALL';
+            renderRskcTab();
+        });
+    });
+
+    container.querySelectorAll('.rskc-card-header').forEach(hdr => {
+        hdr.addEventListener('click', (e) => {
+            const id = (e.currentTarget as HTMLElement).dataset.secId;
+            if (!id) return;
+            if (rskcAllExpanded) {
+                rskcAllExpanded = false;
+                rskcExpandedIds = new Set(allSections.map(s => s.id));
+                rskcExpandedIds.delete(id);
+            } else if (rskcExpandedIds.has(id)) {
+                rskcExpandedIds.delete(id);
+            } else {
+                rskcExpandedIds.add(id);
+            }
+            renderRskcTab();
+        });
+    });
+
+    document.getElementById('rskc-toggle-all-btn')?.addEventListener('click', () => {
+        rskcAllExpanded = !rskcAllExpanded;
+        if (!rskcAllExpanded) rskcExpandedIds.clear();
+        renderRskcTab();
+    });
+
+    document.getElementById('rskc-refresh-btn')?.addEventListener('click', () => loadAndRenderRskcTab(true));
+
+    container.querySelectorAll('.rskc-open-inapp').forEach(btn => {
+        btn.addEventListener('click', (e) => {
+            const el = e.currentTarget as HTMLElement;
+            if (el.dataset.url) openInAppDoc(el.dataset.url, el.dataset.title);
+        });
+    });
+
+    const finder = attachDomSearch({
+        root: document.getElementById('rskc-searchable-content'),
+        input: document.getElementById('rskc-dom-find-input') as HTMLInputElement | null,
+        countEl: document.getElementById('rskc-dom-find-count'),
+        prevBtn: document.getElementById('rskc-dom-find-prev'),
+        nextBtn: document.getElementById('rskc-dom-find-next'),
+        clearBtn: document.getElementById('rskc-dom-find-clear'),
+        initialQuery: rskcSearchTerm,
+        onQueryChange: (q) => {
+            const hadTerm = rskcSearchTerm.trim().length > 0;
+            const hasTerm = q.trim().length > 0;
+            rskcSearchTerm = q;
+            // Gdy użytkownik zaczyna wpisywać frazę, rozwijamy wszystkie sekcje, żeby przeszukać cały dokument
+            if (!hadTerm && hasTerm && !rskcAllExpanded) {
+                rskcAllExpanded = true;
+                renderRskcTab();
+                const fresh = document.getElementById('rskc-dom-find-input') as HTMLInputElement | null;
+                if (fresh) {
+                    fresh.focus();
+                    fresh.setSelectionRange(fresh.value.length, fresh.value.length);
+                }
+            }
+        }
+    });
+
+    container.querySelectorAll('.rskc-kw-chip').forEach(btn => {
+        btn.addEventListener('click', (e) => {
+            const kw = (e.currentTarget as HTMLElement).dataset.kw || '';
+            const nextVal = rskcSearchTerm.toLowerCase() === kw.toLowerCase() ? '' : kw;
+            rskcSearchTerm = nextVal;
+            if (nextVal) rskcAllExpanded = true;
+            renderRskcTab();
+            finder?.runSearch(nextVal);
+        });
+    });
 }
