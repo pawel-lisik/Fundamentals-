@@ -282,7 +282,7 @@ const METRICS_MAP: Record<string, MetricDef[]> = {
 };
 
 // Zmienne stanu (State)
-let currentMainTab: 'overview' | 'statements' | 'indicators' | 'dividends' | 'macro' | 'earnings' | 'ta' | 'calendar' | 'screener' | 'anr' | 'ownership' | 'filings' | 'supplychain' | 'transcript' | 'esg' | 'news' | 'topnews' | 'corpactions' | 'tickeractions' | 'finder' | 'companyCalendar' | 'watchlists' | 'kpic' | 'neco' | 'wei' | 'rskc'  = 'overview';
+let currentMainTab: 'overview' | 'statements' | 'indicators' | 'dividends' | 'macro' | 'earnings' | 'ta' | 'calendar' | 'screener' | 'anr' | 'ownership' | 'filings' | 'supplychain' | 'transcript' | 'esg' | 'news' | 'topnews' | 'corpactions' | 'tickeractions' | 'finder' | 'companyCalendar' | 'watchlists' | 'kpic' | 'neco' | 'wei' | 'rskc' | 'ecfc' | 'wirp'  = 'overview';
 let currentTab: 'income' | 'balance' | 'cashflow' = 'income'; // Podzakładka aktywna tylko w statements
 let currentPeriod: 'annual' | 'quarterly' = 'annual';
 
@@ -897,6 +897,8 @@ type MainTab =
     | 'neco'
     | 'wei'
     | 'rskc'
+    | 'ecfc' 
+    | 'wirp'
     ;
 
 const VIEW_CONTAINERS = [
@@ -925,7 +927,9 @@ const VIEW_CONTAINERS = [
     'kpic-container',
     'neco-container',
     'wei-container',
-    'rskc-container'
+    'rskc-container',
+    'ecfc-container', 
+    'wirp-container'
 ] as const;
 
 const TAB_LAYOUT: Record<MainTab, {
@@ -962,6 +966,9 @@ const TAB_LAYOUT: Record<MainTab, {
     companyCalendar: { show: ['companyCalendar-container'], standalone: true },
     wei: {show: ['wei-container'], standalone: true },
     rskc: { show: ['rskc-container'] },
+    ecfc: { show: ['ecfc-container'], standalone: true },
+    wirp: { show: ['wirp-container'], standalone: true },
+
 
 };
 
@@ -1019,6 +1026,9 @@ function renderActiveTab() {
     if (currentMainTab === 'neco') { loadAndRenderNecoTab(); return; }
     if (currentMainTab === 'wei') { loadAndRenderWeiTab(); return; } 
     if (currentMainTab === 'rskc') { loadAndRenderRskcTab(); return; }
+    if (currentMainTab === 'ecfc') { loadAndRenderEcfcTab(); return; }
+    if (currentMainTab === 'wirp') { loadAndRenderWirpTab(); return; }
+
 
 
     if (rawSecData) {
@@ -11513,10 +11523,11 @@ interface BbgActionDef {
     label: string;
     tab: MainTab;
     subTab?: 'income' | 'balance' | 'cashflow';
-    weiView?: 'wei' | 'imap';
+    weiView?: 'wei' | 'imap' | 'memb' | 'mov' | 'ics';
     dupont?: boolean;
     scope: 'company' | 'market';
 }
+
 
 interface BbgMenuEntry {
     kind: 'action' | 'folder' | 'header';
@@ -11594,7 +11605,12 @@ const BBG_ACTIONS: Record<string, BbgActionDef> = {
     NECO:   { code: 'NECO',   aliases: ['NEWS', 'ECONOMIC'],              label: 'Economic News',                 tab: 'neco',       scope: 'market' },
     WEI:  { code: 'WEI',  aliases: ['INDICES', 'INDEX'],        label: 'World Equity Indices', tab: 'wei', weiView: 'wei',  scope: 'market' },
     IMAP: { code: 'IMAP', aliases: ['MAP', 'HEATMAP', 'GICS'],  label: 'Intraday Market Map',  tab: 'wei', weiView: 'imap', scope: 'market' },
+    MEMB: { code: 'MEMB', aliases: ['MEMBERS', 'WEIGHTS', 'CONST'],     label: 'Member Weightings',          tab: 'wei', weiView: 'memb', scope: 'market' },
+    MOV:  { code: 'MOV',  aliases: ['MOVERS', 'LEADERS', 'LAGGARDS'],   label: 'Equity Index Movers',        tab: 'wei', weiView: 'mov',  scope: 'market' },
+    ICS:  { code: 'ICS',  aliases: ['CLASSIFICATION', 'INDUSTRY', 'BICS'], label: 'Classification Browser',  tab: 'wei', weiView: 'ics',  scope: 'market' },
     RSKC: { code: 'RSKC', aliases: ['RISK', 'RISKS', '1A'], label: 'Company Risk', tab: 'rskc', scope: 'company' },
+    ECFC: { code: 'ECFC', aliases: ['ECOS', 'FORECASTS', 'SEP'], label: 'Economic Forecasts',                tab: 'ecfc', scope: 'market' },
+    WIRP: { code: 'WIRP', aliases: ['FEDWATCH', 'RATES', 'FOMC'], label: 'World Interest Rate Probability', tab: 'wirp', scope: 'market' },
 
   
 };
@@ -11674,7 +11690,10 @@ const BBG_LEVELS: Record<BbgLevelId, BbgLevelDef> = {
         entries: [
             // Kolumna 1
             { kind: 'action', category: 'Index Overview', col: 1, actionCode: 'IMAP' },
-            { kind: 'action', category: 'Index Overview', col: 1, actionCode: 'WEI' },
+            { kind: 'action', category: 'Index Overview', col: 1, actionCode: 'MEMB' },
+            { kind: 'action', category: 'Index Overview', col: 1, actionCode: 'MOV' },
+            { kind: 'action', category: 'Index Overview', col: 1, actionCode: 'ICS' },
+            // { kind: 'action', category: 'Index Overview', col: 1, actionCode: 'WEI' },
             { kind: 'action', category: 'Charting', col: 1, actionCode: 'GP' },
 
             // Kolumna 2
@@ -11747,6 +11766,9 @@ const BBG_LEVELS: Record<BbgLevelId, BbgLevelDef> = {
         entries: [
             { kind: 'action', category: 'Economic Calendars', col: 1, actionCode: 'EVTS' },
             { kind: 'action', category: 'Economic Data', col: 1, actionCode: 'ECST' },
+
+            { kind: 'action', category: 'Economic Forecasts', col: 1, actionCode: 'ECFC' },
+            { kind: 'action', category: 'Interest Rates',     col: 1, actionCode: 'WIRP' },
             
             { kind: 'action', category: 'News & Research', col: 1, actionCode: 'NECO' },
         ]
@@ -12045,8 +12067,8 @@ function navigateToBbgAction(action: BbgActionDef | null, explicitTicker: string
         syncDupontButtonVisual(action.dupont);
     }
     if (targetTab === 'wei') {
-        if (action?.weiView === 'imap') {
-            weiState.view = 'imap';
+        if (action?.weiView && action.weiView !== 'wei') {
+            weiState.view = action.weiView;
             weiState.imapIndexId = resolveWeiIndexId(explicitTicker);
             weiState.imapSector = null;
             weiState.imapIndustry = null;
@@ -12054,6 +12076,8 @@ function navigateToBbgAction(action: BbgActionDef | null, explicitTicker: string
             weiState.view = 'wei';
         }
     }
+
+
 
 
     syncMainTabLayout(currentMainTab);
@@ -12064,7 +12088,7 @@ function navigateToBbgAction(action: BbgActionDef | null, explicitTicker: string
     if (targetTab === 'ta') {
         const isFromIndexContext =
             bbgCurrentLevel === 'analyze_index' ||
-            weiState.view === 'imap' ||
+            weiState.view !== 'wei' ||
             Boolean(tickerToUse && WEI_INDEX_ALIAS_MAP[tickerToUse]);
 
         const chartSymbol = isFromIndexContext
@@ -12920,8 +12944,12 @@ function loadAndRenderNecoTab() {
 type WeiPeriodKey = '1M' | '3M' | 'YTD' | '1Y';
 type WeiCurrencyKey = 'USD' | 'EUR' | 'PLN';
 
+type WeiViewKey = 'wei' | 'imap' | 'memb' | 'mov' | 'ics';
+
+let weiMovChartInstance: any = null;
+
 const weiState = {
-    view: 'wei' as 'wei' | 'imap',
+    view: 'wei' as WeiViewKey,
     loading: false,
     period: '3M' as WeiPeriodKey,
     targetCurrency: 'USD' as WeiCurrencyKey,
@@ -12929,14 +12957,33 @@ const weiState = {
     showVolatility: true,
     overviewData: null as any,
 
-    // Stan widoku IMAP (Intraday Market Map)
+    // Wspólny cache składników indeksu (IMAP / MEMB / MOV / ICS)
     imapLoading: false,
     imapIndexId: null as string | null,
     imapData: null as any,
     imapLayout: 'both' as 'both' | 'table' | 'pie',
     imapSector: null as string | null,
-    imapIndustry: null as string | null
+    imapIndustry: null as string | null,
+
+    // MEMB
+    membGroupBy: 'none' as 'none' | 'sector' | 'industry',
+    membSearch: '',
+    membSortBy: 'weightPct' as 'ticker' | 'name' | 'weightPct' | 'shares' | 'price' | 'changePct',
+    membSortDir: 'desc' as 'asc' | 'desc',
+
+    // MOV
+    movSortMetric: 'changeAbs' as 'changeAbs' | 'changePct',
+    movGroupSector: 'ALL',
+
+    // ICS
+    icsSearch: '',
+    icsExpandedSectors: new Set<string>(),
+    icsSelectedSector: null as string | null,
+    icsSelectedIndustry: null as string | null,
+    icsMinCapB: '',
+    icsSortBy: 'revenue' as 'marketCap' | 'revenue' | 'pctRev' | 'pe'
 };
+
 
 function escapeWeiHtml(str: string): string {
     return String(str || '')
@@ -12950,12 +12997,17 @@ function getWeiCSS(): string {
     return `
     <style>
         .wei-shell {
-            background: var(--bg-secondary, #0b0e14);
-            border: 1px solid var(--border-color, #2a2e39);
+            background: #0b0e14;
+            color: #e2e8f0;
+            --text-primary: #e2e8f0;
+            --text-secondary: #94a3b8;
+            --border-color: #2a2e39;
+            border: 1px solid var(--border-color);
             border-radius: 6px;
             overflow: hidden;
             font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, monospace;
         }
+
         .wei-banner {
             display: flex;
             justify-content: space-between;
@@ -13342,8 +13394,8 @@ function buildImapSunburstSvg(imap: any): string {
 }
 
 async function loadAndRenderWeiTab(forceRefresh = false) {
-    if (weiState.view === 'imap' && weiState.imapIndexId) {
-        await loadWeiImap(weiState.imapIndexId, forceRefresh);
+    if (weiState.view !== 'wei' && weiState.imapIndexId) {
+        await loadWeiImap(weiState.imapIndexId, forceRefresh, weiState.view);
         return;
     }
 
@@ -13375,8 +13427,8 @@ async function loadAndRenderWeiTab(forceRefresh = false) {
     }
 }
 
-async function loadWeiImap(indexId: string, forceRefresh = false) {
-    weiState.view = 'imap';
+async function loadWeiImap(indexId: string, forceRefresh = false, targetView: WeiViewKey = 'imap') {
+    weiState.view = targetView;
     weiState.imapIndexId = indexId;
 
     const yahooSym = WEI_INDEX_YAHOO_MAP[indexId];
@@ -13392,6 +13444,8 @@ async function loadWeiImap(indexId: string, forceRefresh = false) {
 
     weiState.imapSector = null;
     weiState.imapIndustry = null;
+    weiState.icsSelectedSector = null;
+    weiState.icsSelectedIndustry = null;
     weiState.imapLoading = true;
     renderWeiTab();
 
@@ -13402,13 +13456,14 @@ async function loadWeiImap(indexId: string, forceRefresh = false) {
             : null;
         weiState.imapData = res;
     } catch (err) {
-        console.error('Błąd ładowania IMAP:', err);
+        console.error('Błąd ładowania danych indeksu:', err);
         weiState.imapData = null;
     } finally {
         weiState.imapLoading = false;
         if (currentMainTab === 'wei') renderWeiTab();
     }
 }
+
 
 function renderWeiOverviewView(container: HTMLElement) {
     const data = weiState.overviewData;
@@ -13878,15 +13933,788 @@ function renderWeiImapView(container: HTMLElement) {
     });
 }
 
+
+interface FlatIndexMember {
+    ticker: string;
+    yahooTicker: string;
+    name: string;
+    exchange: string;
+    sector: string;
+    industry: string;
+    price: number | null;
+    changePct: number | null;
+    changeAbs: number | null;
+    volume: number | null;
+    marketCap: number | null;
+    weightPct: number | null;
+    shares: number | null;
+    pe: number | null;
+    revenue: number | null;
+    revGrowth: number | null;
+}
+
+function getFlatIndexMembers(imap: any): FlatIndexMember[] {
+    const out: FlatIndexMember[] = [];
+    const seen = new Set<string>();
+    let totalCap = 0;
+
+    for (const sec of imap?.sectors || []) {
+        for (const ind of sec.industries || []) {
+            for (const st of ind.stocks || []) {
+                const key = String(st.yahooTicker || st.ticker || '').toUpperCase();
+                if (!key || seen.has(key)) continue;
+                seen.add(key);
+
+                const price = st.price != null ? Number(st.price) : null;
+                const changePct = st.changePct != null ? Number(st.changePct) : null;
+                const mcap = st.marketCap != null && Number(st.marketCap) > 0 ? Number(st.marketCap) : null;
+                if (mcap) totalCap += mcap;
+
+                let changeAbs = st.changeAbs != null ? Number(st.changeAbs) : null;
+                if (changeAbs == null && price != null && changePct != null && changePct !== -100) {
+                    const prev = price / (1 + changePct / 100);
+                    changeAbs = price - prev;
+                }
+
+                let shares = st.shares != null && Number(st.shares) > 0 ? Number(st.shares) : null;
+                if (shares == null && mcap != null && price != null && price > 0) {
+                    shares = mcap / price;
+                }
+
+                out.push({
+                    ticker: String(st.ticker || key),
+                    yahooTicker: String(st.yahooTicker || st.ticker || key),
+                    name: String(st.name || st.ticker || ''),
+                    exchange: String(st.exchange || ''),
+                    sector: String(sec.name || 'Other'),
+                    industry: String(ind.name || 'Other'),
+                    price,
+                    changePct,
+                    changeAbs,
+                    volume: st.volume != null ? Number(st.volume) : null,
+                    marketCap: mcap,
+                    weightPct: null,
+                    shares,
+                    pe: st.pe != null && Number(st.pe) > 0 ? Number(st.pe) : null,
+                    revenue: st.revenue != null && Number(st.revenue) > 0 ? Number(st.revenue) : null,
+                    revGrowth: st.revGrowth != null ? Number(st.revGrowth) : null
+                });
+            }
+        }
+    }
+
+    if (totalCap > 0) {
+        for (const m of out) {
+            if (m.marketCap != null) {
+                m.weightPct = (m.marketCap / totalCap) * 100;
+            }
+        }
+    }
+    return out;
+}
+
+function formatCompactQty(n: number | null): string {
+    if (n == null || !Number.isFinite(n)) return '—';
+    const abs = Math.abs(n);
+    if (abs >= 1e9) return (n / 1e9).toFixed(2) + 'B';
+    if (abs >= 1e6) return (n / 1e6).toFixed(2) + 'M';
+    if (abs >= 1e3) return (n / 1e3).toFixed(1) + 'k';
+    return n.toFixed(0);
+}
+
+function buildIndexSubNavHtml(active: WeiViewKey): string {
+    const tabs: { id: WeiViewKey; label: string }[] = [
+        { id: 'wei',  label: '← WEI' },
+        { id: 'imap', label: 'IMAP' },
+        { id: 'memb', label: 'MEMB' },
+        { id: 'mov',  label: 'MOV' },
+        { id: 'ics',  label: 'ICS' }
+    ];
+    return `
+        <div style="display: flex; gap: 5px; align-items: center;">
+            ${tabs.map(t => `
+                <button class="toggle-btn wei-subview-btn ${active === t.id ? 'active' : ''}" data-view="${t.id}"
+                    style="font-size: 11px; padding: 3px 9px; font-weight: 700;">
+                    ${t.label}
+                </button>
+            `).join('')}
+            <button id="wei-idx-refresh-btn" class="toggle-btn" style="font-size: 11px; padding: 3px 9px;" title="Odśwież dane indeksu">
+                <i class="fa-solid fa-rotate-right"></i>
+            </button>
+        </div>`;
+}
+
+function bindIndexSubNav(container: HTMLElement) {
+    container.querySelectorAll('.wei-subview-btn').forEach(btn => {
+        btn.addEventListener('click', (e) => {
+            const v = (e.currentTarget as HTMLElement).dataset.view as WeiViewKey;
+            if (!v) return;
+            weiState.view = v;
+            renderWeiTab();
+        });
+    });
+    document.getElementById('wei-idx-refresh-btn')?.addEventListener('click', () => {
+        if (weiState.imapIndexId) loadWeiImap(weiState.imapIndexId, true, weiState.view);
+    });
+}
+
+// ==========================================
+// 1. MEMB — MEMBER WEIGHTINGS
+// ==========================================
+function renderWeiMembView(container: HTMLElement) {
+    const imap = weiState.imapData;
+    const idx = imap.index;
+    const allMembers = getFlatIndexMembers(imap);
+
+    const q = weiState.membSearch.trim().toLowerCase();
+    let list = allMembers.filter(m =>
+        !q || `${m.ticker} ${m.name} ${m.sector} ${m.industry}`.toLowerCase().includes(q)
+    );
+
+    const dir = weiState.membSortDir === 'asc' ? 1 : -1;
+    const sortKey = weiState.membSortBy;
+    list.sort((a, b) => {
+        const va = (a as any)[sortKey];
+        const vb = (b as any)[sortKey];
+        if (va == null && vb == null) return 0;
+        if (va == null) return 1;
+        if (vb == null) return -1;
+        if (typeof va === 'string' && typeof vb === 'string') return va.localeCompare(vb) * dir;
+        return (Number(va) - Number(vb)) * dir;
+    });
+
+    const arrow = (k: string) => weiState.membSortBy === k ? (weiState.membSortDir === 'asc' ? ' ▲' : ' ▼') : '';
+
+    const renderRow = (m: FlatIndexMember, rowNum: number) => {
+        const chgCls = m.changePct == null ? 'wei-dim' : m.changePct >= 0 ? 'wei-pos' : 'wei-neg';
+        const chgStr = m.changePct != null ? `${m.changePct >= 0 ? '+' : ''}${m.changePct.toFixed(2)}%` : '—';
+        return `
+            <tr class="wei-row memb-stock-row" data-ticker="${escapeWeiHtml(m.yahooTicker)}">
+                <td class="left" style="width: 48px;"><span class="wei-dim">${rowNum})</span></td>
+                <td class="left">
+                    <span class="wei-idx-name">${escapeWeiHtml(m.ticker)}</span>
+                    ${m.exchange ? `<span class="wei-dim" style="font-size:10px; margin-left:6px;">${escapeWeiHtml(m.exchange)}</span>` : ''}
+                </td>
+                <td class="left" style="color: #FFB300; max-width: 260px; overflow: hidden; text-overflow: ellipsis;">${escapeWeiHtml(m.name)}</td>
+                <td class="left wei-dim" style="font-size: 11px;">${escapeWeiHtml(m.sector)}</td>
+                <td style="font-weight: 700; color: var(--text-primary);">${m.weightPct != null ? m.weightPct.toFixed(2) + '%' : '—'}</td>
+                <td style="color: #FFB300;">${formatCompactQty(m.shares)}</td>
+                <td style="color: var(--text-primary); font-weight: 600;">${m.price != null ? m.price.toFixed(2) : '—'}</td>
+                <td class="${chgCls}">${chgStr}</td>
+            </tr>`;
+    };
+
+    let tbodyHtml = '';
+    if (weiState.membGroupBy === 'none') {
+        tbodyHtml = list.map((m, i) => renderRow(m, i + 1)).join('');
+    } else {
+        const groups = new Map<string, FlatIndexMember[]>();
+        for (const m of list) {
+            const gKey = weiState.membGroupBy === 'sector' ? m.sector : m.industry;
+            if (!groups.has(gKey)) groups.set(gKey, []);
+            groups.get(gKey)!.push(m);
+        }
+        const sortedGroups = Array.from(groups.entries()).sort((a, b) => {
+            const wa = a[1].reduce((s, x) => s + (x.weightPct || 0), 0);
+            const wb = b[1].reduce((s, x) => s + (x.weightPct || 0), 0);
+            return wb - wa;
+        });
+
+        let counter = 1;
+        for (const [gName, items] of sortedGroups) {
+            const sumWt = items.reduce((s, x) => s + (x.weightPct || 0), 0);
+            tbodyHtml += `
+                <tr class="wei-region-row">
+                    <td colspan="4" class="left">${escapeWeiHtml(gName)} <span class="wei-dim">(${items.length})</span></td>
+                    <td style="text-align: right; color: #FFB300;">${sumWt.toFixed(2)}%</td>
+                    <td colspan="3"></td>
+                </tr>`;
+            for (const m of items) tbodyHtml += renderRow(m, counter++);
+        }
+    }
+
+    container.innerHTML = `
+        ${getWeiCSS()}
+        <div class="wei-shell">
+            <div class="wei-banner">
+                <span>${escapeWeiHtml(idx.name)} · MEMB · Member Weightings</span>
+                <div style="display: flex; align-items: center; gap: 12px;">
+                    <span style="font-size: 12px; font-weight: 500;">${list.length} / ${allMembers.length} Members</span>
+                    ${buildIndexSubNavHtml('memb')}
+                </div>
+            </div>
+
+            <div class="wei-toolbar">
+                <div style="display: inline-flex; align-items: center; gap: 6px;">
+                    <span class="wei-dim">Group by:</span>
+                    <select id="memb-group-sel" class="wei-select">
+                        <option value="none" ${weiState.membGroupBy === 'none' ? 'selected' : ''}>None</option>
+                        <option value="sector" ${weiState.membGroupBy === 'sector' ? 'selected' : ''}>GICS Sector</option>
+                        <option value="industry" ${weiState.membGroupBy === 'industry' ? 'selected' : ''}>Industry</option>
+                    </select>
+                </div>
+
+                <input id="memb-search-inp" type="text" value="${escapeWeiHtml(weiState.membSearch)}"
+                    placeholder="Szukaj spółki (ticker, nazwa, sektor)..."
+                    style="padding: 4px 9px; border-radius: 4px; border: 1px solid var(--border-color); background: var(--search-bg); color: var(--text-primary); font-size: 12px; width: 240px; outline: none;" />
+
+                <span class="wei-dim" style="margin-left: auto; font-size: 11px;">
+                    *Weight (%) szacowane na bazie kapitalizacji rynkowej (Market Cap)
+                </span>
+            </div>
+
+            <div style="overflow-x: auto; max-height: 74vh; overflow-y: auto;">
+                <table class="wei-table">
+                    <thead style="position: sticky; top: 0; z-index: 2;">
+                        <tr>
+                            <th class="left">#</th>
+                            <th class="left memb-sort-th" data-sort="ticker" style="cursor:pointer;">Ticker${arrow('ticker')}</th>
+                            <th class="left memb-sort-th" data-sort="name" style="cursor:pointer;">Name${arrow('name')}</th>
+                            <th class="left">Sector</th>
+                            <th class="memb-sort-th" data-sort="weightPct" style="cursor:pointer;">Weight (%)*${arrow('weightPct')}</th>
+                            <th class="memb-sort-th" data-sort="shares" style="cursor:pointer;">Shares${arrow('shares')}</th>
+                            <th class="memb-sort-th" data-sort="price" style="cursor:pointer;">Price${arrow('price')}</th>
+                            <th class="memb-sort-th" data-sort="changePct" style="cursor:pointer;">%Chg${arrow('changePct')}</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        ${tbodyHtml || `<tr><td colspan="8" style="text-align:center; padding:36px; color:var(--text-secondary);">Brak składników.</td></tr>`}
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    `;
+
+    bindIndexSubNav(container);
+
+    document.getElementById('memb-group-sel')?.addEventListener('change', (e) => {
+        weiState.membGroupBy = (e.currentTarget as HTMLSelectElement).value as any;
+        renderWeiTab();
+    });
+
+    const inp = document.getElementById('memb-search-inp') as HTMLInputElement | null;
+    inp?.addEventListener('input', (e) => {
+        weiState.membSearch = (e.currentTarget as HTMLInputElement).value;
+        renderWeiTab();
+        const fresh = document.getElementById('memb-search-inp') as HTMLInputElement | null;
+        if (fresh) { fresh.focus(); fresh.setSelectionRange(fresh.value.length, fresh.value.length); }
+    });
+
+    container.querySelectorAll('.memb-sort-th').forEach(th => {
+        th.addEventListener('click', (e) => {
+            const k = (e.currentTarget as HTMLElement).dataset.sort as any;
+            if (weiState.membSortBy === k) {
+                weiState.membSortDir = weiState.membSortDir === 'desc' ? 'asc' : 'desc';
+            } else {
+                weiState.membSortBy = k;
+                weiState.membSortDir = k === 'ticker' || k === 'name' ? 'asc' : 'desc';
+            }
+            renderWeiTab();
+        });
+    });
+
+    container.querySelectorAll('.memb-stock-row').forEach(row => {
+        row.addEventListener('click', (e) => {
+            const tk = (e.currentTarget as HTMLElement).dataset.ticker;
+            if (tk) openScreenerTicker(tk, 'overview');
+        });
+    });
+}
+
+// ==========================================
+// 2. MOV — EQUITY INDEX MOVERS
+// ==========================================
+function renderWeiMovView(container: HTMLElement) {
+    if (weiMovChartInstance) {
+        weiMovChartInstance.destroy();
+        weiMovChartInstance = null;
+    }
+
+    const imap = weiState.imapData;
+    const idx = imap.index;
+    const allMembers = getFlatIndexMembers(imap);
+
+    const sectorsList = Array.from(new Set(allMembers.map(m => m.sector))).sort();
+    const scoped = weiState.movGroupSector === 'ALL'
+        ? allMembers
+        : allMembers.filter(m => m.sector === weiState.movGroupSector);
+
+    const upCount = scoped.filter(m => (m.changePct ?? 0) > 0.0001).length;
+    const downCount = scoped.filter(m => (m.changePct ?? 0) < -0.0001).length;
+    const unchCount = scoped.length - upCount - downCount;
+    const totalVol = scoped.reduce((s, m) => s + (m.volume || 0), 0);
+
+    const metric = weiState.movSortMetric;
+    const valid = scoped.filter(m => (m as any)[metric] != null);
+
+    const leaders = [...valid]
+        .sort((a, b) => Number((b as any)[metric]) - Number((a as any)[metric]))
+        .slice(0, 25);
+
+    const laggards = [...valid]
+        .sort((a, b) => Number((a as any)[metric]) - Number((b as any)[metric]))
+        .slice(0, 25);
+
+    const netCls = (idx.netChg ?? 0) >= 0 ? 'wei-pos' : 'wei-neg';
+
+    const renderMovTable = (title: string, rows: FlatIndexMember[], isLeader: boolean) => `
+        <div style="border: 1px solid var(--border-color); border-radius: 5px; overflow: hidden;">
+            <div style="padding: 6px 10px; font-weight: 700; font-size: 12px; background: rgba(150,150,150,0.08); border-bottom: 1px solid var(--border-color); color: ${isLeader ? '#3CD859' : '#FF5252'};">
+                ${title}
+            </div>
+            <div style="overflow-x: auto; max-height: 46vh; overflow-y: auto;">
+                <table class="wei-table">
+                    <thead style="position: sticky; top: 0; z-index: 2;">
+                        <tr>
+                            <th class="left">#</th>
+                            <th class="left">Ticker</th>
+                            <th>Price</th>
+                            <th>${metric === 'changeAbs' ? 'Net Chg' : '% Chg'}</th>
+                            <th>${metric === 'changeAbs' ? '% Chg' : 'Net Chg'}</th>
+                            <th>Volume</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        ${rows.map((m, i) => {
+                            const val1 = metric === 'changeAbs' ? m.changeAbs : m.changePct;
+                            const val2 = metric === 'changeAbs' ? m.changePct : m.changeAbs;
+                            const fmt1 = val1 != null
+                                ? `${val1 >= 0 ? '+' : ''}${val1.toFixed(2)}${metric === 'changePct' ? '%' : ''}`
+                                : '—';
+                            const fmt2 = val2 != null
+                                ? `${val2 >= 0 ? '+' : ''}${val2.toFixed(2)}${metric === 'changeAbs' ? '%' : ''}`
+                                : '—';
+                            const cls = (val1 ?? 0) >= 0 ? 'wei-pos' : 'wei-neg';
+                            return `
+                                <tr class="wei-row mov-stock-row" data-ticker="${escapeWeiHtml(m.yahooTicker)}" title="${escapeWeiHtml(m.name)}">
+                                    <td class="left wei-dim" style="width: 30px;">${i + 1}.</td>
+                                    <td class="left">
+                                        <span class="wei-idx-name">${escapeWeiHtml(m.ticker)}</span>
+                                        <span class="wei-dim" style="font-size:10px; margin-left:4px;">${escapeWeiHtml(m.exchange)}</span>
+                                    </td>
+                                    <td style="color: #FFB300;">${m.price != null ? m.price.toFixed(2) : '—'}</td>
+                                    <td class="${cls}">${fmt1}</td>
+                                    <td class="wei-dim">${fmt2}</td>
+                                    <td style="color: var(--text-primary);">${formatCompactQty(m.volume)}</td>
+                                </tr>`;
+                        }).join('')}
+                    </tbody>
+                </table>
+            </div>
+        </div>`;
+
+    container.innerHTML = `
+        ${getWeiCSS()}
+        <div class="wei-shell">
+            <div class="wei-banner">
+                <span>${escapeWeiHtml(idx.name)} · MOV · Equity Index Movers</span>
+                ${buildIndexSubNavHtml('mov')}
+            </div>
+
+            <div class="wei-toolbar">
+                <div style="display: inline-flex; align-items: center; gap: 6px;">
+                    <span class="wei-dim">Group By Sector:</span>
+                    <select id="mov-sector-sel" class="wei-select">
+                        <option value="ALL" ${weiState.movGroupSector === 'ALL' ? 'selected' : ''}>All Sectors</option>
+                        ${sectorsList.map(s => `<option value="${escapeWeiHtml(s)}" ${weiState.movGroupSector === s ? 'selected' : ''}>${escapeWeiHtml(s)}</option>`).join('')}
+                    </select>
+                </div>
+
+                <div style="display: inline-flex; align-items: center; gap: 4px; margin-left: 8px;">
+                    <span class="wei-dim">Sort:</span>
+                    <button class="toggle-btn mov-metric-btn ${metric === 'changeAbs' ? 'active' : ''}" data-metric="changeAbs" style="font-size: 11px; padding: 3px 9px;">Net Chg</button>
+                    <button class="toggle-btn mov-metric-btn ${metric === 'changePct' ? 'active' : ''}" data-metric="changePct" style="font-size: 11px; padding: 3px 9px;">% Chg</button>
+                </div>
+            </div>
+
+            <!-- Górny panel: Statystyki + Wykres Intraday -->
+            <div style="display: grid; grid-template-columns: minmax(250px, 320px) minmax(0, 1fr); gap: 14px; padding: 12px; border-bottom: 1px solid var(--border-color); align-items: stretch;">
+                <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 6px 14px; font-size: 12px; background: rgba(150,150,150,0.04); border: 1px solid var(--border-color); border-radius: 5px; padding: 10px 12px;">
+                    <div style="display:flex; justify-content:space-between;"><span class="wei-dim">Last</span><strong>${idx.value != null ? idx.value.toFixed(2) : '—'}</strong></div>
+                    <div style="display:flex; justify-content:space-between;"><span class="wei-dim">Open</span><strong>${idx.open != null ? idx.open.toFixed(2) : '—'}</strong></div>
+                    <div style="display:flex; justify-content:space-between;"><span class="wei-dim">Net Chg</span><span class="${netCls}">${idx.netChg != null ? `${idx.netChg >= 0 ? '+' : ''}${idx.netChg.toFixed(2)}` : '—'}</span></div>
+                    <div style="display:flex; justify-content:space-between;"><span class="wei-dim">High</span><strong>${idx.high != null ? idx.high.toFixed(2) : '—'}</strong></div>
+                    <div style="display:flex; justify-content:space-between;"><span class="wei-dim">% Chg</span><span class="${netCls}">${idx.pctChg != null ? `${idx.pctChg >= 0 ? '+' : ''}${idx.pctChg.toFixed(2)}%` : '—'}</span></div>
+                    <div style="display:flex; justify-content:space-between;"><span class="wei-dim">Low</span><strong>${idx.low != null ? idx.low.toFixed(2) : '—'}</strong></div>
+                    <div style="display:flex; justify-content:space-between;"><span class="wei-dim">Vol</span><strong>${formatCompactQty(totalVol)}</strong></div>
+                    <div style="display:flex; justify-content:space-between;"><span class="wei-dim">#Up</span><strong class="wei-pos">${upCount}</strong></div>
+                    <div style="display:flex; justify-content:space-between;"><span class="wei-dim">Time</span><strong style="color:#FFB300;">${escapeWeiHtml(idx.marketTime || '—')}</strong></div>
+                    <div style="display:flex; justify-content:space-between;"><span class="wei-dim">#Down</span><strong class="wei-neg">${downCount}</strong></div>
+                    <div style="display:flex; justify-content:space-between;"><span class="wei-dim">Prev</span><strong>${idx.prevClose != null ? idx.prevClose.toFixed(2) : '—'}</strong></div>
+                    <div style="display:flex; justify-content:space-between;"><span class="wei-dim">#Unch</span><strong>${unchCount}</strong></div>
+                </div>
+
+                <div style="height: 165px; position: relative; background: rgba(0,0,0,0.18); border: 1px solid var(--border-color); border-radius: 5px; padding: 6px;">
+                    <canvas id="wei-mov-intraday-chart"></canvas>
+                </div>
+            </div>
+
+            <!-- Dolny panel: Leaders vs Laggards -->
+            <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(340px, 1fr)); gap: 12px; padding: 12px;">
+                ${renderMovTable('Leaders', leaders, true)}
+                ${renderMovTable('Laggards', laggards, false)}
+            </div>
+        </div>
+    `;
+
+    // Rysowanie wykresu intraday ze sparkline
+    const ctx = document.getElementById('wei-mov-intraday-chart') as HTMLCanvasElement | null;
+    const pts: number[] = Array.isArray(idx.sparkline?.currDay) && idx.sparkline.currDay.length >= 2
+        ? idx.sparkline.currDay
+        : (Array.isArray(idx.sparkline?.prevDay) ? idx.sparkline.prevDay : []);
+
+    if (ctx && pts.length >= 2) {
+        weiMovChartInstance = new Chart(ctx, {
+            type: 'line',
+            data: {
+                labels: pts.map((_, i) => String(i)),
+                datasets: [{
+                    label: idx.name,
+                    data: pts,
+                    borderColor: '#eab308',
+                    backgroundColor: 'rgba(234, 179, 8, 0.12)',
+                    borderWidth: 1.6,
+                    pointRadius: 0,
+                    fill: true,
+                    tension: 0.1
+                }]
+            },
+            options: {
+                responsive: true,
+                maintainAspectRatio: false,
+                plugins: { legend: { display: false } },
+                scales: {
+                    x: { display: false },
+                    y: {
+                        position: 'right',
+                        grid: { color: 'rgba(150,150,150,0.12)' },
+                        ticks: { color: '#94a3b8', font: { size: 10 } }
+                    }
+                }
+            }
+        });
+    }
+
+    bindIndexSubNav(container);
+
+    document.getElementById('mov-sector-sel')?.addEventListener('change', (e) => {
+        weiState.movGroupSector = (e.currentTarget as HTMLSelectElement).value;
+        renderWeiTab();
+    });
+
+    container.querySelectorAll('.mov-metric-btn').forEach(btn => {
+        btn.addEventListener('click', (e) => {
+            weiState.movSortMetric = (e.currentTarget as HTMLElement).dataset.metric as any;
+            renderWeiTab();
+        });
+    });
+
+    container.querySelectorAll('.mov-stock-row').forEach(row => {
+        row.addEventListener('click', (e) => {
+            const tk = (e.currentTarget as HTMLElement).dataset.ticker;
+            if (tk) openScreenerTicker(tk, 'overview');
+        });
+    });
+}
+
+// ==========================================
+// 3. ICS — INDUSTRY CLASSIFICATION BROWSER
+// ==========================================
+function renderWeiIcsView(container: HTMLElement) {
+    const imap = weiState.imapData;
+    const idx = imap.index;
+    const allMembers = getFlatIndexMembers(imap);
+
+    // Budowa drzewa Sector -> Industry
+    const sectorMap = new Map<string, { name: string; members: FlatIndexMember[]; industries: Map<string, FlatIndexMember[]> }>();
+    for (const m of allMembers) {
+        if (!sectorMap.has(m.sector)) {
+            sectorMap.set(m.sector, { name: m.sector, members: [], industries: new Map() });
+        }
+        const sObj = sectorMap.get(m.sector)!;
+        sObj.members.push(m);
+        if (!sObj.industries.has(m.industry)) sObj.industries.set(m.industry, []);
+        sObj.industries.get(m.industry)!.push(m);
+    }
+
+    const sectorsArr = Array.from(sectorMap.values()).sort((a, b) => a.name.localeCompare(b.name));
+    if (!weiState.icsSelectedSector && sectorsArr.length > 0) {
+        weiState.icsSelectedSector = sectorsArr[0].name;
+    }
+
+    const searchQ = weiState.icsSearch.trim().toLowerCase();
+
+    // Lewa kolumna: drzewo klasyfikacji
+    let treeHtml = '';
+    for (const sec of sectorsArr) {
+        const indEntries = Array.from(sec.industries.entries()).sort((a, b) => a[0].localeCompare(b[0]));
+        const matchingInds = searchQ
+            ? indEntries.filter(([indName]) => indName.toLowerCase().includes(searchQ))
+            : indEntries;
+
+        const secMatches = !searchQ || sec.name.toLowerCase().includes(searchQ) || matchingInds.length > 0;
+        if (!secMatches) continue;
+
+        const isExp = weiState.icsExpandedSectors.has(sec.name) || Boolean(searchQ && matchingInds.length > 0);
+        const isSelSec = weiState.icsSelectedSector === sec.name && !weiState.icsSelectedIndustry;
+
+        treeHtml += `
+            <tr class="wei-row ics-sec-row" data-sec="${escapeWeiHtml(sec.name)}"
+                style="${isSelSec ? 'background: rgba(37, 99, 235, 0.35);' : ''}">
+                <td class="left" style="font-weight: 700; color: var(--text-primary);">
+                    <span class="ics-toggle-btn" data-sec="${escapeWeiHtml(sec.name)}"
+                        style="display:inline-block; width:16px; text-align:center; border:1px solid var(--border-color); margin-right:6px; font-size:10px; line-height:14px;">
+                        ${isExp ? '−' : '+'}
+                    </span>
+                    ${escapeWeiHtml(sec.name)}
+                </td>
+                <td style="color: var(--text-primary); font-weight: 600;">${sec.members.length}</td>
+            </tr>`;
+
+        if (isExp) {
+            for (const [indName, indMembers] of matchingInds) {
+                const isSelInd = weiState.icsSelectedSector === sec.name && weiState.icsSelectedIndustry === indName;
+                treeHtml += `
+                    <tr class="wei-row ics-ind-row" data-sec="${escapeWeiHtml(sec.name)}" data-ind="${escapeWeiHtml(indName)}"
+                        style="${isSelInd ? 'background: rgba(37, 99, 235, 0.35);' : ''}">
+                        <td class="left" style="padding-left: 28px; color: #FFB300; font-size: 11.5px;">
+                            ${escapeWeiHtml(indName)}
+                        </td>
+                        <td class="wei-dim" style="font-size: 11.5px;">${indMembers.length}</td>
+                    </tr>`;
+            }
+        }
+    }
+
+    // Prawa kolumna: Industry Summary dla wybranego sektora lub branży
+    const activeSecObj = weiState.icsSelectedSector ? sectorMap.get(weiState.icsSelectedSector) : null;
+    let activeMembers: FlatIndexMember[] = activeSecObj
+        ? (weiState.icsSelectedIndustry
+            ? (activeSecObj.industries.get(weiState.icsSelectedIndustry) || [])
+            : activeSecObj.members)
+        : allMembers;
+
+    const minCapB = parseFloat(weiState.icsMinCapB);
+    if (Number.isFinite(minCapB) && minCapB > 0) {
+        activeMembers = activeMembers.filter(m => (m.marketCap || 0) >= minCapB * 1e9);
+    }
+
+    const totalMcap = activeMembers.reduce((s, m) => s + (m.marketCap || 0), 0);
+    const totalRev = activeMembers.reduce((s, m) => s + (m.revenue || 0), 0);
+
+    const peItems = activeMembers.filter(m => m.pe != null && m.pe > 0 && m.pe < 200);
+    const avgPe = peItems.length > 0
+        ? peItems.reduce((s, m) => s + (m.pe || 0), 0) / peItems.length
+        : null;
+
+    const grItems = activeMembers.filter(m => m.revGrowth != null);
+    const avgRevGrowth = grItems.length > 0
+        ? grItems.reduce((s, m) => s + (m.revGrowth || 0), 0) / grItems.length
+        : null;
+
+    const sortedMembers = [...activeMembers].sort((a, b) => {
+        if (weiState.icsSortBy === 'marketCap') return (b.marketCap || 0) - (a.marketCap || 0);
+        if (weiState.icsSortBy === 'pe') return (b.pe || 0) - (a.pe || 0);
+        return (b.revenue || 0) - (a.revenue || 0);
+    });
+
+    const selectedTitle = weiState.icsSelectedIndustry
+        ? `${weiState.icsSelectedSector} › ${weiState.icsSelectedIndustry}`
+        : (weiState.icsSelectedSector || idx.name);
+
+    container.innerHTML = `
+        ${getWeiCSS()}
+        <div class="wei-shell">
+            <div class="wei-banner">
+                <span>${escapeWeiHtml(idx.name)} · ICS · Classification Browser</span>
+                ${buildIndexSubNavHtml('ics')}
+            </div>
+
+            <div class="wei-toolbar" style="justify-content: space-between;">
+                <div>
+                    <span class="wei-dim">Classification:</span> <strong style="color:#FFB300;">GICS</strong>
+                    <span class="wei-dim" style="margin-left: 12px;">Selected Industry:</span>
+                    <strong style="color: var(--text-primary);">${escapeWeiHtml(selectedTitle)}</strong>
+                </div>
+                <button id="ics-open-eqs-btn" class="toggle-btn" style="font-size: 11px; padding: 3px 10px; color: #FFB300;">
+                    Equity Screening | EQS »
+                </button>
+            </div>
+
+            <div style="display: grid; grid-template-columns: minmax(260px, 340px) minmax(0, 1fr); gap: 0; align-items: stretch;">
+                <!-- LEWY PANEL: Hierarchia -->
+                <div style="border-right: 1px solid var(--border-color); display: flex; flex-direction: column;">
+                    <div style="padding: 8px; border-bottom: 1px solid var(--border-color);">
+                        <input id="ics-search-inp" type="text" value="${escapeWeiHtml(weiState.icsSearch)}"
+                            placeholder="<Search for an Industry>"
+                            style="width: 100%; box-sizing: border-box; padding: 5px 8px; border-radius: 4px; border: 1px solid #d97706; background: rgba(217,119,6,0.16); color: var(--text-primary); font-size: 12px; outline: none;" />
+                    </div>
+                    <div style="overflow-y: auto; max-height: 66vh;">
+                        <table class="wei-table">
+                            <thead>
+                                <tr>
+                                    <th class="left">Classification Hierarchy</th>
+                                    <th>Count</th>
+                                </tr>
+                            </thead>
+                            <tbody>${treeHtml}</tbody>
+                        </table>
+                    </div>
+                </div>
+
+                <!-- PRAWY PANEL: Industry Summary + Member Companies -->
+                <div style="padding: 12px; display: flex; flex-direction: column; gap: 12px;">
+                    <div style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap; font-size: 12px;">
+                        <strong style="font-size: 13px; color: var(--text-primary);">Industry Summary</strong>
+                        <label style="margin-left: auto; display: inline-flex; align-items: center; gap: 6px;">
+                            <span class="wei-dim">Mkt Cap ($B) &gt;</span>
+                            <input id="ics-mincap-inp" type="number" step="1" value="${escapeWeiHtml(weiState.icsMinCapB)}" placeholder="0"
+                                style="width: 72px; padding: 3px 6px; border-radius: 4px; border: 1px solid var(--border-color); background: var(--search-bg); color: var(--text-primary); font-size: 12px;" />
+                        </label>
+                    </div>
+
+                    <!-- Aggregate Statistics -->
+                    <div style="border: 1px solid var(--border-color); border-radius: 5px; overflow: hidden;">
+                        <table class="wei-table">
+                            <thead>
+                                <tr>
+                                    <th class="left">Aggregate Statistics</th>
+                                    <th>Value</th>
+                                    <th>Count</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                <tr class="wei-row"><td class="left" style="color:#FFB300;">Total Market Cap</td><td style="font-weight:700;">${formatLargeNumber(totalMcap)}</td><td>${activeMembers.filter(m => m.marketCap).length}</td></tr>
+                                <tr class="wei-row"><td class="left" style="color:#FFB300;">Average Price/Earnings</td><td style="font-weight:700;">${avgPe != null ? avgPe.toFixed(2) : '—'}</td><td>${peItems.length}</td></tr>
+                                <tr class="wei-row"><td class="left" style="color:#FFB300;">Total Industry Revenue (TTM)</td><td style="font-weight:700;">${totalRev > 0 ? formatLargeNumber(totalRev) : '—'}</td><td>${activeMembers.filter(m => m.revenue).length}</td></tr>
+                                <tr class="wei-row"><td class="left" style="color:#FFB300;">Industry Rev. 1YR Growth (Avg)</td><td class="${avgRevGrowth == null ? 'wei-dim' : avgRevGrowth >= 0 ? 'wei-pos' : 'wei-neg'}">${avgRevGrowth != null ? `${avgRevGrowth >= 0 ? '+' : ''}${avgRevGrowth.toFixed(2)}%` : '—'}</td><td>${grItems.length}</td></tr>
+                            </tbody>
+                        </table>
+                    </div>
+
+                    <!-- Member Companies -->
+                    <div style="border: 1px solid var(--border-color); border-radius: 5px; overflow: hidden; max-height: 44vh; overflow-y: auto;">
+                        <table class="wei-table">
+                            <thead style="position: sticky; top: 0; z-index: 2;">
+                                <tr>
+                                    <th class="left">#</th>
+                                    <th class="left">Member Companies</th>
+                                    <th class="ics-sort-th" data-sort="marketCap" style="cursor:pointer;">Mkt Cap${weiState.icsSortBy === 'marketCap' ? ' ▼' : ''}</th>
+                                    <th class="ics-sort-th" data-sort="revenue" style="cursor:pointer;">Ind Rev${weiState.icsSortBy === 'revenue' ? ' ▼' : ''}</th>
+                                    <th>% Tot Rev</th>
+                                    <th class="ics-sort-th" data-sort="pe" style="cursor:pointer;">P/E${weiState.icsSortBy === 'pe' ? ' ▼' : ''}</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                ${sortedMembers.map((m, i) => {
+                                    const pctRev = totalRev > 0 && m.revenue != null ? (m.revenue / totalRev) * 100 : null;
+                                    return `
+                                        <tr class="wei-row ics-comp-row" data-ticker="${escapeWeiHtml(m.yahooTicker)}">
+                                            <td class="left wei-dim" style="width: 34px;">${i + 1})</td>
+                                            <td class="left">
+                                                <span class="wei-idx-name">${escapeWeiHtml(m.ticker)}</span>
+                                                <span style="color: var(--text-secondary); margin-left: 6px; font-size: 11px;">${escapeWeiHtml(m.name)}</span>
+                                            </td>
+                                            <td style="color: #FFB300;">${formatLargeNumber(m.marketCap)}</td>
+                                            <td style="color: #FFB300;">${m.revenue != null ? formatLargeNumber(m.revenue) : '—'}</td>
+                                            <td style="color: var(--text-primary);">${pctRev != null ? pctRev.toFixed(2) + '%' : '—'}</td>
+                                            <td class="wei-dim">${m.pe != null ? m.pe.toFixed(1) : '—'}</td>
+                                        </tr>`;
+                                }).join('')}
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+            </div>
+        </div>
+    `;
+
+    bindIndexSubNav(container);
+
+    document.getElementById('ics-open-eqs-btn')?.addEventListener('click', () => {
+        navigateToBbgAction(BBG_ACTIONS.EQS, null);
+    });
+
+    const searchInp = document.getElementById('ics-search-inp') as HTMLInputElement | null;
+    searchInp?.addEventListener('input', (e) => {
+        weiState.icsSearch = (e.currentTarget as HTMLInputElement).value;
+        renderWeiTab();
+        const fresh = document.getElementById('ics-search-inp') as HTMLInputElement | null;
+        if (fresh) { fresh.focus(); fresh.setSelectionRange(fresh.value.length, fresh.value.length); }
+    });
+
+    const minCapInp = document.getElementById('ics-mincap-inp') as HTMLInputElement | null;
+    minCapInp?.addEventListener('input', (e) => {
+        weiState.icsMinCapB = (e.currentTarget as HTMLInputElement).value;
+        renderWeiTab();
+        const fresh = document.getElementById('ics-mincap-inp') as HTMLInputElement | null;
+        if (fresh) { fresh.focus(); fresh.setSelectionRange(fresh.value.length, fresh.value.length); }
+    });
+
+    container.querySelectorAll('.ics-toggle-btn').forEach(btn => {
+        btn.addEventListener('click', (e) => {
+            e.stopPropagation();
+            const sec = (e.currentTarget as HTMLElement).dataset.sec!;
+            if (weiState.icsExpandedSectors.has(sec)) weiState.icsExpandedSectors.delete(sec);
+            else weiState.icsExpandedSectors.add(sec);
+            renderWeiTab();
+        });
+    });
+
+    container.querySelectorAll('.ics-sec-row').forEach(row => {
+        row.addEventListener('click', (e) => {
+            const sec = (e.currentTarget as HTMLElement).dataset.sec!;
+            weiState.icsSelectedSector = sec;
+            weiState.icsSelectedIndustry = null;
+            renderWeiTab();
+        });
+    });
+
+    container.querySelectorAll('.ics-ind-row').forEach(row => {
+        row.addEventListener('click', (e) => {
+            const el = e.currentTarget as HTMLElement;
+            weiState.icsSelectedSector = el.dataset.sec || null;
+            weiState.icsSelectedIndustry = el.dataset.ind || null;
+            renderWeiTab();
+        });
+    });
+
+    container.querySelectorAll('.ics-sort-th').forEach(th => {
+        th.addEventListener('click', (e) => {
+            weiState.icsSortBy = (e.currentTarget as HTMLElement).dataset.sort as any;
+            renderWeiTab();
+        });
+    });
+
+    container.querySelectorAll('.ics-comp-row').forEach(row => {
+        row.addEventListener('click', (e) => {
+            const tk = (e.currentTarget as HTMLElement).dataset.ticker;
+            if (tk) openScreenerTicker(tk, 'overview');
+        });
+    });
+}
+
+
 function renderWeiTab() {
     const container = document.getElementById('wei-container');
     if (!container) return;
-    if (weiState.view === 'imap') {
-        renderWeiImapView(container);
-    } else {
+
+    if (weiState.view === 'wei') {
         renderWeiOverviewView(container);
+        return;
     }
+
+    if (weiState.imapLoading || !weiState.imapData) {
+        renderWeiImapView(container); // obsługuje wspólny loader i komunikat błędu
+        return;
+    }
+
+    if (weiState.view === 'memb') renderWeiMembView(container);
+    else if (weiState.view === 'mov') renderWeiMovView(container);
+    else if (weiState.view === 'ics') renderWeiIcsView(container);
+    else renderWeiImapView(container);
 }
+
 
 
 // ==========================================
@@ -14250,5 +15078,453 @@ function renderRskcTab() {
             renderRskcTab();
             finder?.runSearch(nextVal);
         });
+    });
+}
+
+
+
+// ==========================================
+// --- MODUŁ ECFC (ECONOMIC FORECASTS) ---
+// ==========================================
+
+const ecfcState = {
+    country: 'US',
+    contributor: 'imf' as 'imf' | 'fomc',
+    loading: false,
+    data: null as any,
+    selectedRowId: 'gdp' as string | null
+};
+let ecfcChartInstance: any = null;
+
+async function loadAndRenderEcfcTab(forceRefresh = false) {
+    if (!forceRefresh && ecfcState.data &&
+        ecfcState.data.countryCode === ecfcState.country &&
+        ecfcState.data.contributor === ecfcState.contributor) {
+        renderEcfcTab();
+        return;
+    }
+
+    ecfcState.loading = true;
+    renderEcfcTab();
+
+    try {
+        const api = (window as any).electronAPI;
+        ecfcState.data = api?.getEcfcData
+            ? await api.getEcfcData({
+                  country: ecfcState.country,
+                  contributor: ecfcState.contributor,
+                  forceRefresh
+              })
+            : null;
+    } catch (err) {
+        console.error('Błąd ładowania ECFC:', err);
+        ecfcState.data = null;
+    } finally {
+        ecfcState.loading = false;
+        if (currentMainTab === 'ecfc') renderEcfcTab();
+    }
+}
+
+function renderEcfcTab() {
+    const container = document.getElementById('ecfc-container');
+    if (!container) return;
+
+    if (ecfcChartInstance) {
+        ecfcChartInstance.destroy();
+        ecfcChartInstance = null;
+    }
+
+    const d = ecfcState.data;
+    const countries = [
+        { code: 'US', label: 'United States' },
+        { code: 'PL', label: 'Poland' },
+        { code: 'EA', label: 'Euro Area' },
+        { code: 'DE', label: 'Germany' },
+        { code: 'UK', label: 'United Kingdom' },
+        { code: 'JP', label: 'Japan' },
+        { code: 'AU', label: 'Australia' },
+        { code: 'CN', label: 'China' },
+        { code: 'CA', label: 'Canada' }
+    ];
+
+    if (ecfcState.loading) {
+        container.innerHTML = `
+            ${getWeiCSS()}
+            <div class="wei-shell" style="padding: 60px 20px; text-align: center; color: var(--text-secondary);">
+                <i class="fa-solid fa-circle-notch fa-spin" style="margin-right: 8px;"></i>
+                Pobieranie prognoz makroekonomicznych (ECFC)...
+            </div>`;
+        return;
+    }
+
+    const years: string[] = d?.years || [];
+    const cutoff = d?.actualCutoffYear ?? (new Date().getFullYear() - 1);
+    const sections: any[] = d?.sections || [];
+
+    const allRows = sections.flatMap(s => s.rows || []);
+    const activeRow = allRows.find(r => r.id === ecfcState.selectedRowId) || allRows[0] || null;
+    if (activeRow) ecfcState.selectedRowId = activeRow.id;
+
+    let rowCounter = 1;
+    const tbodyHtml = sections.map(sec => {
+        const headerRow = `
+            <tr class="wei-region-row">
+                <td colspan="${years.length + 1}" class="left" style="color: #60a5fa;">${escapeWeiHtml(sec.title)}</td>
+            </tr>`;
+
+        const rowsHtml = (sec.rows || []).map((r: any) => {
+            const idx = rowCounter++;
+            const isSel = activeRow && activeRow.id === r.id;
+            const cells = years.map(y => {
+                const v = r.values?.[y];
+                const isForecast = Number(y) > cutoff;
+                const color = isForecast ? '#f8fafc' : '#FFB300';
+                const weight = isForecast ? '700' : '500';
+                return `<td style="color:${v != null ? color : 'var(--text-secondary)'}; font-weight:${weight};">${v != null ? Number(v).toFixed(2) : '—'}</td>`;
+            }).join('');
+
+            return `
+                <tr class="wei-row ecfc-metric-row" data-row-id="${escapeWeiHtml(r.id)}"
+                    style="${isSel ? 'background: rgba(37,99,235,0.28);' : ''}">
+                    <td class="left">
+                        <span class="wei-dim" style="margin-right: 6px;">${idx})</span>
+                        <span class="wei-idx-name">${escapeWeiHtml(r.label)}</span>
+                    </td>
+                    ${cells}
+                </tr>`;
+        }).join('');
+
+        return headerRow + rowsHtml;
+    }).join('');
+
+    container.innerHTML = `
+        ${getWeiCSS()}
+        <div class="wei-shell">
+            <div class="wei-banner">
+                <span>ECFC · Economic Forecasts (${escapeWeiHtml(d?.countryName || ecfcState.country)})</span>
+                <button id="ecfc-refresh-btn" style="background: rgba(0,0,0,0.28); color: #fff; border: 1px solid rgba(255,255,255,0.25); border-radius: 4px; padding: 3px 10px; font-size: 11.5px; cursor: pointer;">
+                    <i class="fa-solid fa-rotate-right" style="margin-right: 5px;"></i>Odśwież
+                </button>
+            </div>
+
+            <div class="wei-toolbar">
+                <div style="display: inline-flex; align-items: center; gap: 6px;">
+                    <span class="wei-dim">Country:</span>
+                    <select id="ecfc-country-sel" class="wei-select">
+                        ${countries.map(c => `<option value="${c.code}" ${ecfcState.country === c.code ? 'selected' : ''}>${c.label}</option>`).join('')}
+                    </select>
+                </div>
+
+                <div style="display: inline-flex; align-items: center; gap: 6px; margin-left: 8px;">
+                    <span class="wei-dim">Contributor:</span>
+                    <select id="ecfc-contrib-sel" class="wei-select">
+                        <option value="imf" ${ecfcState.contributor === 'imf' ? 'selected' : ''}>IMF WEO (Official)</option>
+                        ${ecfcState.country === 'US' ? `<option value="fomc" ${ecfcState.contributor === 'fomc' ? 'selected' : ''}>FOMC SEP (Federal Reserve)</option>` : ''}
+                    </select>
+                </div>
+
+                <span style="margin-left: auto; font-size: 11px;">
+                    <span style="color: #FFB300; font-weight: 700;">■ Actual</span>
+                    <span style="color: #f8fafc; font-weight: 700; margin-left: 10px;">■ Forecast</span>
+                </span>
+            </div>
+
+            <div style="overflow-x: auto;">
+                <table class="wei-table">
+                    <thead>
+                        <tr>
+                            <th class="left">Indicator</th>
+                            ${years.map(y => `<th>${y}${Number(y) > cutoff ? 'E' : ''}</th>`).join('')}
+                        </tr>
+                    </thead>
+                    <tbody>
+                        ${tbodyHtml || `<tr><td colspan="6" style="text-align:center; padding:36px;" class="wei-dim">Brak danych.</td></tr>`}
+                    </tbody>
+                </table>
+            </div>
+
+            ${activeRow ? `
+            <div style="padding: 12px 14px; border-top: 1px solid var(--border-color);">
+                <div style="font-size: 12px; color: var(--text-secondary); margin-bottom: 6px;">
+                    Wykres: <strong style="color: #FFB300;">${escapeWeiHtml(activeRow.label)}</strong> · ${escapeWeiHtml(d?.contributorLabel || '')}
+                </div>
+                <div style="height: 200px; position: relative;">
+                    <canvas id="ecfc-row-chart"></canvas>
+                </div>
+            </div>` : ''}
+        </div>
+    `;
+
+    if (activeRow) {
+        const ctx = document.getElementById('ecfc-row-chart') as HTMLCanvasElement | null;
+        if (ctx) {
+            const vals = years.map(y => activeRow.values?.[y] ?? null);
+            const colors = years.map(y => Number(y) > cutoff ? 'rgba(96, 165, 250, 0.85)' : 'rgba(255, 179, 0, 0.85)');
+            ecfcChartInstance = new Chart(ctx, {
+                type: 'bar',
+                data: {
+                    labels: years.map(y => Number(y) > cutoff ? `${y}E` : y),
+                    datasets: [{
+                        label: activeRow.label,
+                        data: vals,
+                        backgroundColor: colors,
+                        borderRadius: 3,
+                        barPercentage: 0.55
+                    }]
+                },
+                options: {
+                    responsive: true,
+                    maintainAspectRatio: false,
+                    plugins: { legend: { display: false } },
+                    scales: {
+                        x: { grid: { display: false }, ticks: { color: '#94a3b8' } },
+                        y: { grid: { color: 'rgba(150,150,150,0.12)' }, ticks: { color: '#94a3b8' } }
+                    }
+                }
+            });
+        }
+    }
+
+    document.getElementById('ecfc-refresh-btn')?.addEventListener('click', () => loadAndRenderEcfcTab(true));
+    document.getElementById('ecfc-country-sel')?.addEventListener('change', (e) => {
+        ecfcState.country = (e.currentTarget as HTMLSelectElement).value;
+        if (ecfcState.country !== 'US') ecfcState.contributor = 'imf';
+        loadAndRenderEcfcTab(false);
+    });
+    document.getElementById('ecfc-contrib-sel')?.addEventListener('change', (e) => {
+        ecfcState.contributor = (e.currentTarget as HTMLSelectElement).value as 'imf' | 'fomc';
+        loadAndRenderEcfcTab(false);
+    });
+    container.querySelectorAll('.ecfc-metric-row').forEach(row => {
+        row.addEventListener('click', (e) => {
+            ecfcState.selectedRowId = (e.currentTarget as HTMLElement).dataset.rowId || null;
+            renderEcfcTab();
+        });
+    });
+}
+
+// ==========================================
+// --- MODUŁ WIRP (WORLD INTEREST RATE PROB) ---
+// ==========================================
+
+const wirpState = {
+    loading: false,
+    data: null as any,
+    checkedMeetings: new Set<string>(),
+    histMeeting: null as string | null
+};
+let wirpBarChartInstance: any = null;
+let wirpHistChartInstance: any = null;
+
+async function loadAndRenderWirpTab(forceRefresh = false) {
+    if (!forceRefresh && wirpState.data) {
+        renderWirpTab();
+        return;
+    }
+
+    wirpState.loading = true;
+    renderWirpTab();
+
+    try {
+        const api = (window as any).electronAPI;
+        const res = api?.getWirpData ? await api.getWirpData({ forceRefresh }) : null;
+        wirpState.data = res;
+        if (res?.meetings?.length > 0) {
+            wirpState.checkedMeetings = new Set(res.meetings.slice(0, 2).map((m: any) => m.meetingDate));
+            wirpState.histMeeting = res.meetings[0].meetingDate;
+        }
+    } catch (err) {
+        console.error('Błąd ładowania WIRP:', err);
+        wirpState.data = null;
+    } finally {
+        wirpState.loading = false;
+        if (currentMainTab === 'wirp') renderWirpTab();
+    }
+}
+
+function renderWirpTab() {
+    const container = document.getElementById('wirp-container');
+    if (!container) return;
+
+    if (wirpBarChartInstance) { wirpBarChartInstance.destroy(); wirpBarChartInstance = null; }
+    if (wirpHistChartInstance) { wirpHistChartInstance.destroy(); wirpHistChartInstance = null; }
+
+    if (wirpState.loading) {
+        container.innerHTML = `
+            ${getWeiCSS()}
+            <div class="wei-shell" style="padding: 60px 20px; text-align: center; color: var(--text-secondary);">
+                <i class="fa-solid fa-circle-notch fa-spin" style="margin-right: 8px;"></i>
+                Wyliczanie prawdopodobieństw stóp procentowych z 30-Day Fed Funds Futures (WIRP)...
+            </div>`;
+        return;
+    }
+
+    const d = wirpState.data;
+    const meetings: any[] = d?.meetings || [];
+    const rateCols: string[] = d?.rateColumns || [];
+
+    if (!d || meetings.length === 0) {
+        container.innerHTML = `
+            ${getWeiCSS()}
+            <div class="wei-shell" style="padding: 48px 20px; text-align: center; color: var(--text-secondary);">
+                Brak danych WIRP. Kliknij Odśwież.
+            </div>`;
+        return;
+    }
+
+    const activeHist = meetings.find(m => m.meetingDate === wirpState.histMeeting) || meetings[0];
+    const barColors = ['#ef4444', '#38bdf8', '#22c55e', '#f59e0b', '#a855f7'];
+
+    const tbodyHtml = meetings.map(m => {
+        const isChecked = wirpState.checkedMeetings.has(m.meetingDate);
+        const cells = rateCols.map(rc => {
+            const p = m.probs?.[rc] ?? 0;
+            return `<td style="color:${p > 0 ? '#FFB300' : 'var(--text-secondary)'}; font-weight:${p >= 50 ? '700' : '500'};">${p > 0 ? p.toFixed(1) + '%' : '--'}</td>`;
+        }).join('');
+
+        return `
+            <tr class="wei-row wirp-meet-row" data-date="${m.meetingDate}">
+                <td class="left" style="width: 28px;">
+                    <input type="checkbox" class="wirp-chk" data-date="${m.meetingDate}" ${isChecked ? 'checked' : ''} />
+                </td>
+                <td class="left" style="color:#FFB300; font-weight:600;">${m.meetingDate}</td>
+                <td style="color:var(--text-primary); font-weight:700;">${m.impliedRate.toFixed(2)}%</td>
+                <td class="${m.hikesCuts25 >= 0 ? 'wei-pos' : 'wei-neg'}">${m.hikesCuts25 >= 0 ? '+' : ''}${m.hikesCuts25.toFixed(2)}</td>
+                ${cells}
+            </tr>`;
+    }).join('');
+
+    container.innerHTML = `
+        ${getWeiCSS()}
+        <div class="wei-shell">
+            <div class="wei-banner">
+                <span>WIRP · World Interest Rate Probability (${escapeWeiHtml(d.country)})</span>
+                <button id="wirp-refresh-btn" style="background: rgba(0,0,0,0.28); color: #fff; border: 1px solid rgba(255,255,255,0.25); border-radius: 4px; padding: 3px 10px; font-size: 11.5px; cursor: pointer;">
+                    <i class="fa-solid fa-rotate-right" style="margin-right: 5px;"></i>Odśwież
+                </button>
+            </div>
+
+            <div class="wei-toolbar" style="justify-content: space-between;">
+                <div style="display:flex; gap:14px; flex-wrap:wrap;">
+                    <span>Instrument: <strong style="color:#FFB300;">${escapeWeiHtml(d.instrument)}</strong></span>
+                    <span>Current Target: <strong style="color:#3CD859;">${escapeWeiHtml(d.currentRange)}</strong> (EFFR ${d.currentEffective.toFixed(2)}%)</span>
+                </div>
+                <span class="wei-dim">Calculated: <strong style="color:#FFB300;">${escapeWeiHtml(d.calculatedDate)}</strong></span>
+            </div>
+
+            <!-- Górny panel: Wykres słupkowy zaznaczonych posiedzeń + Tabela prawdopodobieństw -->
+            <div style="display: grid; grid-template-columns: minmax(280px, 0.95fr) minmax(360px, 1.35fr); gap: 12px; padding: 12px; border-bottom: 1px solid var(--border-color); align-items: stretch;">
+                <div style="background: rgba(0,0,0,0.2); border: 1px solid var(--border-color); border-radius: 5px; padding: 10px; display: flex; flex-direction: column;">
+                    <div style="font-size: 12px; font-weight: 700; color: var(--text-primary); margin-bottom: 6px;">Current Implied Probabilities (%)</div>
+                    <div style="flex: 1; min-height: 220px; position: relative;">
+                        <canvas id="wirp-bar-chart"></canvas>
+                    </div>
+                </div>
+
+                <div style="overflow-x: auto; border: 1px solid var(--border-color); border-radius: 5px;">
+                    <table class="wei-table">
+                        <thead>
+                            <tr>
+                                <th class="left"></th>
+                                <th class="left">Meeting</th>
+                                <th>Impl. Rate</th>
+                                <th>#Hikes/Cuts</th>
+                                ${rateCols.map(rc => `<th>${rc}%</th>`).join('')}
+                            </tr>
+                        </thead>
+                        <tbody>${tbodyHtml}</tbody>
+                    </table>
+                </div>
+            </div>
+
+            <!-- Dolny panel: Historical Analysis for Meeting -->
+            <div style="padding: 12px;">
+                <div style="display: flex; align-items: center; gap: 10px; margin-bottom: 8px; flex-wrap: wrap;">
+                    <strong style="font-size: 12.5px; color: var(--text-primary);">Historical Analysis for Meeting:</strong>
+                    <select id="wirp-hist-sel" class="wei-select">
+                        ${meetings.map(m => `<option value="${m.meetingDate}" ${activeHist.meetingDate === m.meetingDate ? 'selected' : ''}>${m.meetingDate} (${m.symbol})</option>`).join('')}
+                    </select>
+                </div>
+                <div style="height: 200px; position: relative; background: rgba(0,0,0,0.2); border: 1px solid var(--border-color); border-radius: 5px; padding: 8px;">
+                    <canvas id="wirp-hist-chart"></canvas>
+                </div>
+            </div>
+        </div>
+    `;
+
+    // 1. Wykres słupkowy dla zaznaczonych posiedzeń
+    const barCtx = document.getElementById('wirp-bar-chart') as HTMLCanvasElement | null;
+    if (barCtx) {
+        const selectedList = meetings.filter(m => wirpState.checkedMeetings.has(m.meetingDate));
+        const datasets = selectedList.map((m, idx) => ({
+            label: m.meetingDate,
+            data: rateCols.map(rc => m.probs?.[rc] ?? 0),
+            backgroundColor: barColors[idx % barColors.length],
+            borderRadius: 2
+        }));
+
+        wirpBarChartInstance = new Chart(barCtx, {
+            type: 'bar',
+            data: { labels: rateCols.map(r => `${r}%`), datasets },
+            options: {
+                responsive: true,
+                maintainAspectRatio: false,
+                plugins: { legend: { position: 'top', labels: { color: '#e2e8f0', boxWidth: 10, font: { size: 11 } } } },
+                scales: {
+                    x: { grid: { display: false }, ticks: { color: '#94a3b8' } },
+                    y: { min: 0, max: 100, grid: { color: 'rgba(150,150,150,0.12)' }, ticks: { color: '#94a3b8', callback: (v: any) => `${v}%` } }
+                }
+            }
+        });
+    }
+
+    // 2. Wykres historyczny prawdopodobieństw dla wybranego posiedzenia
+    const histCtx = document.getElementById('wirp-hist-chart') as HTMLCanvasElement | null;
+    if (histCtx && activeHist?.history?.length > 0) {
+        const labels = activeHist.history.map((h: any) => h.date);
+        const topRates: string[] = activeHist.topRates || [];
+        const lineColors = ['#eab308', '#ef4444', '#38bdf8'];
+
+        wirpHistChartInstance = new Chart(histCtx, {
+            type: 'line',
+            data: {
+                labels,
+                datasets: topRates.map((rateKey, idx) => ({
+                    label: `Target ${rateKey}%`,
+                    data: activeHist.history.map((h: any) => h.probs?.[rateKey] ?? 0),
+                    borderColor: lineColors[idx % lineColors.length],
+                    borderWidth: 1.8,
+                    pointRadius: 0,
+                    tension: 0.1
+                }))
+            },
+            options: {
+                responsive: true,
+                maintainAspectRatio: false,
+                interaction: { mode: 'index', intersect: false },
+                plugins: { legend: { position: 'top', labels: { color: '#e2e8f0', boxWidth: 10, font: { size: 11 } } } },
+                scales: {
+                    x: { grid: { display: false }, ticks: { maxTicksLimit: 10, color: '#94a3b8', font: { size: 10 } } },
+                    y: { min: 0, max: 100, position: 'right', grid: { color: 'rgba(150,150,150,0.12)' }, ticks: { color: '#94a3b8', callback: (v: any) => `${v}%` } }
+                }
+            }
+        });
+    }
+
+    document.getElementById('wirp-refresh-btn')?.addEventListener('click', () => loadAndRenderWirpTab(true));
+
+    container.querySelectorAll('.wirp-chk').forEach(chk => {
+        chk.addEventListener('change', (e) => {
+            const el = e.currentTarget as HTMLInputElement;
+            const dt = el.dataset.date!;
+            if (el.checked) wirpState.checkedMeetings.add(dt);
+            else wirpState.checkedMeetings.delete(dt);
+            renderWirpTab();
+        });
+    });
+
+    document.getElementById('wirp-hist-sel')?.addEventListener('change', (e) => {
+        wirpState.histMeeting = (e.currentTarget as HTMLSelectElement).value;
+        renderWirpTab();
     });
 }

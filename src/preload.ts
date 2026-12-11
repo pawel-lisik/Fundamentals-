@@ -74,6 +74,8 @@ getWeiImap: (params: { indexId: string; forceRefresh?: boolean }) =>
     ipcRenderer.invoke('get-wei-imap', params),
 getCompanyRisks: (params: { ticker: string; formType?: '10-K' | '10-Q'; forceRefresh?: boolean }) =>
     ipcRenderer.invoke('get-company-risks', params),
+getEcfcData: (params: any) => ipcRenderer.invoke('get-ecfc-data', params),
+getWirpData: (params?: any) => ipcRenderer.invoke('get-wirp-data', params),
 
 
 });

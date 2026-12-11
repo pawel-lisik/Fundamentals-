@@ -31,6 +31,9 @@ registerRiskHandlers({
     resolveSecCik: (tk: string) => resolveSecCik(tk)
 });
 
+import { registerEconForecastHandlers } from './econForecastAnalyzer';
+
+
 
 
 // --- INICJALIZACJA YAHOO FINANCE 2 (POPRAWIONA) ---
@@ -57,7 +60,7 @@ registerKpicHandlers({
     yahooFinance,
     resolveSecCik: (tk: string) => resolveSecCik(tk)
 });
-
+registerEconForecastHandlers({ yahooFinance });
 
 function createWindow() {
     const mainWindow = new BrowserWindow({

@@ -62,7 +62,15 @@ export interface ImapStockItem {
     changePct: number;
     marketCap: number;
     currency: string;
+    // --- NOWE POLA DLA MEMB / MOV / ICS ---
+    changeAbs: number | null;
+    volume: number | null;
+    shares: number | null;
+    pe: number | null;
+    revenue: number | null;
+    revGrowth: number | null;
 }
+
 
 export interface ImapIndustryNode {
     name: string;
@@ -325,15 +333,21 @@ async function fetchIndexConstituents(tvSymbolset: string, forceRefresh = false)
             body: JSON.stringify({
                 symbols: { symbolset: [tvSymbolset] },
                 columns: [
-                    'name',              // 0
-                    'description',       // 1
-                    'exchange',          // 2
-                    'sector',            // 3
-                    'industry',          // 4
-                    'close',             // 5
-                    'change',            // 6
-                    'market_cap_basic',  // 7
-                    'currency'           // 8
+                    'name',                                  // 0
+                    'description',                           // 1
+                    'exchange',                              // 2
+                    'sector',                                // 3
+                    'industry',                              // 4
+                    'close',                                 // 5
+                    'change',                                // 6
+                    'market_cap_basic',                      // 7
+                    'currency',                              // 8
+                    'change_abs',                            // 9  (MOV: Net Chg)
+                    'volume',                                // 10 (MOV: Volume)
+                    'total_shares_outstanding_fundamental',  // 11 (MEMB: Shares)
+                    'price_earnings_ttm',                    // 12 (ICS: P/E)
+                    'total_revenue_ttm',                     // 13 (ICS: Ind Rev)
+                    'total_revenue_yoy_growth_ttm'           // 14 (ICS: Rev 1YR Growth)
                 ],
                 sort: { sortBy: 'market_cap_basic', sortOrder: 'desc' },
                 range: [0, 2000]
@@ -344,13 +358,17 @@ async function fetchIndexConstituents(tvSymbolset: string, forceRefresh = false)
         const json: any = await resp.json();
         const rows = Array.isArray(json?.data) ? json.data : [];
 
+        const toNum = (v: any): number | null =>
+            v != null && Number.isFinite(Number(v)) ? Number(v) : null;
+
         const stocks: ImapStockItem[] = rows
             .map((item: any) => {
                 const d = item.d || [];
                 const ticker = String(d[0] || '').trim();
                 const exchange = String(d[2] || '').trim();
-                const changePct = d[6] != null && Number.isFinite(Number(d[6])) ? Number(d[6]) : 0;
-                const marketCap = d[7] != null && Number.isFinite(Number(d[7])) && Number(d[7]) > 0 ? Number(d[7]) : 1;
+                const changePct = toNum(d[6]) ?? 0;
+                const rawCap = toNum(d[7]);
+                const marketCap = rawCap != null && rawCap > 0 ? rawCap : 1;
 
                 return {
                     ticker,
@@ -359,10 +377,16 @@ async function fetchIndexConstituents(tvSymbolset: string, forceRefresh = false)
                     exchange,
                     sector: String(d[3] || 'Other'),
                     industry: String(d[4] || 'Other'),
-                    price: d[5] != null && Number.isFinite(Number(d[5])) ? Number(d[5]) : null,
+                    price: toNum(d[5]),
                     changePct,
                     marketCap,
-                    currency: String(d[8] || 'USD')
+                    currency: String(d[8] || 'USD'),
+                    changeAbs: toNum(d[9]),
+                    volume: toNum(d[10]),
+                    shares: toNum(d[11]),
+                    pe: toNum(d[12]),
+                    revenue: toNum(d[13]),
+                    revGrowth: toNum(d[14])
                 };
             })
             .filter((s: ImapStockItem) => Boolean(s.ticker));
@@ -374,6 +398,7 @@ async function fetchIndexConstituents(tvSymbolset: string, forceRefresh = false)
         return cached?.stocks || [];
     }
 }
+
 
 function formatMarketTime(rawTime: any): string {
     if (!rawTime) return '—';
