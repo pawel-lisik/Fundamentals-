@@ -77,6 +77,10 @@ getCompanyRisks: (params: { ticker: string; formType?: '10-K' | '10-Q'; forceRef
 getEcfcData: (params: any) => ipcRenderer.invoke('get-ecfc-data', params),
 getWirpData: (params?: any) => ipcRenderer.invoke('get-wirp-data', params),
 
+getIfmoData: (params?: any) => ipcRenderer.invoke('get-ifmo-data', params),
+getCrisData: (params?: any) => ipcRenderer.invoke('get-cris-data', params),
+getEcsuData: (params?: any) => ipcRenderer.invoke('get-ecsu-data', params),
+
 
 });
 

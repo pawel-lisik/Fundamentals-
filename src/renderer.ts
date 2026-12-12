@@ -282,7 +282,7 @@ const METRICS_MAP: Record<string, MetricDef[]> = {
 };
 
 // Zmienne stanu (State)
-let currentMainTab: 'overview' | 'statements' | 'indicators' | 'dividends' | 'macro' | 'earnings' | 'ta' | 'calendar' | 'screener' | 'anr' | 'ownership' | 'filings' | 'supplychain' | 'transcript' | 'esg' | 'news' | 'topnews' | 'corpactions' | 'tickeractions' | 'finder' | 'companyCalendar' | 'watchlists' | 'kpic' | 'neco' | 'wei' | 'rskc' | 'ecfc' | 'wirp'  = 'overview';
+let currentMainTab: 'overview' | 'statements' | 'indicators' | 'dividends' | 'macro' | 'earnings' | 'ta' | 'calendar' | 'screener' | 'anr' | 'ownership' | 'filings' | 'supplychain' | 'transcript' | 'esg' | 'news' | 'topnews' | 'corpactions' | 'tickeractions' | 'finder' | 'companyCalendar' | 'watchlists' | 'kpic' | 'neco' | 'wei' | 'rskc' | 'ecfc' | 'wirp' | 'ifmo' | 'cris' | 'ecsu' = 'overview';
 let currentTab: 'income' | 'balance' | 'cashflow' = 'income'; // Podzakładka aktywna tylko w statements
 let currentPeriod: 'annual' | 'quarterly' = 'annual';
 
@@ -899,6 +899,9 @@ type MainTab =
     | 'rskc'
     | 'ecfc' 
     | 'wirp'
+    | 'ifmo' 
+    | 'cris' 
+    | 'ecsu'
     ;
 
 const VIEW_CONTAINERS = [
@@ -929,7 +932,11 @@ const VIEW_CONTAINERS = [
     'wei-container',
     'rskc-container',
     'ecfc-container', 
-    'wirp-container'
+    'wirp-container',
+
+    'ifmo-container', 
+    'cris-container', 
+    'ecsu-container'
 ] as const;
 
 const TAB_LAYOUT: Record<MainTab, {
@@ -968,6 +975,11 @@ const TAB_LAYOUT: Record<MainTab, {
     rskc: { show: ['rskc-container'] },
     ecfc: { show: ['ecfc-container'], standalone: true },
     wirp: { show: ['wirp-container'], standalone: true },
+
+    ifmo: { show: ['ifmo-container'], standalone: true },
+    cris: { show: ['cris-container'], standalone: true },
+    ecsu: { show: ['ecsu-container'], standalone: true },
+
 
 
 };
@@ -1029,6 +1041,9 @@ function renderActiveTab() {
     if (currentMainTab === 'ecfc') { loadAndRenderEcfcTab(); return; }
     if (currentMainTab === 'wirp') { loadAndRenderWirpTab(); return; }
 
+    if (currentMainTab === 'ifmo') { loadAndRenderIfmoTab(); return; }
+    if (currentMainTab === 'cris') { loadAndRenderCrisTab(); return; }
+    if (currentMainTab === 'ecsu') { loadAndRenderEcsuTab(); return; }
 
 
     if (rawSecData) {
@@ -11612,6 +11627,9 @@ const BBG_ACTIONS: Record<string, BbgActionDef> = {
     ECFC: { code: 'ECFC', aliases: ['ECOS', 'FORECASTS', 'SEP'], label: 'Economic Forecasts',                tab: 'ecfc', scope: 'market' },
     WIRP: { code: 'WIRP', aliases: ['FEDWATCH', 'RATES', 'FOMC'], label: 'World Interest Rate Probability', tab: 'wirp', scope: 'market' },
 
+    IFMO: { code: 'IFMO', aliases: ['INFLATION', 'CPI'],      label: 'Inflation Monitor',          tab: 'ifmo', scope: 'market' },
+    CRIS: { code: 'CRIS', aliases: ['CRISIS', 'SOVEREIGN'],   label: 'Crisis Monitor',             tab: 'cris', scope: 'market' },
+    ECSU: { code: 'ECSU', aliases: ['SURPRISE', 'SURPRISES'], label: 'Economic Surprise Monitor',  tab: 'ecsu', scope: 'market' },
   
 };
 
@@ -11689,6 +11707,7 @@ const BBG_LEVELS: Record<BbgLevelId, BbgLevelDef> = {
         parent: 'indices',
         entries: [
             // Kolumna 1
+            { kind: 'action', category: 'Index Overview', col: 1, actionCode: 'DES' },
             { kind: 'action', category: 'Index Overview', col: 1, actionCode: 'IMAP' },
             { kind: 'action', category: 'Index Overview', col: 1, actionCode: 'MEMB' },
             { kind: 'action', category: 'Index Overview', col: 1, actionCode: 'MOV' },
@@ -11697,8 +11716,6 @@ const BBG_LEVELS: Record<BbgLevelId, BbgLevelDef> = {
             { kind: 'action', category: 'Charting', col: 1, actionCode: 'GP' },
 
             // Kolumna 2
-            { kind: 'action', category: 'News & Macro', col: 2, actionCode: 'TOP' },
-            { kind: 'action', category: 'News & Macro', col: 2, actionCode: 'ECST' },
         ]
     },
 
@@ -11770,6 +11787,11 @@ const BBG_LEVELS: Record<BbgLevelId, BbgLevelDef> = {
             { kind: 'action', category: 'Economic Forecasts', col: 1, actionCode: 'ECFC' },
             { kind: 'action', category: 'Interest Rates',     col: 1, actionCode: 'WIRP' },
             
+
+            { kind: 'action', category: 'Monitors',           col: 2, actionCode: 'IFMO' },
+            { kind: 'action', category: 'Monitors',           col: 2, actionCode: 'CRIS' },
+            { kind: 'action', category: 'Monitors',           col: 2, actionCode: 'ECSU' },
+
             { kind: 'action', category: 'News & Research', col: 1, actionCode: 'NECO' },
         ]
     }
@@ -12049,6 +12071,15 @@ function navigateToBbgAction(action: BbgActionDef | null, explicitTicker: string
     const targetTab: MainTab = action
         ? action.tab
         : (TAB_LAYOUT[currentMainTab].standalone ? 'overview' : currentMainTab);
+
+    if (action) {
+        if (levelContainsAction(bbgCurrentLevel, action.code)) {
+            bbgLastActionContext = { actionCode: action.code, levelId: bbgCurrentLevel };
+        } else {
+            bbgLastActionContext = null;
+        }
+    }
+
 
     document.querySelectorAll('.main-tab-btn').forEach(b => b.classList.remove('active'));
     const tabBtn = document.querySelector(`.main-tab-btn[data-maintab="${targetTab}"]`);
@@ -12433,6 +12464,77 @@ function executeBbgCommandInput() {
 
 let bbgCloseTimer: ReturnType<typeof setTimeout> | null = null;
 
+let bbgLastActionContext: { actionCode: string; levelId: BbgLevelId } | null = null;
+
+function levelContainsAction(levelId: BbgLevelId, actionCode: string): boolean {
+    const def = BBG_LEVELS[levelId];
+    if (!def) return false;
+    if (def.entries.some(e => e.actionCode === actionCode)) return true;
+    if (def.categoryHeaders && Object.values(def.categoryHeaders).some(h => h.actionCode === actionCode)) {
+        return true;
+    }
+    return false;
+}
+
+function getCurrentActiveActionCode(): string | null {
+    if (currentMainTab === 'wei') {
+        if (weiState.view === 'imap') return 'IMAP';
+        if (weiState.view === 'memb') return 'MEMB';
+        if (weiState.view === 'mov') return 'MOV';
+        if (weiState.view === 'ics') return 'ICS';
+        return 'WEI';
+    }
+    if (currentMainTab === 'indicators') {
+        return isDupontViewActive ? 'DUPONT' : 'GF';
+    }
+    if (currentMainTab === 'statements') {
+        if (currentTab === 'balance') return 'BS';
+        if (currentTab === 'cashflow') return 'CF';
+        return 'IS';
+    }
+    const found = BBG_ALL_ACTIONS.find(a => a.tab === currentMainTab);
+    return found ? found.code : null;
+}
+
+function resolveBbgLevelForCurrentView(): BbgLevelId {
+    const activeCode = getCurrentActiveActionCode();
+    if (!activeCode) return currentLoadedTicker ? 'analyze' : 'main';
+
+    // Jeśli użytkownik otworzył tę funkcję bezpośrednio z konkretnego poziomu (np. EVTS z Equities vs Economic), zachowaj ten poziom
+    if (bbgLastActionContext && bbgLastActionContext.actionCode === activeCode) {
+        return bbgLastActionContext.levelId;
+    }
+
+    // Wyjątek dla wykresu GP: indeks -> analyze_index, spółka -> analyze
+    if (activeCode === 'GP') {
+        const tk = (currentLoadedTicker || '').toUpperCase();
+        const isIndex = tk.startsWith('^') || Boolean(WEI_INDEX_ALIAS_MAP[tk]);
+        return isIndex ? 'analyze_index' : 'analyze';
+    }
+
+    // Wyjątek dla TOP: domyślnie Main Menu
+    if (activeCode === 'TOP') return 'main';
+
+    // Automatyczne wyszukanie poziomu w BBG_LEVELS (nowe funkcje dodane do BBG_LEVELS zadziałają same)
+    const searchOrder: BbgLevelId[] = [
+        'economic',
+        'indices',
+        'analyze_index',
+        'equities',
+        'analyze',
+        'main'
+    ];
+
+    for (const lvlId of searchOrder) {
+        if (levelContainsAction(lvlId, activeCode)) {
+            return lvlId;
+        }
+    }
+
+    return currentLoadedTicker ? 'analyze' : 'main';
+}
+
+
 function openBbgMenu(initialLevel?: BbgLevelId) {
     const modal = document.getElementById('bbg-menu-modal');
     const input = document.getElementById('bbg-cmd-input') as HTMLInputElement | null;
@@ -12444,13 +12546,14 @@ function openBbgMenu(initialLevel?: BbgLevelId) {
     }
 
     modal.classList.remove('is-closing');
-    bbgCurrentLevel = initialLevel || (currentLoadedTicker ? 'analyze' : 'main');
+    bbgCurrentLevel = initialLevel || resolveBbgLevelForCurrentView();
     bbgSelectedIndex = -1;
     input.value = '';
     modal.style.display = 'flex';
     renderBbgMenu();
     setTimeout(() => input.focus(), 10);
 }
+
 
 function closeBbgMenu() {
     const modal = document.getElementById('bbg-menu-modal');
@@ -15526,5 +15629,549 @@ function renderWirpTab() {
     document.getElementById('wirp-hist-sel')?.addEventListener('change', (e) => {
         wirpState.histMeeting = (e.currentTarget as HTMLSelectElement).value;
         renderWirpTab();
+    });
+}
+
+
+
+// ==========================================
+// --- MODUŁ IFMO (INFLATION MONITOR) ---
+// ==========================================
+
+const ifmoState = {
+    loading: false,
+    data: null as any,
+    checked: new Set<string>(['US', 'EA', 'PL'])
+};
+let ifmoChartInstance: any = null;
+
+async function loadAndRenderIfmoTab(forceRefresh = false) {
+    if (!forceRefresh && ifmoState.data) { renderIfmoTab(); return; }
+    ifmoState.loading = true;
+    renderIfmoTab();
+    try {
+        const api = (window as any).electronAPI;
+        ifmoState.data = api?.getIfmoData ? await api.getIfmoData({ forceRefresh }) : null;
+    } catch (err) {
+        console.error('Błąd IFMO:', err);
+    } finally {
+        ifmoState.loading = false;
+        if (currentMainTab === 'ifmo') renderIfmoTab();
+    }
+}
+
+function renderIfmoTab() {
+    const container = document.getElementById('ifmo-container');
+    if (!container) return;
+    if (ifmoChartInstance) { ifmoChartInstance.destroy(); ifmoChartInstance = null; }
+
+    if (ifmoState.loading) {
+        container.innerHTML = `${getWeiCSS()}<div class="wei-shell" style="padding:60px 20px; text-align:center;" class="wei-dim"><i class="fa-solid fa-circle-notch fa-spin" style="margin-right:8px;"></i>Ładowanie Inflation Monitor (IFMO)...</div>`;
+        return;
+    }
+
+    const d = ifmoState.data;
+    const rows: any[] = d?.rows || [];
+    const news: any[] = d?.news || [];
+    const palette = ['#38bdf8', '#f87171', '#facc15', '#4ade80', '#c084fc', '#fb923c', '#2dd4bf', '#f472b6'];
+
+    const fmtNum = (v: number | null) => v != null ? v.toFixed(2) : '—';
+    const fmtDiff = (diff: number | null, inRange: boolean) => {
+        if (diff == null) return '<span class="wei-dim">—</span>';
+        if (inRange) return '<span style="color:#4ade80; font-weight:600;">In Range</span>';
+        return `<span class="${diff > 0 ? 'wei-neg' : 'wei-pos'}">${diff > 0 ? '+' : ''}${diff.toFixed(1)}</span>`;
+    };
+
+    container.innerHTML = `
+        ${getWeiCSS()}
+        <div class="wei-shell">
+            <div class="wei-banner">
+                <span>IFMO · Inflation Monitor (G-10 + Poland)</span>
+                <button id="ifmo-refresh-btn" style="background:rgba(0,0,0,0.28); color:#fff; border:1px solid rgba(255,255,255,0.25); border-radius:4px; padding:3px 10px; font-size:11.5px; cursor:pointer;">
+                    <i class="fa-solid fa-rotate-right" style="margin-right:5px;"></i>Odśwież
+                </button>
+            </div>
+
+            <div style="overflow-x:auto;">
+                <table class="wei-table">
+                    <thead>
+                        <tr>
+                            <th class="left">Country</th>
+                            <th>Headline CPI (%)</th>
+                            <th>Target (%)</th>
+                            <th>Actual vs Tgt</th>
+                            <th>IMF Forecast (%)</th>
+                            <th>Fcst vs Tgt</th>
+                            <th>Policy Nominal</th>
+                            <th>Real Rate (%)</th>
+                            <th>Output Gap (%)</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        ${rows.map(r => `
+                            <tr class="wei-row">
+                                <td class="left wei-idx-name">${escapeWeiHtml(r.name)}</td>
+                                <td style="font-weight:700; color:#FFB300;">${fmtNum(r.headline)}</td>
+                                <td>${escapeWeiHtml(r.targetLabel)}</td>
+                                <td>${fmtDiff(r.diffTarget, r.inRangeActual)}</td>
+                                <td style="color:#f8fafc; font-weight:600;">${fmtNum(r.forecast)}</td>
+                                <td>${fmtDiff(r.diffFcst, r.inRangeFcst)}</td>
+                                <td style="color:#FFB300;">${fmtNum(r.nominalRate)}</td>
+                                <td class="${r.realRate == null ? 'wei-dim' : r.realRate >= 0 ? 'wei-pos' : 'wei-neg'}">${fmtNum(r.realRate)}</td>
+                                <td class="${r.outputGap == null ? 'wei-dim' : r.outputGap >= 0 ? 'wei-pos' : 'wei-neg'}">${fmtNum(r.outputGap)}</td>
+                            </tr>
+                        `).join('')}
+                    </tbody>
+                </table>
+            </div>
+
+            <!-- Dolny panel: Checkboxy krajów + Wykres CPI YoY -->
+            <div style="display:grid; grid-template-columns: 180px minmax(0,1fr); gap:12px; padding:12px; border-top:1px solid var(--border-color);">
+                <div style="display:flex; flex-direction:column; gap:5px; font-size:12px;">
+                    <strong style="margin-bottom:4px; color:#60a5fa;">CPI YoY Chart (%)</strong>
+                    ${rows.map((r, i) => `
+                        <label style="display:flex; align-items:center; gap:7px; cursor:pointer;">
+                            <input type="checkbox" class="ifmo-chk" data-code="${r.code}" ${ifmoState.checked.has(r.code) ? 'checked' : ''} />
+                            <span style="width:9px; height:9px; border-radius:2px; background:${palette[i % palette.length]}; display:inline-block;"></span>
+                            <span class="wei-idx-name">${escapeWeiHtml(r.name)}</span>
+                        </label>
+                    `).join('')}
+                </div>
+                <div style="height:230px; position:relative; background:rgba(0,0,0,0.22); border:1px solid var(--border-color); border-radius:5px; padding:8px;">
+                    <canvas id="ifmo-cpi-chart"></canvas>
+                </div>
+            </div>
+
+            ${news.length > 0 ? `
+            <div style="border-top:1px solid var(--border-color); padding:8px 12px;">
+                <div style="font-size:11.5px; font-weight:700; color:#60a5fa; margin-bottom:5px;">Inflation News</div>
+                ${news.map((n, i) => `
+                    <div style="font-size:12px; padding:3px 0; display:flex; gap:8px;">
+                        <span class="wei-dim">${i + 1})</span>
+                        <span style="color:#94a3b8; width:42px;">${escapeWeiHtml(n.time)}</span>
+                        <a href="${escapeWeiHtml(n.link)}" target="_blank" style="color:#FFB300; text-decoration:none;">${escapeWeiHtml(n.title)}</a>
+                    </div>
+                `).join('')}
+            </div>` : ''}
+        </div>
+    `;
+
+    // Rysowanie wykresu CPI dla zaznaczonych krajów
+    const ctx = document.getElementById('ifmo-cpi-chart') as HTMLCanvasElement | null;
+    if (ctx && rows.length > 0) {
+        const selected = rows.filter(r => ifmoState.checked.has(r.code) && r.history?.length > 0);
+        const dateSet = new Set<string>();
+        selected.forEach(r => r.history.forEach((p: any) => dateSet.add(p.date.slice(0, 7))));
+        const labels = Array.from(dateSet).sort();
+
+        const datasets = selected.map((r) => {
+            const idx = rows.findIndex(x => x.code === r.code);
+            const map = new Map<string, number>();
+            r.history.forEach((p: any) => map.set(p.date.slice(0, 7), p.value));
+            return {
+                label: r.name,
+                data: labels.map(ym => map.get(ym) ?? null),
+                borderColor: palette[idx % palette.length],
+                borderWidth: 1.8,
+                pointRadius: 0,
+                spanGaps: true,
+                tension: 0.15
+            };
+        });
+
+        ifmoChartInstance = new Chart(ctx, {
+            type: 'line',
+            data: { labels, datasets },
+            options: {
+                responsive: true,
+                maintainAspectRatio: false,
+                interaction: { mode: 'index', intersect: false },
+                plugins: { legend: { position: 'top', labels: { color: '#e2e8f0', boxWidth: 10, font: { size: 11 } } } },
+                scales: {
+                    x: { grid: { display: false }, ticks: { maxTicksLimit: 10, color: '#94a3b8', font: { size: 10 } } },
+                    y: { position: 'right', grid: { color: 'rgba(150,150,150,0.12)' }, ticks: { color: '#94a3b8', callback: (v: any) => `${v}%` } }
+                }
+            }
+        });
+    }
+
+    document.getElementById('ifmo-refresh-btn')?.addEventListener('click', () => loadAndRenderIfmoTab(true));
+    container.querySelectorAll('.ifmo-chk').forEach(chk => {
+        chk.addEventListener('change', (e) => {
+            const el = e.currentTarget as HTMLInputElement;
+            const code = el.dataset.code!;
+            if (el.checked) ifmoState.checked.add(code);
+            else ifmoState.checked.delete(code);
+            renderIfmoTab();
+        });
+    });
+}
+
+// ==========================================
+// --- MODUŁ CRIS (CRISIS MONITOR) ---
+// ==========================================
+
+const crisState = {
+    loading: false,
+    data: null as any,
+    checked: new Set<string>(['IT', 'ES', 'GR', 'PL', 'DE'])
+};
+let crisChartInstance: any = null;
+
+async function loadAndRenderCrisTab(forceRefresh = false) {
+    if (!forceRefresh && crisState.data) { renderCrisTab(); return; }
+    crisState.loading = true;
+    renderCrisTab();
+    try {
+        const api = (window as any).electronAPI;
+        crisState.data = api?.getCrisData ? await api.getCrisData({ forceRefresh }) : null;
+    } catch (err) {
+        console.error('Błąd CRIS:', err);
+    } finally {
+        crisState.loading = false;
+        if (currentMainTab === 'cris') renderCrisTab();
+    }
+}
+
+function renderCrisTab() {
+    const container = document.getElementById('cris-container');
+    if (!container) return;
+    if (crisChartInstance) { crisChartInstance.destroy(); crisChartInstance = null; }
+
+    if (crisState.loading) {
+        container.innerHTML = `${getWeiCSS()}<div class="wei-shell" style="padding:60px 20px; text-align:center;" class="wei-dim"><i class="fa-solid fa-circle-notch fa-spin" style="margin-right:8px;"></i>Ładowanie Crisis Monitor (CRIS)...</div>`;
+        return;
+    }
+
+    const d = crisState.data;
+    const rows: any[] = d?.rows || [];
+    const news: any[] = d?.news || [];
+    const palette = ['#38bdf8', '#facc15', '#c084fc', '#f87171', '#4ade80', '#fb923c', '#2dd4bf', '#f472b6', '#a3e635', '#e879f9'];
+
+    const fmt = (v: number | null) => v != null ? v.toFixed(2) : '—';
+
+    container.innerHTML = `
+        ${getWeiCSS()}
+        <div class="wei-shell">
+            <div class="wei-banner">
+                <span>CRIS · Sovereign &amp; Market Crisis Monitor</span>
+                <button id="cris-refresh-btn" style="background:rgba(0,0,0,0.28); color:#fff; border:1px solid rgba(255,255,255,0.25); border-radius:4px; padding:3px 10px; font-size:11.5px; cursor:pointer;">
+                    <i class="fa-solid fa-rotate-right" style="margin-right:5px;"></i>Odśwież
+                </button>
+            </div>
+
+            <div style="overflow-x:auto;">
+                <table class="wei-table">
+                    <thead>
+                        <tr>
+                            <th class="left">Country</th>
+                            <th>Equity Last</th>
+                            <th>Equity %Chg</th>
+                            <th>10Y Yield (%)</th>
+                            <th>Chg (bps)</th>
+                            <th>Spread vs Bund</th>
+                            <th>GDP %YoY</th>
+                            <th>Debt %GDP</th>
+                            <th>Budget %GDP</th>
+                            <th>CPI %YoY</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        ${rows.map(r => `
+                            <tr class="wei-row">
+                                <td class="left wei-idx-name">${escapeWeiHtml(r.name)}</td>
+                                <td>${r.idxLast != null ? r.idxLast.toFixed(2) : '—'}</td>
+                                <td class="${r.idxChgPct == null ? 'wei-dim' : r.idxChgPct >= 0 ? 'wei-pos' : 'wei-neg'}">${r.idxChgPct != null ? `${r.idxChgPct >= 0 ? '+' : ''}${r.idxChgPct.toFixed(2)}%` : '—'}</td>
+                                <td style="color:#FFB300; font-weight:700;">${fmt(r.yield10y)}</td>
+                                <td class="${r.yieldChgBps == null ? 'wei-dim' : r.yieldChgBps > 0 ? 'wei-neg' : 'wei-pos'}">${r.yieldChgBps != null ? `${r.yieldChgBps > 0 ? '+' : ''}${r.yieldChgBps}` : '—'}</td>
+                                <td style="color:${(r.spreadBundBps ?? 0) >= 150 ? '#FF5252' : '#FFB300'}; font-weight:600;">${r.spreadBundBps != null ? `${r.spreadBundBps > 0 ? '+' : ''}${r.spreadBundBps} bps` : '—'}</td>
+                                <td class="${(r.gdp ?? 0) < 0 ? 'wei-neg' : 'wei-idx-name'}">${fmt(r.gdp)}</td>
+                                <td style="color:${(r.debtGdp ?? 0) >= 100 ? '#FF5252' : '#FFB300'};">${fmt(r.debtGdp)}</td>
+                                <td class="${(r.budgetGdp ?? 0) <= -3 ? 'wei-neg' : 'wei-idx-name'}">${fmt(r.budgetGdp)}</td>
+                                <td class="wei-idx-name">${fmt(r.cpi)}</td>
+                            </tr>
+                        `).join('')}
+                    </tbody>
+                </table>
+            </div>
+
+            <!-- Wykres 10Y Bond Yields (5Y) -->
+            <div style="display:grid; grid-template-columns: 185px minmax(0,1fr); gap:12px; padding:12px; border-top:1px solid var(--border-color);">
+                <div style="display:flex; flex-direction:column; gap:4px; font-size:12px;">
+                    <strong style="margin-bottom:4px; color:#60a5fa;">10Y Yields History (%)</strong>
+                    ${rows.map((r, i) => `
+                        <label style="display:flex; align-items:center; justify-content:space-between; cursor:pointer;">
+                            <span style="display:inline-flex; align-items:center; gap:6px;">
+                                <input type="checkbox" class="cris-chk" data-code="${r.code}" ${crisState.checked.has(r.code) ? 'checked' : ''} />
+                                <span style="width:8px; height:8px; border-radius:2px; background:${palette[i % palette.length]}; display:inline-block;"></span>
+                                <span class="wei-idx-name">${escapeWeiHtml(r.name)}</span>
+                            </span>
+                            <span class="wei-dim" style="font-size:11px;">${r.yield10y != null ? r.yield10y.toFixed(2) + '%' : ''}</span>
+                        </label>
+                    `).join('')}
+                </div>
+                <div style="height:230px; position:relative; background:rgba(0,0,0,0.22); border:1px solid var(--border-color); border-radius:5px; padding:8px;">
+                    <canvas id="cris-bonds-chart"></canvas>
+                </div>
+            </div>
+
+            ${news.length > 0 ? `
+            <div style="border-top:1px solid var(--border-color); padding:8px 12px;">
+                <div style="font-size:11.5px; font-weight:700; color:#60a5fa; margin-bottom:5px;">Top News and Commentary</div>
+                ${news.map((n, i) => `
+                    <div style="font-size:12px; padding:3px 0; display:flex; gap:8px;">
+                        <span class="wei-dim">${i + 1})</span>
+                        <span style="color:#94a3b8; width:42px;">${escapeWeiHtml(n.time)}</span>
+                        <a href="${escapeWeiHtml(n.link)}" target="_blank" style="color:#FFB300; text-decoration:none;">${escapeWeiHtml(n.title)}</a>
+                    </div>
+                `).join('')}
+            </div>` : ''}
+        </div>
+    `;
+
+    const ctx = document.getElementById('cris-bonds-chart') as HTMLCanvasElement | null;
+    if (ctx && rows.length > 0) {
+        const selected = rows.filter(r => crisState.checked.has(r.code) && r.bondHistory?.length > 0);
+        const dateSet = new Set<string>();
+        selected.forEach(r => r.bondHistory.forEach((p: any) => dateSet.add(p.date.slice(0, 7))));
+        const labels = Array.from(dateSet).sort();
+
+        const datasets = selected.map((r) => {
+            const idx = rows.findIndex(x => x.code === r.code);
+            const map = new Map<string, number>();
+            r.bondHistory.forEach((p: any) => map.set(p.date.slice(0, 7), p.value));
+            return {
+                label: `${r.name} 10Y`,
+                data: labels.map(ym => map.get(ym) ?? null),
+                borderColor: palette[idx % palette.length],
+                borderWidth: 1.8,
+                pointRadius: 0,
+                spanGaps: true,
+                tension: 0.15
+            };
+        });
+
+        crisChartInstance = new Chart(ctx, {
+            type: 'line',
+            data: { labels, datasets },
+            options: {
+                responsive: true,
+                maintainAspectRatio: false,
+                interaction: { mode: 'index', intersect: false },
+                plugins: { legend: { position: 'top', labels: { color: '#e2e8f0', boxWidth: 10, font: { size: 11 } } } },
+                scales: {
+                    x: { grid: { display: false }, ticks: { maxTicksLimit: 10, color: '#94a3b8', font: { size: 10 } } },
+                    y: { position: 'right', grid: { color: 'rgba(150,150,150,0.12)' }, ticks: { color: '#94a3b8', callback: (v: any) => `${v}%` } }
+                }
+            }
+        });
+    }
+
+    document.getElementById('cris-refresh-btn')?.addEventListener('click', () => loadAndRenderCrisTab(true));
+    container.querySelectorAll('.cris-chk').forEach(chk => {
+        chk.addEventListener('change', (e) => {
+            const el = e.currentTarget as HTMLInputElement;
+            const code = el.dataset.code!;
+            if (el.checked) crisState.checked.add(code);
+            else crisState.checked.delete(code);
+            renderCrisTab();
+        });
+    });
+}
+
+// ==========================================
+// --- MODUŁ ECSU (ECONOMIC SURPRISE MONITOR) ---
+// ==========================================
+
+const ecsuState = {
+    country: 'US',
+    loading: false,
+    data: null as any
+};
+let ecsuHistChartInstance: any = null;
+let ecsuSecChartInstance: any = null;
+
+async function loadAndRenderEcsuTab(forceRefresh = false) {
+    if (!forceRefresh && ecsuState.data?.country === ecsuState.country) { renderEcsuTab(); return; }
+    ecsuState.loading = true;
+    renderEcsuTab();
+    try {
+        const api = (window as any).electronAPI;
+        ecsuState.data = api?.getEcsuData ? await api.getEcsuData({ country: ecsuState.country, forceRefresh }) : null;
+    } catch (err) {
+        console.error('Błąd ECSU:', err);
+    } finally {
+        ecsuState.loading = false;
+        if (currentMainTab === 'ecsu') renderEcsuTab();
+    }
+}
+
+function renderEcsuTab() {
+    const container = document.getElementById('ecsu-container');
+    if (!container) return;
+    if (ecsuHistChartInstance) { ecsuHistChartInstance.destroy(); ecsuHistChartInstance = null; }
+    if (ecsuSecChartInstance) { ecsuSecChartInstance.destroy(); ecsuSecChartInstance = null; }
+
+    if (ecsuState.loading) {
+        container.innerHTML = `${getWeiCSS()}<div class="wei-shell" style="padding:60px 20px; text-align:center;" class="wei-dim"><i class="fa-solid fa-circle-notch fa-spin" style="margin-right:8px;"></i>Wyliczanie Economic Surprise Index (ECSU)...</div>`;
+        return;
+    }
+
+    const d = ecsuState.data;
+    const sectors: any[] = d?.sectors || [];
+    const history: any[] = d?.history || [];
+
+    let idxNum = 11;
+    const leftRowsHtml = sectors.map(sec => {
+        const secCls = sec.avgSurprise >= 0 ? 'wei-pos' : 'wei-neg';
+        const header = `
+            <tr class="wei-region-row">
+                <td colspan="3" class="left" style="color:#60a5fa;">${idxNum++}) ${escapeWeiHtml(sec.name)}</td>
+                <td class="${secCls}">${sec.avgSurprise >= 0 ? '+' : ''}${sec.avgSurprise.toFixed(2)}</td>
+            </tr>`;
+        const items = (sec.items || []).map((it: any) => `
+            <tr class="wei-row">
+                <td class="left" style="color:#FFB300; max-width:210px; overflow:hidden; text-overflow:ellipsis;" title="${escapeWeiHtml(it.title)}">${escapeWeiHtml(it.title)}</td>
+                <td class="wei-dim" style="font-size:11px;">${it.date.slice(5)}</td>
+                <td style="color:#e2e8f0;">${it.actual}${escapeWeiHtml(it.scale || it.unit)}</td>
+                <td class="${it.surprise >= 0 ? 'wei-pos' : 'wei-neg'}">${it.surprise >= 0 ? '+' : ''}${it.surprise.toFixed(2)}</td>
+            </tr>
+        `).join('');
+        return header + items;
+    }).join('');
+
+    container.innerHTML = `
+        ${getWeiCSS()}
+        <div class="wei-shell">
+            <div class="wei-banner">
+                <span>ECSU · Economic Surprise Monitor (${escapeWeiHtml(ecsuState.country)})</span>
+                <button id="ecsu-refresh-btn" style="background:rgba(0,0,0,0.28); color:#fff; border:1px solid rgba(255,255,255,0.25); border-radius:4px; padding:3px 10px; font-size:11.5px; cursor:pointer;">
+                    <i class="fa-solid fa-rotate-right" style="margin-right:5px;"></i>Odśwież
+                </button>
+            </div>
+
+            <div class="wei-toolbar" style="justify-content:space-between;">
+                <div style="display:flex; align-items:center; gap:8px;">
+                    <span class="wei-dim">Region:</span>
+                    <select id="ecsu-country-sel" class="wei-select">
+                        <option value="US" ${ecsuState.country === 'US' ? 'selected' : ''}>United States (US)</option>
+                        <option value="EU" ${ecsuState.country === 'EU' ? 'selected' : ''}>Euro Area (EU)</option>
+                        <option value="GB" ${ecsuState.country === 'GB' ? 'selected' : ''}>United Kingdom (UK)</option>
+                        <option value="PL" ${ecsuState.country === 'PL' ? 'selected' : ''}>Poland (PL)</option>
+                    </select>
+                </div>
+                <span>ECO Surprise Index: <strong class="${(d?.overallIndex ?? 0) >= 0 ? 'wei-pos' : 'wei-neg'}">${d?.overallIndex != null ? `${d.overallIndex >= 0 ? '+' : ''}${d.overallIndex.toFixed(2)}` : '—'}</strong></span>
+            </div>
+
+            <div style="display:grid; grid-template-columns: minmax(340px, 1.05fr) minmax(360px, 1.25fr); gap:12px; padding:12px; align-items:start;">
+                <!-- Lewa strona: Surprise Releases -->
+                <div style="border:1px solid var(--border-color); border-radius:5px; overflow:hidden; max-height:68vh; overflow-y:auto;">
+                    <table class="wei-table">
+                        <thead style="position:sticky; top:0; z-index:2;">
+                            <tr>
+                                <th class="left">Surprise Releases</th>
+                                <th>Date</th>
+                                <th>Actual</th>
+                                <th>Surprise</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            ${leftRowsHtml || `<tr><td colspan="4" style="text-align:center; padding:36px;" class="wei-dim">Brak opublikowanych odczytów z prognozą w ostatnich 60 dniach.</td></tr>`}
+                        </tbody>
+                    </table>
+                </div>
+
+                <!-- Prawa strona: Surprise History + Surprise Snapshot -->
+                <div style="display:flex; flex-direction:column; gap:12px;">
+                    <div style="background:rgba(0,0,0,0.22); border:1px solid var(--border-color); border-radius:5px; padding:10px;">
+                        <div style="font-size:12px; font-weight:700; color:#e2e8f0; margin-bottom:6px;">Surprise History (vs S&amp;P 500)</div>
+                        <div style="height:230px; position:relative;"><canvas id="ecsu-hist-chart"></canvas></div>
+                    </div>
+
+                    <div style="background:rgba(0,0,0,0.22); border:1px solid var(--border-color); border-radius:5px; padding:10px;">
+                        <div style="font-size:12px; font-weight:700; color:#e2e8f0; margin-bottom:6px;">Surprise Snapshot by Sector</div>
+                        <div style="height:200px; position:relative;"><canvas id="ecsu-sec-chart"></canvas></div>
+                    </div>
+                </div>
+            </div>
+        </div>
+    `;
+
+    // 1. Surprise History vs S&P 500
+    const hCtx = document.getElementById('ecsu-hist-chart') as HTMLCanvasElement | null;
+    if (hCtx && history.length > 0) {
+        const labels = history.map((h: any) => h.date);
+        const benchMap = new Map<string, number>();
+        (d?.benchmark || []).forEach((b: any) => benchMap.set(b.date, b.close));
+
+        ecsuHistChartInstance = new Chart(hCtx, {
+            type: 'line',
+            data: {
+                labels,
+                datasets: [
+                    {
+                        label: `ECO ${ecsuState.country} Surprise`,
+                        data: history.map((h: any) => h.index),
+                        borderColor: '#e2e8f0',
+                        borderWidth: 1.8,
+                        pointRadius: 0,
+                        yAxisID: 'y',
+                        fill: { target: 'origin', above: 'rgba(34,197,94,0.35)', below: 'rgba(239,68,68,0.35)' }
+                    },
+                    {
+                        label: 'S&P 500',
+                        data: labels.map(dt => benchMap.get(dt) ?? null),
+                        borderColor: '#f59e0b',
+                        borderWidth: 1.5,
+                        pointRadius: 0,
+                        spanGaps: true,
+                        yAxisID: 'yBench'
+                    }
+                ]
+            },
+            options: {
+                responsive: true,
+                maintainAspectRatio: false,
+                interaction: { mode: 'index', intersect: false },
+                plugins: { legend: { position: 'top', labels: { color: '#e2e8f0', boxWidth: 10, font: { size: 11 } } } },
+                scales: {
+                    x: { grid: { display: false }, ticks: { maxTicksLimit: 8, color: '#94a3b8', font: { size: 10 } } },
+                    y: { position: 'right', grid: { color: 'rgba(150,150,150,0.12)' }, ticks: { color: '#94a3b8' } },
+                    yBench: { position: 'left', grid: { display: false }, ticks: { color: '#f59e0b', font: { size: 10 } } }
+                }
+            }
+        });
+    }
+
+    // 2. Surprise Snapshot per sektor
+    const sCtx = document.getElementById('ecsu-sec-chart') as HTMLCanvasElement | null;
+    if (sCtx && sectors.length > 0) {
+        ecsuSecChartInstance = new Chart(sCtx, {
+            type: 'bar',
+            data: {
+                labels: sectors.map(s => s.name),
+                datasets: [{
+                    label: 'Avg Surprise',
+                    data: sectors.map(s => s.avgSurprise),
+                    backgroundColor: sectors.map(s => s.avgSurprise >= 0 ? '#22c55e' : '#ef4444'),
+                    borderRadius: 3
+                }]
+            },
+            options: {
+                responsive: true,
+                maintainAspectRatio: false,
+                plugins: { legend: { display: false } },
+                scales: {
+                    x: { grid: { display: false }, ticks: { color: '#cbd5e1', font: { size: 10 } } },
+                    y: { position: 'right', grid: { color: 'rgba(150,150,150,0.12)' }, ticks: { color: '#94a3b8' } }
+                }
+            }
+        });
+    }
+
+    document.getElementById('ecsu-refresh-btn')?.addEventListener('click', () => loadAndRenderEcsuTab(true));
+    document.getElementById('ecsu-country-sel')?.addEventListener('change', (e) => {
+        ecsuState.country = (e.currentTarget as HTMLSelectElement).value;
+        loadAndRenderEcsuTab(false);
     });
 }
