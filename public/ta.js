@@ -3555,13 +3555,122 @@ function setStatus(msg) {
       return ans;
     }
 
-    function findNearestBarIdx(timeVal) {
-      if (!state.dataMs.length) return 0;
+
+
+    function addBusinessDays(ms, delta) {
+      const d = new Date(ms);
+      let rem = Math.round(delta);
+      if (rem === 0) return d.toISOString().slice(0, 10);
+      const startWd = d.getUTCDay();
+      if (startWd === 6) d.setUTCDate(d.getUTCDate() + (rem > 0 ? 2 : -1));
+      else if (startWd === 0) d.setUTCDate(d.getUTCDate() + (rem > 0 ? 1 : -2));
+
+      const fullWeeks = Math.trunc(rem / 5);
+      if (fullWeeks !== 0) {
+        d.setUTCDate(d.getUTCDate() + fullWeeks * 7);
+        rem -= fullWeeks * 5;
+      }
+      const step = rem > 0 ? 1 : -1;
+      while (rem !== 0) {
+        d.setUTCDate(d.getUTCDate() + step);
+        const wd = d.getUTCDay();
+        if (wd !== 0 && wd !== 6) rem -= step;
+      }
+      return d.toISOString().slice(0, 10);
+    }
+
+    function diffBusinessDays(fromMs, toMs) {
+      const dayMs = 86400000;
+      const d1 = Math.floor(fromMs / dayMs);
+      const d2 = Math.floor(toMs / dayMs);
+      if (d1 === d2) return 0;
+      const sign = d2 > d1 ? 1 : -1;
+      const start = Math.min(d1, d2);
+      const end = Math.max(d1, d2);
+      const totalDays = end - start;
+      let bdays = Math.floor(totalDays / 7) * 5;
+      const rem = totalDays % 7;
+      let wd = new Date(start * dayMs).getUTCDay();
+      for (let i = 0; i < rem; i++) {
+        wd = (wd + 1) % 7;
+        if (wd !== 0 && wd !== 6) bdays++;
+      }
+      return bdays * sign;
+    }
+
+    function logicalToTime(idx) {
+      const n = state.data.length;
+      if (!n) return '';
+      const rIdx = Math.round(idx);
+      if (rIdx >= 0 && rIdx < n) return state.data[rIdx].time;
+
+      if (typeof state.data[0].time === 'number') {
+        const stepSec = n >= 2
+          ? Math.max(1, Math.round((state.data[n - 1].time - state.data[0].time) / (n - 1)))
+          : 86400;
+        return rIdx >= n
+          ? state.data[n - 1].time + (rIdx - (n - 1)) * stepSec
+          : state.data[0].time + rIdx * stepSec;
+      }
+
+      const baseIdx = rIdx >= n ? n - 1 : 0;
+      const delta = rIdx - baseIdx;
+      const baseMs = state.dataMs[baseIdx];
+
+      if (state.activeInterval === '1wk') {
+        const d = new Date(baseMs);
+        d.setUTCDate(d.getUTCDate() + delta * 7);
+        return d.toISOString().slice(0, 10);
+      }
+      if (state.activeInterval === '1mo') {
+        const d = new Date(baseMs);
+        d.setUTCMonth(d.getUTCMonth() + delta);
+        return d.toISOString().slice(0, 10);
+      }
+      return addBusinessDays(baseMs, delta);
+    }
+
+    function timeToLogical(timeVal) {
+      const n = state.dataMs.length;
+      if (!n) return 0;
+
+      if (typeof state.data[0].time === 'number') {
+        const tNum = typeof timeVal === 'number' ? timeVal : Math.floor(parseDayMs(timeVal) / 1000);
+        const stepSec = n >= 2
+          ? Math.max(1, (state.data[n - 1].time - state.data[0].time) / (n - 1))
+          : 86400;
+        if (tNum < state.data[0].time) return (tNum - state.data[0].time) / stepSec;
+        if (tNum > state.data[n - 1].time) return (n - 1) + (tNum - state.data[n - 1].time) / stepSec;
+      }
+
       const targetMs = parseDayMs(timeVal);
+      if (targetMs < state.dataMs[0]) {
+        if (state.activeInterval === '1wk') return (targetMs - state.dataMs[0]) / (7 * 86400000);
+        if (state.activeInterval === '1mo') {
+          const d0 = new Date(state.dataMs[0]), dt = new Date(targetMs);
+          return (dt.getUTCFullYear() - d0.getUTCFullYear()) * 12 + (dt.getUTCMonth() - d0.getUTCMonth());
+        }
+        return diffBusinessDays(state.dataMs[0], targetMs);
+      }
+
+      if (targetMs > state.dataMs[n - 1]) {
+        if (state.activeInterval === '1wk') return (n - 1) + (targetMs - state.dataMs[n - 1]) / (7 * 86400000);
+        if (state.activeInterval === '1mo') {
+          const dL = new Date(state.dataMs[n - 1]), dt = new Date(targetMs);
+          return (n - 1) + (dt.getUTCFullYear() - dL.getUTCFullYear()) * 12 + (dt.getUTCMonth() - dL.getUTCMonth());
+        }
+        return (n - 1) + diffBusinessDays(state.dataMs[n - 1], targetMs);
+      }
+
       const lo = findFloorBarIdx(targetMs);
       if (lo < 0) return 0;
-      if (lo >= state.dataMs.length - 1) return state.dataMs.length - 1;
-      return (targetMs - state.dataMs[lo]) <= (state.dataMs[lo + 1] - targetMs) ? lo : lo + 1;
+      if (lo >= n - 1) return n - 1;
+      if (state.dataMs[lo] === targetMs) return lo;
+      return lo + (targetMs - state.dataMs[lo]) / Math.max(1, state.dataMs[lo + 1] - state.dataMs[lo]);
+    }
+
+    function findNearestBarIdx(timeVal) {
+      return Math.round(timeToLogical(timeVal));
     }
 
     function timeToXOnPane(pCtx, t) {
@@ -3570,36 +3679,21 @@ function setStatus(msg) {
       if (direct != null) return direct;
       const n = state.dataMs.length;
       if (!n) return null;
-      const targetMs = parseDayMs(t);
-      const lo = findFloorBarIdx(targetMs);
 
-      if (lo < 0) {
-        if (n >= 2) {
-          const x0 = ts.logicalToCoordinate(0), x1 = ts.logicalToCoordinate(1);
-          if (x0 != null && x1 != null) {
-            const frac = (targetMs - state.dataMs[0]) / Math.max(1, state.dataMs[1] - state.dataMs[0]);
-            return x0 + frac * (x1 - x0);
-          }
+      const logical = timeToLogical(t);
+      const coord = ts.logicalToCoordinate(logical);
+      if (coord != null) return coord;
+
+      if (n >= 2) {
+        const xA = ts.logicalToCoordinate(n - 2);
+        const xB = ts.logicalToCoordinate(n - 1);
+        if (xA != null && xB != null) {
+          return xB + (logical - (n - 1)) * (xB - xA);
         }
-        return ts.logicalToCoordinate(0);
       }
-
-      if (lo >= n - 1) {
-        if (n >= 2 && targetMs > state.dataMs[n - 1]) {
-          const xA = ts.logicalToCoordinate(n - 2), xB = ts.logicalToCoordinate(n - 1);
-          if (xA != null && xB != null) {
-            const frac = (targetMs - state.dataMs[n - 1]) / Math.max(1, state.dataMs[n - 1] - state.dataMs[n - 2]);
-            return xB + Math.min(frac, 1) * (xB - xA);
-          }
-        }
-        return ts.logicalToCoordinate(n - 1);
-      }
-
-      const xA = ts.logicalToCoordinate(lo), xB = ts.logicalToCoordinate(lo + 1);
-      if (xA == null || xB == null) return xA ?? xB;
-      const frac = (targetMs - state.dataMs[lo]) / Math.max(1, state.dataMs[lo + 1] - state.dataMs[lo]);
-      return xA + frac * (xB - xA);
+      return null;
     }
+
 
     const toXY = (pane, pt) => {
       const x = timeToXOnPane(pane, pt.t);
@@ -4831,13 +4925,14 @@ function drawCleanArrow(c2d, x1, y1, x2, y2, lw, isSelected) {
       const priceShift = (pTop != null && pBot != null) ? Math.abs(pTop - pBot) * 0.04 : 0;
 
       clone.pts = clone.pts.map((pt) => {
-        const idx = findNearestBarIdx(pt.t);
-        const nextIdx = Math.max(0, Math.min(state.data.length - 1, idx + barShift));
+        const idx = timeToLogical(pt.t);
+        const nextIdx = Math.round(idx + barShift);
         return {
-          t: state.data[nextIdx].time,
+          t: logicalToTime(nextIdx),
           p: pt.p + (clone.k === 'v' ? 0 : priceShift),
         };
       });
+
 
       state.dr.push(clone);
       state.selIdx = state.dr.length - 1;
@@ -5114,15 +5209,16 @@ function drawCleanArrow(c2d, x1, y1, x2, y2, lw, isSelected) {
       const { x, y } = getPanePos(pane, e);
       const l = pane.chart.timeScale().coordinateToLogical(x);
       if (l == null || !state.data.length) return null;
-      const idx = Math.max(0, Math.min(state.data.length - 1, Math.round(l)));
+      const idx = Math.round(l);
       let p = pane.series.priceToCoordinate ? pane.series.coordinateToPrice(y) : null;
       if (p == null) return null;
-      if (useMag && state.magnet && pane.key === 'main') {
+      if (useMag && state.magnet && pane.key === 'main' && idx >= 0 && idx < state.data.length) {
         const b = state.data[idx];
         p = [b.open, b.high, b.low, b.close].reduce((m, v) => (Math.abs(v - p) < Math.abs(m - p) ? v : m));
       }
-      return { t: state.data[idx].time, p, idx };
+      return { t: logicalToTime(idx), p, idx };
     }
+
 
     function commitDrawing(d) {
       const def = getToolDefaults(d.k);
@@ -5263,8 +5359,8 @@ function drawCleanArrow(c2d, x1, y1, x2, y2, lw, isSelected) {
             const dIdx = cur.idx - state.dragState.startIdx;
             const dPrice = cur.p - state.dragState.startPrice;
             d.pts = state.dragState.origPts.map((op) => {
-              const ni = Math.max(0, Math.min(state.data.length - 1, op.idx + dIdx));
-              return { t: state.data[ni].time, p: op.p + dPrice };
+              const ni = Math.round(op.idx + dIdx);
+              return { t: logicalToTime(ni), p: op.p + dPrice };
             });
           }
         }
@@ -5635,6 +5731,11 @@ syncHideBtn();
     toolsCol.append(clrBtn);
 
     addEventListener('keydown', (e) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        window.parent.postMessage({ type: 'TA_TOGGLE_BBG_MENU' }, '*');
+        return;
+      }
       if (/INPUT|SELECT|TEXTAREA/.test(e.target.tagName)) return;
       if (e.key === 'Escape') {
         [colorPop, ovPop, indCfgPop, cfgPop, toolPop, subPop, ctypePop, ivPop].forEach((p) => p.classList.remove('show'));

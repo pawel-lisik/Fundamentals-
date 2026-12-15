@@ -8,6 +8,81 @@ let currentNews: any[] = [];
 let similarCompaniesData: any[] = [];
 let currentLoadedTicker: string | null = null;
 
+
+type AssetClass = 'equity' | 'index' | 'commodity' | 'currency';
+
+let currentAssetClass: AssetClass = 'equity';
+
+const lastLoadedByClass: Record<AssetClass, string | null> = {
+    equity: null,
+    index: '^GSPC',
+    commodity: 'GC=F',
+    currency: 'EURUSD=X'
+};
+
+const COMMODITY_ALIAS_MAP: Record<string, string> = {
+    GOLD: 'GC=F', XAU: 'GC=F', 'GC=F': 'GC=F',
+    SILVER: 'SI=F', XAG: 'SI=F', 'SI=F': 'SI=F',
+    OIL: 'CL=F', WTI: 'CL=F', CRUDE: 'CL=F', 'CL=F': 'CL=F',
+    BRENT: 'BZ=F', 'BZ=F': 'BZ=F',
+    NATGAS: 'NG=F', GAS: 'NG=F', 'NG=F': 'NG=F',
+    COPPER: 'HG=F', 'HG=F': 'HG=F',
+    PLATINUM: 'PL=F', 'PL=F': 'PL=F',
+    PALLADIUM: 'PA=F', 'PA=F': 'PA=F',
+    CORN: 'ZC=F', 'ZC=F': 'ZC=F',
+    WHEAT: 'ZW=F', 'ZW=F': 'ZW=F',
+    SOYBEANS: 'ZS=F', 'ZS=F': 'ZS=F',
+    COFFEE: 'KC=F', 'KC=F': 'KC=F',
+    COCOA: 'CC=F', 'CC=F': 'CC=F'
+};
+
+const CURRENCY_ALIAS_MAP: Record<string, string> = {
+    EURUSD: 'EURUSD=X', 'EUR/USD': 'EURUSD=X', 'EURUSD=X': 'EURUSD=X',
+    USDPLN: 'USDPLN=X', 'USD/PLN': 'USDPLN=X', 'USDPLN=X': 'USDPLN=X',
+    EURPLN: 'EURPLN=X', 'EUR/PLN': 'EURPLN=X', 'EURPLN=X': 'EURPLN=X',
+    GBPUSD: 'GBPUSD=X', 'GBP/USD': 'GBPUSD=X', 'GBPUSD=X': 'GBPUSD=X',
+    USDJPY: 'USDJPY=X', 'USD/JPY': 'USDJPY=X', 'USDJPY=X': 'USDJPY=X',
+    USDCHF: 'USDCHF=X', 'USD/CHF': 'USDCHF=X', 'USDCHF=X': 'USDCHF=X',
+    CHFPLN: 'CHFPLN=X', 'CHF/PLN': 'CHFPLN=X', 'CHFPLN=X': 'CHFPLN=X',
+    GBPPLN: 'GBPPLN=X', 'GBP/PLN': 'GBPPLN=X', 'GBPPLN=X': 'GBPPLN=X',
+    AUDUSD: 'AUDUSD=X', 'AUD/USD': 'AUDUSD=X', 'AUDUSD=X': 'AUDUSD=X',
+    USDCAD: 'USDCAD=X', 'USD/CAD': 'USDCAD=X', 'USDCAD=X': 'USDCAD=X',
+    DXY: 'DX-Y.NYB', 'DX-Y.NYB': 'DX-Y.NYB'
+};
+
+function resolveAssetSymbol(rawTicker: string): string {
+    const clean = String(rawTicker || '').trim().toUpperCase();
+    if (!clean) return '';
+    if (WEI_INDEX_ALIAS_MAP[clean]) {
+        return WEI_INDEX_YAHOO_MAP[WEI_INDEX_ALIAS_MAP[clean]] || clean;
+    }
+    if (COMMODITY_ALIAS_MAP[clean]) return COMMODITY_ALIAS_MAP[clean];
+    if (CURRENCY_ALIAS_MAP[clean]) return CURRENCY_ALIAS_MAP[clean];
+    return clean;
+}
+
+function detectAssetClass(ticker: string | null, quoteInfo?: any): AssetClass {
+    const qt = String(quoteInfo?.quoteType || '').toUpperCase();
+    if (qt === 'INDEX') return 'index';
+    if (qt === 'FUTURE') return 'commodity';
+    if (qt === 'CURRENCY') return 'currency';
+
+    const tk = String(ticker || '').trim().toUpperCase();
+    if (!tk) return 'equity';
+    if (tk.endsWith('=X') || tk === 'DX-Y.NYB' || Boolean(CURRENCY_ALIAS_MAP[tk])) return 'currency';
+    if (tk.endsWith('=F') || Boolean(COMMODITY_ALIAS_MAP[tk])) return 'commodity';
+    if (
+        tk.startsWith('^') ||
+        Boolean(WEI_INDEX_ALIAS_MAP[tk]) ||
+        Object.values(WEI_INDEX_YAHOO_MAP).includes(tk)
+    ) {
+        return 'index';
+    }
+    return 'equity';
+}
+
+
+
 // Typy wierszy dla tabeli
 // Typy wierszy dla tabeli
 type RowStyle = 'normal' | 'total' | 'sub' | 'header' | 'empty';
@@ -282,7 +357,7 @@ const METRICS_MAP: Record<string, MetricDef[]> = {
 };
 
 // Zmienne stanu (State)
-let currentMainTab: 'overview' | 'statements' | 'indicators' | 'dividends' | 'macro' | 'earnings' | 'ta' | 'calendar' | 'screener' | 'anr' | 'ownership' | 'filings' | 'supplychain' | 'transcript' | 'esg' | 'news' | 'topnews' | 'corpactions' | 'tickeractions' | 'finder' | 'companyCalendar' | 'watchlists' | 'kpic' | 'neco' | 'wei' | 'rskc' | 'ecfc' | 'wirp' | 'ifmo' | 'cris' | 'ecsu' = 'overview';
+let currentMainTab: 'overview' | 'statements' | 'indicators' | 'dividends' | 'macro' | 'earnings' | 'ta' | 'calendar' | 'screener' | 'anr' | 'ownership' | 'filings' | 'supplychain' | 'transcript' | 'esg' | 'news' | 'topnews' | 'corpactions' | 'tickeractions' | 'finder' | 'companyCalendar' | 'watchlists' | 'kpic' | 'neco' | 'wei' | 'rskc' | 'ecfc' | 'wirp' | 'ifmo' | 'cris' | 'ecsu' | 'fxca' | 'pdf' = 'overview';
 let currentTab: 'income' | 'balance' | 'cashflow' = 'income'; // Podzakładka aktywna tylko w statements
 let currentPeriod: 'annual' | 'quarterly' = 'annual';
 
@@ -321,6 +396,13 @@ window.addEventListener('message', async (e) => {
     if (msg.type === 'TA_TOGGLE_SIDEBAR') {
         document.body.classList.toggle('sidebar-hidden');
         syncSidebarStateToTa();
+        return;
+    }
+
+    if (msg.type === 'TA_TOGGLE_BBG_MENU') {
+        const modal = document.getElementById('bbg-menu-modal');
+        if (modal?.style.display === 'flex') closeBbgMenu();
+        else openBbgMenu();
         return;
     }
 
@@ -846,6 +928,10 @@ function updateWatchlistButtonState() {
     const reportBtn = document.getElementById('open-report-btn');
     
     if (!currentLoadedTicker) {
+            if (reportBtn) {
+        reportBtn.style.display = currentAssetClass === 'equity' && rawSecData ? 'flex' : 'none';
+    }
+
         if (btn) btn.style.display = 'none';
         if (reportBtn) reportBtn.style.display = 'none';
         return;
@@ -902,6 +988,8 @@ type MainTab =
     | 'ifmo' 
     | 'cris' 
     | 'ecsu'
+    | 'fxca'
+    | 'pdf'
     ;
 
 const VIEW_CONTAINERS = [
@@ -936,7 +1024,9 @@ const VIEW_CONTAINERS = [
 
     'ifmo-container', 
     'cris-container', 
-    'ecsu-container'
+    'ecsu-container',
+    'fxca-container',
+    'pdf-container'
 ] as const;
 
 const TAB_LAYOUT: Record<MainTab, {
@@ -979,6 +1069,8 @@ const TAB_LAYOUT: Record<MainTab, {
     ifmo: { show: ['ifmo-container'], standalone: true },
     cris: { show: ['cris-container'], standalone: true },
     ecsu: { show: ['ecsu-container'], standalone: true },
+    fxca: { show: ['fxca-container'], standalone: true },
+    pdf: { show: ['pdf-containder'], standalone: true },
 
 
 
@@ -1044,13 +1136,16 @@ function renderActiveTab() {
     if (currentMainTab === 'ifmo') { loadAndRenderIfmoTab(); return; }
     if (currentMainTab === 'cris') { loadAndRenderCrisTab(); return; }
     if (currentMainTab === 'ecsu') { loadAndRenderEcsuTab(); return; }
+    if (currentMainTab === 'fxca') { loadAndRenderFxcaTab(); return; }
+    if (currentMainTab === 'pdf') { loadAndRenderPdfTab(); return; }
 
 
-    if (rawSecData) {
+    if (rawSecData || (currentMainTab === 'overview' && currentQuoteInfo)) {
         renderData();
     } else {
         setDisplay('no-data-msg', 'block');
     }
+
 }
 
 
@@ -1627,10 +1722,14 @@ let currentQuoteInfo: any = null;
 
 let rawSplitsData: any[] | null = null; // <-- NOWE: Przechowuje dokładne splity
 
-async function loadSecData(ticker: string) {
-    if (!ticker) return;
+async function loadSecData(rawTicker: string) {
+    if (!rawTicker) return;
 
-    currentLoadedTicker = ticker.toUpperCase();
+    const ticker = resolveAssetSymbol(rawTicker);
+    currentLoadedTicker = ticker;
+    const prelimClass = detectAssetClass(ticker);
+    currentAssetClass = prelimClass;
+
     taValuationCache.delete(currentLoadedTicker);
     taEventsCache.delete(currentLoadedTicker);
 
@@ -1643,11 +1742,11 @@ async function loadSecData(ticker: string) {
     document.getElementById('loading')!.style.display = 'block';
     document.getElementById('table-container')!.innerHTML = '';
     document.getElementById('no-data-msg')!.style.display = 'none';
-    
+
     const chartWrapper = document.getElementById('chart-wrapper');
     if (chartWrapper) chartWrapper.style.display = 'none';
 
-    // 1. ZRESETOJ STAN FINVIZ (aby nie pokazywało starej spółki)
+    // Reset stanów spółkowych
     currentFinvizData = null;
     currentOwnershipData = null;
     ownershipLoadedTicker = null;
@@ -1657,7 +1756,7 @@ async function loadSecData(ticker: string) {
     supplyChainLoadedTicker = null;
     currentTranscriptData = null;
     transcriptLoadedTicker = null;
-    currentEsgData = null; 
+    currentEsgData = null;
     esgLoadedTicker = null;
     currentCompanyNewsFull = null;
     companyNewsLoadedTicker = null;
@@ -1669,35 +1768,64 @@ async function loadSecData(ticker: string) {
     currentRskcData = null;
     rskcLoadedTicker = null;
 
-
-
-
-    const finvizWrapper = document.getElementById('finviz-row-wrapper');
-    if (finvizWrapper) {
-        finvizWrapper.style.display = 'block';
-        finvizWrapper.innerHTML = '<i class="fa-solid fa-circle-notch fa-spin"></i> Pobieranie danych analitycznych (Finviz)...';
-        finvizWrapper.style.cssText = 'margin-bottom: 24px; padding: 16px; text-align: center; color: var(--text-secondary); background: var(--bg-secondary); border-radius: 8px; border: 1px dashed var(--border-color);';
-    }
-
     try {
-        // POBIERANIE RÓWNOLEGŁE (Dodane getSplits)
-        const [secRes, priceRes, quoteRes, newsRes, similarRes, earningsRes, splitsRes, fallbackRes, dividendsRes, normIncomeRes, anrRes] = await Promise.all([
-            (window as any).electronAPI.fetchSecData(ticker),
-            (window as any).electronAPI.getHistoricalPrices(ticker),
-            (window as any).electronAPI.getYahooQuote(ticker),
-            (window as any).electronAPI.getCompanyNews(ticker),
-            (window as any).electronAPI.getSimilarCompanies(ticker),
-            (window as any).electronAPI.getEarningsData(ticker),
-            // Używamy opcjonalnego wywołania, na wypadek gdyby API jeszcze nie istniało w main.ts
-            (window as any).electronAPI.getSplits ? (window as any).electronAPI.getSplits(ticker) : Promise.resolve([]),
-            (window as any).electronAPI.getFallbackEps(ticker),
-            (window as any).electronAPI.getDividends ? (window as any).electronAPI.getDividends(ticker) : Promise.resolve([]),
-            (window as any).electronAPI.getNormalizedIncome ? (window as any).electronAPI.getNormalizedIncome(ticker) : Promise.resolve({ annualValues: [], quarterlyValues: [], ttm: null }),
-            (window as any).electronAPI.getAnalystRecommendations ? (window as any).electronAPI.getAnalystRecommendations(ticker).catch(() => null) : Promise.resolve(null),
+        // SZYBKA ŚCIEŻKA: Indeksy, Commodities, Currencies (bez SEC i Finviz)
+        if (prelimClass !== 'equity') {
+            const [priceRes, quoteRes, newsRes] = await Promise.all([
+                (window as any).electronAPI.getHistoricalPrices(ticker).catch(() => []),
+                (window as any).electronAPI.getYahooQuote(ticker).catch(() => null),
+                (window as any).electronAPI.getCompanyNews(ticker).catch(() => [])
+            ]);
 
-            
+            rawSecData = null;
+            rawPriceData = priceRes || [];
+            currentQuoteInfo = quoteRes;
+            currentNews = newsRes || [];
+            similarCompaniesData = [];
+            currentEarningsData = null;
+            rawSplitsData = [];
+            fallbackEpsData = null;
+            rawDividendsData = [];
+            rawNormalizedIncomeData = { annualValues: [], quarterlyValues: [], ttm: null };
+            currentAnrData = null;
+            sectorPriceData = null;
+
+            currentAssetClass = detectAssetClass(ticker, quoteRes);
+            lastLoadedByClass[currentAssetClass] = ticker;
+
+            if (currentAssetClass === 'index') {
+                const matchedId = Object.entries(WEI_INDEX_YAHOO_MAP).find(([, sym]) => sym === ticker)?.[0];
+                if (matchedId) weiState.imapIndexId = matchedId;
+            }
+
+            syncMainTabLayout(currentMainTab);
+            renderActiveTab();
+            updateWatchlistButtonState();
+            return;
+        }
+
+        // ŚCIEŻKA SPÓŁKOWA (Equity) — jak dotychczas, z bezpiecznym catch na fetchSecData
+        const finvizWrapper = document.getElementById('finviz-row-wrapper');
+        if (finvizWrapper) {
+            finvizWrapper.style.display = 'block';
+            finvizWrapper.innerHTML = '<i class="fa-solid fa-circle-notch fa-spin"></i> Pobieranie danych analitycznych (Finviz)...';
+            finvizWrapper.style.cssText = 'margin-bottom: 24px; padding: 16px; text-align: center; color: var(--text-secondary); background: var(--bg-secondary); border-radius: 8px; border: 1px dashed var(--border-color);';
+        }
+
+        const [secRes, priceRes, quoteRes, newsRes, similarRes, earningsRes, splitsRes, fallbackRes, dividendsRes, normIncomeRes, anrRes] = await Promise.all([
+            (window as any).electronAPI.fetchSecData(ticker).catch(() => null),
+            (window as any).electronAPI.getHistoricalPrices(ticker).catch(() => []),
+            (window as any).electronAPI.getYahooQuote(ticker).catch(() => null),
+            (window as any).electronAPI.getCompanyNews(ticker).catch(() => []),
+            (window as any).electronAPI.getSimilarCompanies(ticker).catch(() => []),
+            (window as any).electronAPI.getEarningsData(ticker).catch(() => null),
+            (window as any).electronAPI.getSplits ? (window as any).electronAPI.getSplits(ticker).catch(() => []) : Promise.resolve([]),
+            (window as any).electronAPI.getFallbackEps(ticker).catch(() => null),
+            (window as any).electronAPI.getDividends ? (window as any).electronAPI.getDividends(ticker).catch(() => []) : Promise.resolve([]),
+            (window as any).electronAPI.getNormalizedIncome ? (window as any).electronAPI.getNormalizedIncome(ticker).catch(() => ({ annualValues: [], quarterlyValues: [], ttm: null })) : Promise.resolve({ annualValues: [], quarterlyValues: [], ttm: null }),
+            (window as any).electronAPI.getAnalystRecommendations ? (window as any).electronAPI.getAnalystRecommendations(ticker).catch(() => null) : Promise.resolve(null),
         ]);
-        
+
         rawSecData = secRes;
         rawPriceData = priceRes;
         currentQuoteInfo = quoteRes;
@@ -1710,34 +1838,24 @@ async function loadSecData(ticker: string) {
         rawNormalizedIncomeData = normIncomeRes || { annualValues: [], quarterlyValues: [], ttm: null };
         currentAnrData = anrRes;
 
+        currentAssetClass = detectAssetClass(ticker, quoteRes);
+        lastLoadedByClass[currentAssetClass] = ticker;
 
-
-
-
-
-        if (currentQuoteInfo && currentQuoteInfo.sector) {
+        if (currentQuoteInfo && currentQuoteInfo.sector && currentAssetClass === 'equity') {
             sectorPriceData = await (window as any).electronAPI.getSectorHistoricalPrices(currentQuoteInfo.sector);
         } else {
             sectorPriceData = null;
         }
-        
+
         syncMainTabLayout(currentMainTab);
         renderActiveTab();
-
         updateWatchlistButtonState();
 
-        // =========================================================================
-        // 3. LAZY LOADING FINVIZA (Uruchamiane w tle po załadowaniu głównego interfejsu)
-        // =========================================================================
-        if ((window as any).electronAPI.getFinvizData) {
+        if (currentAssetClass === 'equity' && (window as any).electronAPI.getFinvizData) {
             (window as any).electronAPI.getFinvizData(ticker).then((finvizRes: any) => {
-                // Sprawdzamy czy użytkownik w międzyczasie nie zmienił spółki
                 if (currentLoadedTicker === ticker.toUpperCase()) {
                     currentFinvizData = finvizRes;
-                    // Skoro jesteśmy w trakcie działania, a dane właśnie nadeszły -> rysujemy samą linijkę
-                    if (currentMainTab === 'earnings') {
-                        renderFinvizRow(); 
-                    }
+                    if (currentMainTab === 'earnings') renderFinvizRow();
                 }
             }).catch((err: any) => {
                 console.error('Błąd tła Finviz:', err);
@@ -1753,6 +1871,7 @@ async function loadSecData(ticker: string) {
         document.getElementById('loading')!.style.display = 'none';
     }
 }
+
 
 function renderFinvizRow() {
     const finvizWrapper = document.getElementById('finviz-row-wrapper');
@@ -2020,7 +2139,12 @@ function drawIndicatorChart(canvasId: string, chartInstanceRef: any, rowLabel: s
 
 
 function renderData() {
-    if (!rawSecData) {
+    const isNonEquityOverview =
+        currentMainTab === 'overview' &&
+        currentAssetClass !== 'equity' &&
+        Boolean(currentQuoteInfo);
+
+    if (!rawSecData && !isNonEquityOverview) {
         document.getElementById('no-data-msg')!.style.display = 'block';
         return;
     }
@@ -2030,6 +2154,7 @@ function renderData() {
     const overviewContainer = document.getElementById('overview-info-container')!;
     const periodToggle = document.getElementById('period-toggle-btn')!;
     const dividendTableContainer = document.getElementById('dividend-table-container')!;
+
 
     // --- NOWE: Sterowanie widocznością przycisku piramidy ---
     const dupontBtn = document.getElementById('show-dupont-piramid');
@@ -2049,6 +2174,20 @@ function renderData() {
         subTabs.style.display = 'none';
         overviewContainer.style.display = 'block';
         periodToggle.style.display = 'none';
+
+        const equityView = document.getElementById('equity-des-view');
+        const assetView = document.getElementById('asset-des-view');
+
+        if (currentAssetClass !== 'equity') {
+            if (equityView) equityView.style.display = 'none';
+            if (assetView) assetView.style.display = 'block';
+            renderNonEquityDes();
+            renderChart([], []);
+            return;
+        }
+
+        if (equityView) equityView.style.display = 'block';
+        if (assetView) assetView.style.display = 'none';
         
 
 
@@ -2964,6 +3103,199 @@ function renderData() {
     }, 50);
 }
 
+function calcAssetReturn(dataArray: any[], monthsAgo: number | 'ytd'): number | null {
+    if (!dataArray || dataArray.length < 2) return null;
+    const latest = dataArray[dataArray.length - 1];
+    const latestPrice = Number(latest.adjClose ?? latest.close);
+    if (!Number.isFinite(latestPrice)) return null;
+
+    const latestDate = new Date(latest.date);
+    const targetDate = new Date(latestDate);
+    if (monthsAgo === 'ytd') {
+        targetDate.setMonth(0, 1);
+        targetDate.setHours(0, 0, 0, 0);
+    } else {
+        targetDate.setMonth(targetDate.getMonth() - monthsAgo);
+    }
+    const targetTime = targetDate.getTime();
+
+    let histPrice: number | null = null;
+    for (let i = dataArray.length - 1; i >= 0; i--) {
+        const q = dataArray[i];
+        if (new Date(q.date).getTime() <= targetTime) {
+            histPrice = Number(q.adjClose ?? q.close);
+            break;
+        }
+    }
+    if (!histPrice || !Number.isFinite(histPrice) || histPrice <= 0) return null;
+    return ((latestPrice - histPrice) / histPrice) * 100;
+}
+
+function calcRealizedVol30d(dataArray: any[]): number | null {
+    if (!dataArray || dataArray.length < 32) return null;
+    const slice = dataArray.slice(-31);
+    const rets: number[] = [];
+    for (let i = 1; i < slice.length; i++) {
+        const p0 = Number(slice[i - 1].close);
+        const p1 = Number(slice[i].close);
+        if (p0 > 0 && p1 > 0) rets.push(Math.log(p1 / p0));
+    }
+    if (rets.length < 15) return null;
+    const mean = rets.reduce((a, b) => a + b, 0) / rets.length;
+    const variance = rets.reduce((a, r) => a + (r - mean) ** 2, 0) / (rets.length - 1);
+    return Math.sqrt(variance * 252) * 100;
+}
+
+function renderNonEquityDes() {
+    const container = document.getElementById('asset-des-view');
+    if (!container || !currentQuoteInfo) return;
+
+    const q = currentQuoteInfo;
+    const tk = currentLoadedTicker || '';
+    const isFx = currentAssetClass === 'currency';
+    const dec = isFx ? 4 : 2;
+    const fmtPx = (v: number | null | undefined) =>
+        v != null && Number.isFinite(Number(v)) ? Number(v).toFixed(dec) : '—';
+
+    const badgeMap: Record<Exclude<AssetClass, 'equity'>, { label: string; color: string }> = {
+        index:     { label: 'INDEX',     color: '#448AFF' },
+        commodity: { label: 'COMMODITY', color: '#FFB300' },
+        currency:  { label: 'CURRENCY',  color: '#00E676' }
+    };
+    const badge = badgeMap[currentAssetClass as Exclude<AssetClass, 'equity'>];
+
+    // Aktualizacja głównego nagłówka strony
+    const titleEl = document.getElementById('company-title');
+    if (titleEl) {
+        const chg = q.changePercent;
+        const chgColor = chg == null ? 'var(--text-secondary)' : chg >= 0 ? 'var(--green, #3CD859)' : 'var(--red, #FF5252)';
+        const chgStr = chg != null ? `${chg >= 0 ? '+' : ''}${chg.toFixed(2)}%` : '';
+        titleEl.innerHTML = `
+            ${escapeWeiHtml(tk)}
+            <span style="background: ${badge.color}24; color: ${badge.color}; font-size: 11px; font-weight: 700; padding: 2px 7px; border-radius: 4px; vertical-align: middle; margin-left: 8px;">${badge.label}</span>
+            <span style="color: var(--text-secondary); font-size: 16px; font-weight: normal; margin-left: 10px;">${escapeWeiHtml(q.name || '')}</span>
+            ${q.price != null ? `<span style="font-size: 16px; font-weight: 600; margin-left: 14px;">${fmtPx(q.price)} ${escapeWeiHtml(q.currency || '')}</span> <span style="font-size: 14px; color: ${chgColor}; font-weight: 600;">${chgStr}</span>` : ''}
+        `;
+    }
+
+    const dist52H = q.price && q.fiftyTwoWeekHigh ? ((q.price - q.fiftyTwoWeekHigh) / q.fiftyTwoWeekHigh) * 100 : null;
+    const dist200 = q.price && q.twoHundredDayAverage ? ((q.price - q.twoHundredDayAverage) / q.twoHundredDayAverage) * 100 : null;
+    const vol30d = calcRealizedVol30d(rawPriceData || []);
+
+    const stats: { label: string; value: string }[] = [
+        { label: 'Last Price', value: `${fmtPx(q.price)}${q.currency ? ' ' + q.currency : ''}` },
+        { label: 'Day Range (L – H)', value: q.dayLow != null && q.dayHigh != null ? `${fmtPx(q.dayLow)} – ${fmtPx(q.dayHigh)}` : '—' },
+        { label: '52W Range (L – H)', value: q.fiftyTwoWeekLow != null && q.fiftyTwoWeekHigh != null ? `${fmtPx(q.fiftyTwoWeekLow)} – ${fmtPx(q.fiftyTwoWeekHigh)}` : '—' },
+        { label: 'Open / Prev Close', value: `${fmtPx(q.open)} / ${fmtPx(q.prevClose)}` },
+        { label: '50D / 200D SMA', value: `${fmtPx(q.fiftyDayAverage)} / ${fmtPx(q.twoHundredDayAverage)}` },
+        { label: 'vs 200D SMA / 52W High', value: `${dist200 != null ? (dist200 >= 0 ? '+' : '') + dist200.toFixed(2) + '%' : '—'} / ${dist52H != null ? dist52H.toFixed(2) + '%' : '—'}` },
+        { label: '30D Volatility (Ann.)', value: vol30d != null ? `${vol30d.toFixed(2)}%` : '—' },
+        { label: 'Exchange / Market', value: `${q.exchange || '—'}${q.marketState ? ' · ' + q.marketState : ''}` },
+        currentAssetClass === 'currency'
+            ? { label: 'Bid / Ask', value: q.bid != null && q.ask != null ? `${fmtPx(q.bid)} / ${fmtPx(q.ask)}` : '—' }
+            : currentAssetClass === 'commodity'
+            ? { label: 'Volume / Open Interest', value: `${formatCompactQty(q.volume)} / ${formatCompactQty(q.openInterest)}` }
+            : { label: 'Volume', value: formatCompactQty(q.volume) }
+    ];
+
+    const returnsDef: { label: string; span: number | 'ytd' }[] = [
+        { label: '1M', span: 1 },
+        { label: '3M', span: 3 },
+        { label: '6M', span: 6 },
+        { label: 'YTD', span: 'ytd' },
+        { label: '1Y', span: 12 },
+        { label: '3Y', span: 36 },
+        { label: '5Y', span: 60 },
+        { label: '10Y', span: 120 }
+    ];
+
+    const returnsHtml = returnsDef.map(r => {
+        const val = calcAssetReturn(rawPriceData || [], r.span);
+        const bg = val == null ? 'var(--no-return-bg, #374151)' : val >= 0 ? 'var(--green, #3CD859)' : 'var(--red, #FF5252)';
+        const txt = val == null ? '—' : `${val >= 0 ? '+' : ''}${val.toFixed(2)}%`;
+        return `
+            <div style="display: flex; flex-direction: column; gap: 6px;">
+                <div class="stat-label" style="text-align: right; font-weight: bold;">${r.label}</div>
+                <div style="background-color: ${bg}; padding: 6px 8px; border-radius: 8px; color: white; text-align: right; font-size: 10pt; font-weight: 600;">${txt}</div>
+            </div>`;
+    }).join('');
+
+    const matchedWeiId = currentAssetClass === 'index'
+        ? Object.entries(WEI_INDEX_YAHOO_MAP).find(([, sym]) => sym === tk)?.[0] || null
+        : null;
+
+    const quickActionsHtml = `
+        <div style="display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 18px;">
+            <button class="toggle-btn asset-des-nav-btn" data-code="GP" style="font-size: 12px; padding: 6px 12px;">
+                <i class="fa-solid fa-chart-line" style="margin-right: 5px;"></i>Technical Chart (GP)
+            </button>
+            ${matchedWeiId ? `
+                <button class="toggle-btn asset-des-nav-btn" data-code="IMAP" style="font-size: 12px; padding: 6px 12px;">Intraday Map (IMAP)</button>
+                <button class="toggle-btn asset-des-nav-btn" data-code="MEMB" style="font-size: 12px; padding: 6px 12px;">Members (MEMB)</button>
+                <button class="toggle-btn asset-des-nav-btn" data-code="MOV" style="font-size: 12px; padding: 6px 12px;">Movers (MOV)</button>
+            ` : ''}
+            ${currentAssetClass === 'currency' ? `
+                <button class="toggle-btn asset-des-nav-btn" data-code="ECST" style="font-size: 12px; padding: 6px 12px;">Macro &amp; FX (ECST)</button>
+            ` : ''}
+        </div>`;
+
+    const newsHtml = currentNews && currentNews.length > 0
+        ? currentNews.map(item => {
+              const dt = new Date(item.pubDate);
+              const dateStr = !isNaN(dt.getTime())
+                  ? dt.toLocaleString('pl-PL', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' })
+                  : '';
+              return `
+                  <div style="padding: 12px; border-radius: 8px; border: 1px solid var(--border-color); display: flex; flex-direction: column;">
+                      <a href="${escapeNewsHtml(item.link)}" target="_blank" style="color: var(--text-primary); font-weight: 600; text-decoration: none; font-size: 14px; margin-bottom: 6px;">
+                          ${escapeNewsHtml(item.title)}
+                      </a>
+                      <div style="font-size: 12px; color: var(--text-secondary); margin-top: auto;">
+                          Yahoo Finance ${dateStr ? '• ' + dateStr : ''}
+                      </div>
+                  </div>`;
+          }).join('')
+        : '<div style="color: var(--text-secondary); font-size: 13px;">Brak najnowszych wiadomości dla tego instrumentu.</div>';
+
+    container.innerHTML = `
+        ${quickActionsHtml}
+        <div class="overview-stats-grid">
+            ${stats.map(s => `
+                <div class="stat-box">
+                    <span class="stat-label">${escapeWeiHtml(s.label)}</span>
+                    <span class="stat-value">${escapeWeiHtml(s.value)}</span>
+                </div>
+            `).join('')}
+        </div>
+
+        <h3>Return Rates</h3>
+        <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(95px, 1fr)); gap: 12px; padding: 16px 0; border-top: 1px solid var(--border-color);">
+            ${returnsHtml}
+        </div>
+
+        ${q.description ? `
+            <h3>About</h3>
+            <div style="color: var(--text-secondary); text-align: justify; padding-top: 14px; border-top: 1px solid var(--border-color); line-height: 1.55;">
+                ${escapeWeiHtml(q.description)}
+            </div>` : ''}
+
+        <div style="margin-top: 24px; padding-bottom: 24px;">
+            <h3 style="margin: 0 0 14px 0; font-size: 18px; color: var(--text-primary); border-bottom: 1px solid var(--border-color); padding-bottom: 10px;">
+                Latest News
+            </h3>
+            <div style="display: grid; grid-template-columns: repeat(2, 1fr); gap: 14px;">
+                ${newsHtml}
+            </div>
+        </div>
+    `;
+
+    container.querySelectorAll('.asset-des-nav-btn').forEach(btn => {
+        btn.addEventListener('click', (e) => {
+            const code = (e.currentTarget as HTMLElement).dataset.code || '';
+            if (BBG_ACTIONS[code]) navigateToBbgAction(BBG_ACTIONS[code], tk);
+        });
+    });
+}
 
 
 // ZAKTUALIZOWANE OBLICZENIA W processSecData
@@ -3913,49 +4245,50 @@ function renderChart(tableData: any[], columns: string[]) {
     // 1. OVERVIEW
     // ============================================================
     if (currentMainTab === 'overview') {
+        const showPe = currentAssetClass === 'equity' && Boolean(rawSecData);
+        const isFx = currentAssetClass === 'currency';
+        const priceDecimals = isFx ? 4 : 2;
+        const priceUnit = currentQuoteInfo?.currency || (currentAssetClass === 'equity' ? 'USD' : '');
+
         const prices: number[] = [];
         const volumes: number[] = [];
         const pes: (number | null)[] = [];
         const labels: string[] = [];
 
-        // --- NOWE: Dynamiczne budowanie ścieżki TTM EPS dla wysoce precyzyjnych wykresów ---
-        const quarterlyEpsDict: { time: number, ttmEps: number }[] = [];
-        const qCols = getQuarterlyColumns();
-        const qIncomeData = processSecData(METRICS_MAP.income, qCols);
-        const qDilutedRow = qIncomeData.find(r => r.label === 'Diluted') ?? qIncomeData.find(r => r.label === 'Basic');
+        const quarterlyEpsDict: { time: number; ttmEps: number }[] = [];
+        if (showPe) {
+            const qCols = getQuarterlyColumns();
+            const qIncomeData = processSecData(METRICS_MAP.income, qCols);
+            const qDilutedRow = qIncomeData.find(r => r.label === 'Diluted') ?? qIncomeData.find(r => r.label === 'Basic');
 
-
-        if (qDilutedRow) {
-            for (let i = 0; i < qCols.length; i++) {
-                let ttmSum = 0;
-                let valid = true;
-                for (let j = 0; j < 4; j++) {
-                    if (i + j >= qCols.length) { valid = false; break; }
-                    const val = qDilutedRow.values[qCols[i + j]];
-                    if (val == null) { valid = false; break; }
-                    ttmSum += Number(val);
-                }
-                if (valid) {
-                    const col = qCols[i];
-                    let targetTime = periodEndDates[col];
-                    
-                    if (!targetTime) {
-                        const year = parseInt(col.substring(0, 4));
-                        const q = col.substring(5, 7);
-                        let month = 11, day = 31;
-                        if (q === 'Q1') { month = 2; day = 31; }
-                        else if (q === 'Q2') { month = 5; day = 30; }
-                        else if (q === 'Q3') { month = 8; day = 30; }
-                        targetTime = new Date(year, month, day).getTime();
+            if (qDilutedRow) {
+                for (let i = 0; i < qCols.length; i++) {
+                    let ttmSum = 0;
+                    let valid = true;
+                    for (let j = 0; j < 4; j++) {
+                        if (i + j >= qCols.length) { valid = false; break; }
+                        const val = qDilutedRow.values[qCols[i + j]];
+                        if (val == null) { valid = false; break; }
+                        ttmSum += Number(val);
                     }
-                    
-                    const dateNum = targetTime + (45 * 86400000);
-                    quarterlyEpsDict.push({ time: dateNum, ttmEps: ttmSum });
+                    if (valid) {
+                        const col = qCols[i];
+                        let targetTime = periodEndDates[col];
+                        if (!targetTime) {
+                            const year = parseInt(col.substring(0, 4));
+                            const q = col.substring(5, 7);
+                            let month = 11, day = 31;
+                            if (q === 'Q1') { month = 2; day = 31; }
+                            else if (q === 'Q2') { month = 5; day = 30; }
+                            else if (q === 'Q3') { month = 8; day = 30; }
+                            targetTime = new Date(year, month, day).getTime();
+                        }
+                        quarterlyEpsDict.push({ time: targetTime + (45 * 86400000), ttmEps: ttmSum });
+                    }
                 }
+                quarterlyEpsDict.sort((a, b) => a.time - b.time);
             }
-            quarterlyEpsDict.sort((a, b) => a.time - b.time);
         }
-
 
         let currentTtmEps: number | null = null;
         let epsIdx = 0;
@@ -3965,106 +4298,117 @@ function renderChart(tableData: any[], columns: string[]) {
                 if (!quote.date) continue;
                 const dateObj = new Date(quote.date);
                 const quoteTime = dateObj.getTime();
-                
                 const price = quote.close ?? quote.adjClose;
                 const volume = quote.volume ?? 0;
 
                 if (price == null || !Number.isFinite(Number(price))) continue;
 
-                const numericPrice = Number(price);
-                const numericVolume = Number(volume) || 0;
-
                 labels.push(dateObj.toISOString().split('T')[0]);
-                prices.push(numericPrice);
-                volumes.push(numericVolume);
+                prices.push(Number(price));
+                volumes.push(Number(volume) || 0);
 
-                // Zaktualizuj aktualny TTM EPS, płynnie podążając za upływem czasu (jak w indicators)
-                while (epsIdx < quarterlyEpsDict.length && quarterlyEpsDict[epsIdx].time <= quoteTime) {
-                    currentTtmEps = quarterlyEpsDict[epsIdx].ttmEps;
-                    epsIdx++;
-                }
-
-                // Kalkulacja identyczna jak w Indicators
-                if (currentTtmEps && currentTtmEps > 0 && price) {
-                    const dailyPE = Number(price) / currentTtmEps;
-                    if (dailyPE > 0 && dailyPE < 500) {
-                        pes.push(dailyPE);
-                    } else {
-                        pes.push(null); // Zachowujemy null dla spójności osi X w overview (nie psuje Price i Volume)
+                if (showPe) {
+                    while (epsIdx < quarterlyEpsDict.length && quarterlyEpsDict[epsIdx].time <= quoteTime) {
+                        currentTtmEps = quarterlyEpsDict[epsIdx].ttmEps;
+                        epsIdx++;
                     }
-                } else {
-                    pes.push(null);
+                    if (currentTtmEps && currentTtmEps > 0 && price) {
+                        const dailyPE = Number(price) / currentTtmEps;
+                        pes.push(dailyPE > 0 && dailyPE < 500 ? dailyPE : null);
+                    } else {
+                        pes.push(null);
+                    }
                 }
             }
         }
 
-        const maxVolume = Math.max(...volumes, 1);
+        const maxVolume = Math.max(...volumes, 0);
+        const hasVolume = maxVolume > 1;
         const maxPrice = Math.max(...prices, 1);
-        const volumeHeight = maxPrice * 0.66; 
+        const normalizedVolumes = hasVolume ? volumes.map(v => (v / maxVolume) * (maxPrice * 0.66)) : [];
 
-        const normalizedVolumes = volumes.map(volume => {
-            return (volume / maxVolume) * volumeHeight;
-        });
+        const datasets: any[] = [
+            {
+                type: 'line',
+                label: priceUnit ? `Price (${priceUnit})` : 'Price',
+                data: prices,
+                borderColor: '#3CD859',
+                backgroundColor: (context: any) => {
+                    const { ctx, chartArea, scales } = context.chart;
+                    if (!chartArea || !scales['yPrice']) return null;
+                    const yAxis = scales['yPrice'];
+                    const gradient = ctx.createLinearGradient(0, yAxis.top, 0, yAxis.bottom);
+                    gradient.addColorStop(0, 'rgba(60, 216, 89, 0.4)');
+                    gradient.addColorStop(1, 'rgba(60, 216, 89, 0)');
+                    return gradient;
+                },
+                yAxisID: 'yPrice',
+                pointRadius: 0,
+                borderWidth: 2,
+                fill: true,
+                order: 1,
+                tension: 0.2,
+                borderJoinStyle: 'round'
+            }
+        ];
+
+        if (hasVolume) {
+            datasets.push({
+                type: 'bar',
+                label: 'Volume',
+                data: normalizedVolumes,
+                yAxisID: 'yPrice',
+                backgroundColor: 'rgba(150, 150, 150, 0.25)',
+                borderWidth: 0,
+                barPercentage: 1.0,
+                categoryPercentage: 1.0,
+                order: 2
+            });
+        }
+
+        if (showPe) {
+            datasets.push({
+                type: 'line',
+                label: 'P/E Ratio',
+                data: pes,
+                borderColor: 'rgba(39, 186, 245, 1)',
+                backgroundColor: 'rgba(41, 98, 255, 0.0)',
+                yAxisID: 'yPE',
+                pointRadius: 0,
+                borderWidth: 1.5,
+                spanGaps: false,
+                fill: true,
+                order: 3,
+                tension: 0.2,
+                borderJoinStyle: 'round'
+            });
+        }
+
+        const scales: any = {
+            x: { ticks: { maxTicksLimit: 10 } },
+            yPrice: {
+                type: 'linear',
+                position: 'left',
+                ...(showPe ? { stack: 'mainStack', stackWeight: 2 } : {}),
+                title: { display: true, text: priceUnit ? `Price (${priceUnit})` : 'Price' },
+                grid: { color: 'rgba(150, 150, 150, 0.2)' }
+            }
+        };
+
+        if (showPe) {
+            scales.yPE = {
+                type: 'linear',
+                position: 'left',
+                stack: 'mainStack',
+                stackWeight: 1,
+                title: { display: true, text: 'P/E Ratio' },
+                grid: { color: 'rgba(150, 150, 150, 0.2)' }
+            };
+        }
 
         chartInstance = new Chart(ctx, {
             type: 'line',
-            data: {
-                labels: labels,
-                datasets: [
-                    {
-                        type: 'line',
-                        label: 'Price ($)',
-                        data: prices,
-                        borderColor: '#3CD859',
-                        backgroundColor: (context: any) => {
-                            const chart = context.chart;
-                            const { ctx, chartArea, scales } = chart;
-                            if (!chartArea || !scales['yPrice']) return null; 
-                            
-                            const yAxis = scales['yPrice'];
-                            const gradient = ctx.createLinearGradient(0, yAxis.top, 0, yAxis.bottom);
-                            
-                            gradient.addColorStop(0, 'rgba(60, 216, 89, 0.4)');
-                            gradient.addColorStop(1, 'rgba(60, 216, 89, 0)');  
-                            
-                            return gradient;
-                        },
-                        yAxisID: 'yPrice',
-                        pointRadius: 0,
-                        borderWidth: 2,
-                        fill: true,
-                        order: 1,
-                        tension: 0.2,            
-                        borderJoinStyle: 'round'  
-                    },
-                    {
-                        type: 'bar',
-                        label: 'Volume',
-                        data: normalizedVolumes,
-                        yAxisID: 'yPrice',
-                        backgroundColor: 'rgba(150, 150, 150, 0.25)',
-                        borderWidth: 0,
-                        barPercentage: 1.0,
-                        categoryPercentage: 1.0,
-                        order: 2,
-                    },
-                    {
-                        type: 'line',
-                        label: 'P/E Ratio',
-                        data: pes,
-                        borderColor: 'rgba(39, 186, 245, 1)',
-                        backgroundColor: 'rgba(41, 98, 255, 0.0)',
-                        yAxisID: 'yPE',
-                        pointRadius: 0,
-                        borderWidth: 1.5,
-                        spanGaps: false,
-                        fill: true,
-                        order: 3,
-                        tension: 0.2,
-                        borderJoinStyle: 'round'
-                    }
-                ]
-            },
+            data: { labels, datasets },
             options: {
                 responsive: true,
                 maintainAspectRatio: false,
@@ -4073,48 +4417,28 @@ function renderChart(tableData: any[], columns: string[]) {
                     tooltip: {
                         position: 'nearest',
                         callbacks: {
-                            label: function(context: any) {
-                                const datasetLabel = context.dataset.label;
-                                if (datasetLabel === 'Volume') {
-                                    const index = context.dataIndex;
-                                    const originalVolume = volumes[index] ?? 0;
-                                    return 'Volume: ' + originalVolume.toLocaleString('en-US');
+                            label: function (context: any) {
+                                const dsLabel = context.dataset.label;
+                                if (dsLabel === 'Volume') {
+                                    return 'Volume: ' + (volumes[context.dataIndex] ?? 0).toLocaleString('en-US');
                                 }
-                                if (datasetLabel === 'Price ($)') {
-                                    return 'Price: $' + Number(context.parsed.y).toFixed(2);
+                                if (dsLabel.startsWith('Price')) {
+                                    return `Price: ${Number(context.parsed.y).toFixed(priceDecimals)}${priceUnit ? ' ' + priceUnit : ''}`;
                                 }
-                                if (datasetLabel === 'P/E Ratio') {
-                                    if (context.parsed.y == null) return 'P/E: brak danych';
-                                    return 'P/E: ' + Number(context.parsed.y).toFixed(2);
+                                if (dsLabel === 'P/E Ratio') {
+                                    return context.parsed.y == null ? 'P/E: brak danych' : 'P/E: ' + Number(context.parsed.y).toFixed(2);
                                 }
-                                return datasetLabel + ': ' + context.parsed.y;
+                                return `${dsLabel}: ${context.parsed.y}`;
                             }
                         }
                     },
-                    legend: { display: false } // ZABRONIONA NATYWNA LEGENDA
+                    legend: { display: false }
                 },
-                scales: {
-                    x: { ticks: { maxTicksLimit: 10 } },
-                    yPE: {
-                        type: 'linear',
-                        position: 'left',
-                        stack: 'mainStack',
-                        stackWeight: 1,
-                        title: { display: true, text: 'P/E Ratio' },
-                        grid: { color: 'rgba(150, 150, 150, 0.2)' }
-                    },
-                    yPrice: {
-                        type: 'linear',
-                        position: 'left',
-                        stack: 'mainStack',
-                        stackWeight: 2,
-                        title: { display: true, text: 'Price ($)' },
-                        grid: { color: 'rgba(150, 150, 150, 0.2)' }
-                    }
-                }
+                scales
             }
         });
     }
+
     // ============================================================
     // 2. INDICATORS
     // ============================================================
@@ -11631,6 +11955,9 @@ const BBG_ACTIONS: Record<string, BbgActionDef> = {
     CRIS: { code: 'CRIS', aliases: ['CRISIS', 'SOVEREIGN'],   label: 'Crisis Monitor',             tab: 'cris', scope: 'market' },
     ECSU: { code: 'ECSU', aliases: ['SURPRISE', 'SURPRISES'], label: 'Economic Surprise Monitor',  tab: 'ecsu', scope: 'market' },
   
+    FXCA: { code: 'FXCA', aliases: ['FOREX', 'CALCULATOR', 'EXCHANGE', 'CONVERSION', 'CURRENCY'], label: 'Currency Conversion Calculator',  tab: 'fxca', scope: 'market' },
+
+    PDF: { code: 'PDF', aliases: ['PERSONAL', 'DEFAULTS', 'SETTINGS', 'PREFERENCES'], label: 'Settings & Defaults',  tab: 'pdf', scope: 'market' },
 };
 
 const BBG_ALL_ACTIONS: BbgActionDef[] = Object.values(BBG_ACTIONS);
@@ -11661,6 +11988,8 @@ const BBG_LEVELS: Record<BbgLevelId, BbgLevelDef> = {
 
             // Kolumna 2
             { kind: 'folder', category: 'Professional Applications', col: 2, targetLevel: 'portfolio', label: 'Portfolio Management & Risk' },
+
+            { kind: 'header', label: 'Settings & Defaults', col: 2, actionCode: 'PDF' }
 
         ]
     },
@@ -11707,15 +12036,20 @@ const BBG_LEVELS: Record<BbgLevelId, BbgLevelDef> = {
         parent: 'indices',
         entries: [
             // Kolumna 1
-            { kind: 'action', category: 'Index Overview', col: 1, actionCode: 'DES' },
-            { kind: 'action', category: 'Index Overview', col: 1, actionCode: 'IMAP' },
-            { kind: 'action', category: 'Index Overview', col: 1, actionCode: 'MEMB' },
-            { kind: 'action', category: 'Index Overview', col: 1, actionCode: 'MOV' },
-            { kind: 'action', category: 'Index Overview', col: 1, actionCode: 'ICS' },
-            // { kind: 'action', category: 'Index Overview', col: 1, actionCode: 'WEI' },
-            { kind: 'action', category: 'Charting', col: 1, actionCode: 'GP' },
+            { kind: 'action', category: 'Overview', col: 1, actionCode: 'DES' },
+            // EVT Company events 
+            { kind: 'action', category: 'Overview', col: 1, actionCode: 'CN' },
 
-            // Kolumna 2
+            { kind: 'action', category: 'Composition & Performance', col: 1, actionCode: 'MEMB' },
+            { kind: 'action', category: 'Composition & Performance', col: 1, actionCode: 'IMAP' },            
+            { kind: 'action', category: 'Composition & Performance', col: 1, actionCode: 'MOV' },            
+            { kind: 'action', category: 'Composition & Performance', col: 1, actionCode: 'ICS' },
+
+            { kind: 'action', category: 'Charting', col: 2, actionCode: 'GP' },
+
+            // Multiple Index Analysis
+            
+            
         ]
     },
 
@@ -11782,23 +12116,99 @@ const BBG_LEVELS: Record<BbgLevelId, BbgLevelDef> = {
         parent: 'main',
         entries: [
             { kind: 'action', category: 'Economic Calendars', col: 1, actionCode: 'EVTS' },
+
             { kind: 'action', category: 'Economic Data', col: 1, actionCode: 'ECST' },
-
-            { kind: 'action', category: 'Economic Forecasts', col: 1, actionCode: 'ECFC' },
-            { kind: 'action', category: 'Interest Rates',     col: 1, actionCode: 'WIRP' },
             
-
-            { kind: 'action', category: 'Monitors',           col: 2, actionCode: 'IFMO' },
-            { kind: 'action', category: 'Monitors',           col: 2, actionCode: 'CRIS' },
-            { kind: 'action', category: 'Monitors',           col: 2, actionCode: 'ECSU' },
-
+            
             { kind: 'action', category: 'News & Research', col: 1, actionCode: 'NECO' },
+            
+            { kind: 'action', category: 'Monitors',           col: 1, actionCode: 'CRIS' },
+            { kind: 'action', category: 'Monitors',           col: 1, actionCode: 'IFMO' },
+            
+            
+            { kind: 'action', category: 'Analytics',     col: 2, actionCode: 'WIRP' },
+            { kind: 'action', category: 'Analytics',           col: 2, actionCode: 'ECSU' },
+
+            { kind: 'action', category: 'Forecasts', col: 2, actionCode: 'ECFC' },
+
+            
         ]
-    }
+    },
+
+
+
+
+
+
+
+    commodities: {
+        id: 'commodities',
+        title: () => 'Commodities',
+        parent: 'main',
+        entries: [
+            { kind: 'action', category: 'Market Surveillance', col: 1, actionCode: 'TOP' },
+            { kind: 'folder', category: '', col: 2, targetLevel: 'analyze_commodity', label: '__ANALYZE_CURRENT_COMMODITY__', highlight: true }
+        ]
+    },
+
+    analyze_commodity: {
+        id: 'analyze_commodity',
+        title: (tk) => {
+            const sym = getActiveCommodityLabel(tk);
+            return sym ? `Analyze ${sym} Commodity` : 'Analyze Commodity';
+        },
+        parent: 'commodities',
+        entries: [
+            { kind: 'action', category: 'Commodity Overview', col: 1, actionCode: 'DES' },
+            { kind: 'action', category: 'Commodity Overview', col: 1, actionCode: 'CN' },
+            { kind: 'action', category: 'Charting', col: 1, actionCode: 'GP' }
+        ]
+    },
+
+    currencies: {
+        id: 'currencies',
+        title: () => 'Currencies',
+        parent: 'main',
+        entries: [
+            { kind: 'action', category: 'Market Surveillance', col: 1, actionCode: 'ECST' },
+            { kind: 'folder', category: '', col: 2, targetLevel: 'analyze_currency', label: '__ANALYZE_CURRENT_CURRENCY__', highlight: true }
+        ]
+    },
+
+    analyze_currency: {
+        id: 'analyze_currency',
+        title: (tk) => {
+            const sym = getActiveCurrencyLabel(tk);
+            return sym ? `Analyze ${sym} Currency` : 'Analyze Currency';
+        },
+        parent: 'currencies',
+        entries: [
+            { kind: 'action', category: 'Currency Overview', col: 1, actionCode: 'DES' },
+            { kind: 'action', category: 'Currency Overview', col: 1, actionCode: 'CN' },
+            { kind: 'action', category: 'Charting', col: 1, actionCode: 'GP' },
+            { kind: 'action', category: 'Macro & FX', col: 2, actionCode: 'ECST' },
+            { kind: 'action', category: 'FX', col: 2, actionCode: 'FXCA' },
+        ]
+    },
+
 };
 
 let bbgCurrentLevel: BbgLevelId = 'analyze';
 let bbgSelectedIndex = -1;
+
+
+function getActiveCommodityLabel(explicitTicker: string | null): string | null {
+    if (explicitTicker) return resolveAssetSymbol(explicitTicker);
+    if (currentAssetClass === 'commodity' && currentLoadedTicker) return currentLoadedTicker;
+    return lastLoadedByClass.commodity;
+}
+
+function getActiveCurrencyLabel(explicitTicker: string | null): string | null {
+    if (explicitTicker) return resolveAssetSymbol(explicitTicker);
+    if (currentAssetClass === 'currency' && currentLoadedTicker) return currentLoadedTicker;
+    return lastLoadedByClass.currency;
+}
+
 
 function getActiveIndexLabel(explicitTicker: string | null): string | null {
     if (explicitTicker) return explicitTicker;
@@ -11858,7 +12268,14 @@ function getLevelRows(levelId: BbgLevelId, activeTicker: string | null): Resolve
             } else if (entry.label === '__ANALYZE_CURRENT_INDEX__') {
                 const idx = getActiveIndexLabel(activeTicker);
                 label = idx ? `Analyze ${idx} Index` : 'Analyze Index';
+            } else if (entry.label === '__ANALYZE_CURRENT_COMMODITY__') {
+                const cmd = getActiveCommodityLabel(activeTicker);
+                label = cmd ? `Analyze ${cmd} Commodity` : 'Analyze Commodity';
+            } else if (entry.label === '__ANALYZE_CURRENT_CURRENCY__') {
+                const fx = getActiveCurrencyLabel(activeTicker);
+                label = fx ? `Analyze ${fx} Currency` : 'Analyze Currency';
             }
+
 
             return {
                 num: itemNum,
@@ -12114,7 +12531,21 @@ function navigateToBbgAction(action: BbgActionDef | null, explicitTicker: string
     syncMainTabLayout(currentMainTab);
 
 
-    const tickerToUse = explicitTicker?.trim().toUpperCase() || null;
+    const rawExplicit = explicitTicker?.trim().toUpperCase() || null;
+    let tickerToUse = rawExplicit ? resolveAssetSymbol(rawExplicit) : null;
+
+    // Jeśli użytkownik uruchomił DES/GP/CN z poziomu Analyze bez podania nowego tickera,
+    // dobierz ostatni symbol dla tej klasy aktywów (lub domyślny: ^GSPC / GC=F / EURUSD=X)
+    if (!tickerToUse && (targetTab === 'overview' || targetTab === 'ta' || targetTab === 'news')) {
+        if (bbgCurrentLevel === 'analyze_index') {
+            tickerToUse = resolveWeiYahooSymbol(null) || lastLoadedByClass.index;
+        } else if (bbgCurrentLevel === 'analyze_commodity') {
+            tickerToUse = getActiveCommodityLabel(null);
+        } else if (bbgCurrentLevel === 'analyze_currency') {
+            tickerToUse = getActiveCurrencyLabel(null);
+        }
+    }
+
 
     if (targetTab === 'ta') {
         const isFromIndexContext =
@@ -12500,16 +12931,18 @@ function resolveBbgLevelForCurrentView(): BbgLevelId {
     const activeCode = getCurrentActiveActionCode();
     if (!activeCode) return currentLoadedTicker ? 'analyze' : 'main';
 
+    // Funkcje współdzielone między klasami aktywów -> zawsze kieruj po aktualnej klasie tickera
+    if (activeCode === 'DES' || activeCode === 'GP' || activeCode === 'CN') {
+        const cls = detectAssetClass(currentLoadedTicker, currentQuoteInfo);
+        if (cls === 'index') return 'analyze_index';
+        if (cls === 'commodity') return 'analyze_commodity';
+        if (cls === 'currency') return 'analyze_currency';
+        return 'analyze';
+    }
+
     // Jeśli użytkownik otworzył tę funkcję bezpośrednio z konkretnego poziomu (np. EVTS z Equities vs Economic), zachowaj ten poziom
     if (bbgLastActionContext && bbgLastActionContext.actionCode === activeCode) {
         return bbgLastActionContext.levelId;
-    }
-
-    // Wyjątek dla wykresu GP: indeks -> analyze_index, spółka -> analyze
-    if (activeCode === 'GP') {
-        const tk = (currentLoadedTicker || '').toUpperCase();
-        const isIndex = tk.startsWith('^') || Boolean(WEI_INDEX_ALIAS_MAP[tk]);
-        return isIndex ? 'analyze_index' : 'analyze';
     }
 
     // Wyjątek dla TOP: domyślnie Main Menu
@@ -12520,6 +12953,10 @@ function resolveBbgLevelForCurrentView(): BbgLevelId {
         'economic',
         'indices',
         'analyze_index',
+        'commodities',
+        'analyze_commodity',
+        'currencies',
+        'analyze_currency',
         'equities',
         'analyze',
         'main'
@@ -12533,6 +12970,7 @@ function resolveBbgLevelForCurrentView(): BbgLevelId {
 
     return currentLoadedTicker ? 'analyze' : 'main';
 }
+
 
 
 function openBbgMenu(initialLevel?: BbgLevelId) {
@@ -12551,6 +12989,7 @@ function openBbgMenu(initialLevel?: BbgLevelId) {
     input.value = '';
     modal.style.display = 'flex';
     renderBbgMenu();
+    window.focus();
     setTimeout(() => input.focus(), 10);
 }
 
@@ -16175,3 +16614,13 @@ function renderEcsuTab() {
         loadAndRenderEcsuTab(false);
     });
 }
+
+function loadAndRenderFxcaTab() {
+    return
+}
+
+function loadAndRenderPdfTab() {
+    console.log('japko')
+    return
+}
+

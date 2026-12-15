@@ -563,11 +563,17 @@ export function registerEconForecastHandlers({ yahooFinance }: EconForecastDeps)
 // ==========================================
 // 4. IFMO — INFLATION MONITOR
 // ==========================================
+// ==========================================
+// 4. IFMO — INFLATION MONITOR
+// ==========================================
 
 interface IfmoCountryDef {
     code: string;
     name: string;
     imf: string;
+    oecdArea: string;
+    oecdFreq: 'M' | 'Q';
+    oecdMethodology: 'N' | 'H';
     cpiSeries: string;
     cpiIsIndex: boolean; // true -> liczymy YoY z indeksu; false -> seria już jest w % YoY
     rateSeries: string;
@@ -577,15 +583,63 @@ interface IfmoCountryDef {
 }
 
 const IFMO_COUNTRIES: IfmoCountryDef[] = [
-    { code: 'US', name: 'U.S.',        imf: 'USA',  cpiSeries: 'CPIAUCSL',        cpiIsIndex: true,  rateSeries: 'FEDFUNDS',         targetLabel: '2.0',       targetMid: 2.0, targetTol: 0.2 },
-    { code: 'EA', name: 'Euro Area',   imf: 'EURO', cpiSeries: 'CP0000EZ19M086NEST', cpiIsIndex: true, rateSeries: 'ECBDFR',        targetLabel: '2.0',       targetMid: 2.0, targetTol: 0.2 },
-    { code: 'JP', name: 'Japan',       imf: 'JPN',  cpiSeries: 'JPNCPIALLMINMEI', cpiIsIndex: true,  rateSeries: 'IRSTCI01JPM156N',  targetLabel: '2.0',       targetMid: 2.0, targetTol: 0.2 },
-    { code: 'UK', name: 'U.K.',        imf: 'GBR',  cpiSeries: 'GBRCPIALLMINMEI', cpiIsIndex: true,  rateSeries: 'IUDSOIA',          targetLabel: '2.0',       targetMid: 2.0, targetTol: 0.2 },
-    { code: 'CA', name: 'Canada',      imf: 'CAN',  cpiSeries: 'CANCPIALLMINMEI', cpiIsIndex: true,  rateSeries: 'IRSTCI01CAM156N',  targetLabel: '2.0(+/-1)', targetMid: 2.0, targetTol: 1.0 },
-    { code: 'AU', name: 'Australia',   imf: 'AUS',  cpiSeries: 'AUSCPIALLQINMEI', cpiIsIndex: true,  rateSeries: 'IRSTCI01AUM156N',  targetLabel: '2.0-3.0',   targetMid: 2.5, targetTol: 0.5 },
-    { code: 'CH', name: 'Switzerland', imf: 'CHE',  cpiSeries: 'CHECPIALLMINMEI', cpiIsIndex: true,  rateSeries: 'IRSTCI01CHM156N',  targetLabel: '<2.0',      targetMid: 1.0, targetTol: 1.0 },
-    { code: 'PL', name: 'Poland',      imf: 'POL',  cpiSeries: 'CPALTT01PLM659N', cpiIsIndex: false, rateSeries: 'IR3TIB01PLM156N',  targetLabel: '2.5(+/-1)', targetMid: 2.5, targetTol: 1.0 }
+    { code: 'US', name: 'U.S.',        imf: 'USA',  oecdArea: 'USA',  oecdFreq: 'M', oecdMethodology: 'N', cpiSeries: 'CPIAUCSL',           cpiIsIndex: true, rateSeries: 'FEDFUNDS',        targetLabel: '2.0',       targetMid: 2.0, targetTol: 0.2 },
+    { code: 'EA', name: 'Euro Area',   imf: 'EURO', oecdArea: 'EA20', oecdFreq: 'M', oecdMethodology: 'H', cpiSeries: 'CP0000EZ19M086NEST', cpiIsIndex: true, rateSeries: 'ECBDFR',          targetLabel: '2.0',       targetMid: 2.0, targetTol: 0.2 },
+    { code: 'JP', name: 'Japan',       imf: 'JPN',  oecdArea: 'JPN',  oecdFreq: 'M', oecdMethodology: 'N', cpiSeries: 'JPNCPIALLMINMEI',    cpiIsIndex: true, rateSeries: 'IRSTCI01JPM156N', targetLabel: '2.0',       targetMid: 2.0, targetTol: 0.2 },
+    { code: 'UK', name: 'U.K.',        imf: 'GBR',  oecdArea: 'GBR',  oecdFreq: 'M', oecdMethodology: 'N', cpiSeries: 'CP0000GBM086NEST',   cpiIsIndex: true, rateSeries: 'IUDSOIA',         targetLabel: '2.0',       targetMid: 2.0, targetTol: 0.2 },
+    { code: 'CA', name: 'Canada',      imf: 'CAN',  oecdArea: 'CAN',  oecdFreq: 'M', oecdMethodology: 'N', cpiSeries: 'CANCPIALLMINMEI',    cpiIsIndex: true, rateSeries: 'IRSTCI01CAM156N', targetLabel: '2.0(+/-1)', targetMid: 2.0, targetTol: 1.0 },
+    { code: 'AU', name: 'Australia',   imf: 'AUS',  oecdArea: 'AUS',  oecdFreq: 'Q', oecdMethodology: 'N', cpiSeries: 'AUSCPIALLQINMEI',    cpiIsIndex: true, rateSeries: 'IRSTCI01AUM156N', targetLabel: '2.0-3.0',   targetMid: 2.5, targetTol: 0.5 },
+    { code: 'CH', name: 'Switzerland', imf: 'CHE',  oecdArea: 'CHE',  oecdFreq: 'M', oecdMethodology: 'N', cpiSeries: 'CP0000CHM086NEST',   cpiIsIndex: true, rateSeries: 'IRSTCI01CHM156N', targetLabel: '<2.0',      targetMid: 1.0, targetTol: 1.0 },
+    { code: 'PL', name: 'Poland',      imf: 'POL',  oecdArea: 'POL',  oecdFreq: 'M', oecdMethodology: 'N', cpiSeries: 'CP0000PLM086NEST',   cpiIsIndex: true, rateSeries: 'IR3TIB01PLM156N', targetLabel: '2.5(+/-1)', targetMid: 2.5, targetTol: 1.0 }
 ];
+
+function normalizeOecdDate(period: string): string | null {
+    const p = period.trim();
+    if (/^\d{4}-\d{2}$/.test(p)) return `${p}-01`;
+    const q = p.match(/^(\d{4})-Q([1-4])$/i);
+    if (q) {
+        const monthMap: Record<string, string> = { '1': '03', '2': '06', '3': '09', '4': '12' };
+        return `${q[1]}-${monthMap[q[2]]}-01`;
+    }
+    if (/^\d{4}-\d{2}-\d{2}$/.test(p)) return p;
+    return null;
+}
+
+async function fetchOecdCpiYoY(
+    area: string,
+    freq: 'M' | 'Q',
+    methodology: 'N' | 'H'
+): Promise<{ date: string; value: number }[]> {
+    const startYear = new Date().getFullYear() - 10;
+    const url =
+        `https://sdmx.oecd.org/public/rest/data/OECD.SDD.TPS,DSD_PRICES@DF_PRICES_ALL,1.0/` +
+        `${area}.${freq}.${methodology}.CPI.PA._T.N.GY?startPeriod=${startYear}-01&format=csvfile`;
+
+    const text = await fetchTextWithTimeout(url, 12000, { Accept: 'text/csv' });
+    if (!text) return [];
+
+    const lines = text.trim().split(/\r?\n/);
+    if (lines.length < 2) return [];
+
+    const headers = lines[0].split(',').map(h => h.replace(/^"|"$/g, '').trim().toUpperCase());
+    const timeIdx = headers.indexOf('TIME_PERIOD');
+    const valIdx = headers.indexOf('OBS_VALUE');
+    if (timeIdx === -1 || valIdx === -1) return [];
+
+    const out: { date: string; value: number }[] = [];
+    for (let i = 1; i < lines.length; i++) {
+        const cols = lines[i].split(',');
+        if (cols.length <= Math.max(timeIdx, valIdx)) continue;
+        const date = normalizeOecdDate(cols[timeIdx].replace(/^"|"$/g, ''));
+        const val = parseFloat(cols[valIdx].replace(/^"|"$/g, ''));
+        if (date && Number.isFinite(val)) {
+            out.push({ date, value: Number(val.toFixed(2)) });
+        }
+    }
+
+    out.sort((a, b) => a.date.localeCompare(b.date));
+    return out;
+}
 
 function calcIndexYoY(pts: { date: string; value: number }[], isQuarterly = false): { date: string; value: number }[] {
     const step = isQuarterly ? 4 : 12;
@@ -638,7 +692,8 @@ async function buildIfmoPayload() {
         const slice = IFMO_COUNTRIES.slice(i, i + CHUNK);
         const batch = await Promise.all(
             slice.map(async (c) => {
-                const [cpiRaw, rateRaw, imfCpi, imfGap] = await Promise.all([
+                const [oecdCpi, fredRaw, rateRaw, imfCpi, imfGap] = await Promise.all([
+                    fetchOecdCpiYoY(c.oecdArea, c.oecdFreq, c.oecdMethodology),
                     fetchFredCsv(c.cpiSeries),
                     fetchFredCsv(c.rateSeries),
                     fetchImfIndicator('PCPIPCH', c.imf),
@@ -646,7 +701,12 @@ async function buildIfmoPayload() {
                 ]);
 
                 const isQuarterly = c.cpiSeries.includes('QINMEI');
-                const cpiSeries = c.cpiIsIndex ? calcIndexYoY(cpiRaw, isQuarterly) : cpiRaw;
+                const fredSeries = c.cpiIsIndex ? calcIndexYoY(fredRaw, isQuarterly) : fredRaw;
+
+                const lastOecdDate = oecdCpi.length > 0 ? oecdCpi[oecdCpi.length - 1].date : '';
+                const lastFredDate = fredSeries.length > 0 ? fredSeries[fredSeries.length - 1].date : '';
+                const cpiSeries = lastOecdDate >= lastFredDate && oecdCpi.length > 0 ? oecdCpi : fredSeries;
+
                 const latestCpi = cpiSeries.length > 0 ? cpiSeries[cpiSeries.length - 1].value : (imfCpi[nowYear] ?? null);
                 const nominalRate = rateRaw.length > 0 ? rateRaw[rateRaw.length - 1].value : null;
                 const realRate = nominalRate != null && latestCpi != null ? Number((nominalRate - latestCpi).toFixed(2)) : null;
@@ -769,6 +829,7 @@ async function buildCrisPayload(yahooFinance: any) {
     const news = await fetchGoogleNewsSimple('Europe sovereign debt OR bond yields OR ECB crisis when:7d', 6);
     return { updatedAt: new Date().toISOString(), rows, news };
 }
+
 
 // ==========================================
 // 6. ECSU — ECONOMIC SURPRISE MONITOR

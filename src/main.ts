@@ -299,9 +299,29 @@ ipcMain.handle('get-yahoo-quote', async (event, ticker: string) => {
         }
 
         return {
-            price: quote.regularMarketPrice,
-            changePercent: quote.regularMarketChangePercent,
+            price: quote.regularMarketPrice ?? null,
+            change: quote.regularMarketChange ?? null,
+            changePercent: quote.regularMarketChangePercent ?? null,
             name: quote.longName || quote.shortName || ticker,
+            quoteType: quote.quoteType || null, // 'EQUITY' | 'INDEX' | 'FUTURE' | 'CURRENCY' | 'ETF'
+            currency: quote.currency || null,
+            exchange: quote.fullExchangeName || quote.exchange || null,
+            marketState: quote.marketState || null,
+            open: quote.regularMarketOpen ?? null,
+            dayHigh: quote.regularMarketDayHigh ?? null,
+            dayLow: quote.regularMarketDayLow ?? null,
+            prevClose: quote.regularMarketPreviousClose ?? null,
+            volume: quote.regularMarketVolume ?? null,
+            fiftyTwoWeekHigh: quote.fiftyTwoWeekHigh ?? null,
+            fiftyTwoWeekLow: quote.fiftyTwoWeekLow ?? null,
+            fiftyDayAverage: quote.fiftyDayAverage ?? null,
+            twoHundredDayAverage: quote.twoHundredDayAverage ?? null,
+            bid: quote.bid ?? null,
+            ask: quote.ask ?? null,
+            openInterest: (quote as any).openInterest ?? null,
+            expireIsoDate: (quote as any).expireIsoDate ?? null,
+
+            // Dotychczasowe pola spółkowe:
             pe: summary?.summaryDetail?.trailingPE || quote.trailingPE || null,
             peg: summary?.defaultKeyStatistics?.pegRatio || null,
             sector: summary?.assetProfile?.sector || 'Inne',
@@ -309,14 +329,13 @@ ipcMain.handle('get-yahoo-quote', async (event, ticker: string) => {
             dividendDate: rawDivDate ? new Date(rawDivDate).toISOString() : null,
             targetPrice: summary?.financialData?.targetMeanPrice || summary?.financialData?.targetMedianPrice || null,
             description: summary?.assetProfile?.longBusinessSummary || '',
-
-            // --- NOWE WSKAŹNIKI ---
             beta: summary?.defaultKeyStatistics?.beta ?? summary?.summaryDetail?.beta ?? null,
             dividendYield: dividendYield,
-            recommendationKey: summary?.financialData?.recommendationKey ?? null, // np. 'strong_buy', 'buy', 'hold', 'sell'
-            recommendationMean: summary?.financialData?.recommendationMean ?? null, // np. 1.8 (w skali 1.0 - 5.0)
+            recommendationKey: summary?.financialData?.recommendationKey ?? null,
+            recommendationMean: summary?.financialData?.recommendationMean ?? null,
             earningsDate: earningsDateStr,
         };
+
     } catch (e) {
         console.error("Błąd pobierania danych z Yahoo dla:", ticker, e);
         return null;
@@ -492,7 +511,7 @@ ipcMain.handle('get-macro-data', async (event, countryCode: string) => {
                     }
                 }
 
-                if (countryCode === 'US' && indicator === 'CPI') {
+               if ((countryCode === 'US' || countryCode === 'PL') && indicator === 'CPI') {
                     const yoyDates = [];
                     const yoyVals = [];
                     for (let i = 12; i < values.length; i++) {

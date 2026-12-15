@@ -260,121 +260,124 @@
 
                 <!-- NOWY PANEL OVERVIEW INFO -->
                 <div id="overview-info-container" style="display: none;">
-                    <div id="overview-info" class="overview-stats-grid">
-                        
-                        <div class="stat-box">
-                            <span class="stat-label">Sektor</span>
-                            <span class="stat-value" id="ov-sector">-</span>
-                        </div>
-                                                
-                        <div class="stat-box">
-                            <span class="stat-label">P/E Ratio</span>
-                            <span class="stat-value" id="ov-pe">-</span>
+                    <div id="equity-des-view">
+                        <div id="overview-info" class="overview-stats-grid">
+                            
+                            <div class="stat-box">
+                                <span class="stat-label">Sektor</span>
+                                <span class="stat-value" id="ov-sector">-</span>
+                            </div>
+                                                    
+                            <div class="stat-box">
+                                <span class="stat-label">P/E Ratio</span>
+                                <span class="stat-value" id="ov-pe">-</span>
+                            </div>
+
+                            <div class="stat-box">
+                                <span class="stat-label">Dividend Yield</span>
+                                <span class="stat-value" id="ov-dividend-yield">—</span>
+                            </div>                        
+
+                            <div class="stat-box">
+                                <span class="stat-label">Market Cap (intraday)</span>
+                                <span class="stat-value" id="ov-market-cap">-</span>
+                            </div>
+
+                            <div class="stat-box">
+                                <span class="stat-label">PEG Ratio (5yrs expected)</span>
+                                <span class="stat-value" id="ov-peg">-</span>
+                            </div>
+
+                            <div class="stat-box">
+                                <span id="ov-dividend-label" class="stat-label">Dividend Date</span>
+                                <span class="stat-value" id="ov-dividend-date">-</span>
+                            </div>
+        
+                            <div class="stat-box">
+                                <span class="stat-label">Beta</span>
+                                <span class="stat-value" id="ov-beta">—</span>
+                            </div>
+
+                            <div class="stat-box">
+                                <span class="stat-label">Price Target (12 months)</span>
+                                <span class="stat-value" id="ov-target-price">--</span>
+                            </div>
+
+                            <div class="stat-box">
+                                <span class="stat-label">Earnings Date (est.)</span>
+                                <span class="stat-value" id="ov-earnings-date">—</span>
+                            </div>
+
                         </div>
 
-                        <div class="stat-box">
-                            <span class="stat-label">Dividend Yield</span>
-                            <span class="stat-value" id="ov-dividend-yield">—</span>
-                        </div>                        
+                        <h3>Return Rates</h3>
+                        <div class="returns-container" style="display: grid; grid-template-columns: 80px repeat(5, minmax(0, 1fr)); grid-auto-rows: 30px; column-gap: clamp(60px, 7%, 200px); row-gap: 10px; margin-top: 20px; align-items: center; padding: 16px; border-top: 1px solid var(--border-color)">
+                        <!-- Nagłówki -->
+                            <div style="font-weight: bold; color: var(--text-secondary); font-size: 13px;">Zwrot</div>
+                            <div class="stat-label" style="text-align: right; font-weight: bold;">6 Mies.</div>
+                            <div class="stat-label" style="text-align: right; font-weight: bold;">1 Rok</div>
+                            <div class="stat-label" style="text-align: right; font-weight: bold;">3 Lata</div>
+                            <div class="stat-label" style="text-align: right; font-weight: bold;">5 Lat</div>
+                            <div class="stat-label" style="text-align: right; font-weight: bold;">10 Lat</div>
+                            
+                            <!-- Wiersz: Spółka -->
+                            <div style="font-weight: 600; color: var(--text-secondary); font-size: 14px;">Spółka</div>
+                            <div  id="ov-return-6m">--</div>
+                            <div  id="ov-return-1y">--</div>
+                            <div  id="ov-return-3y">--</div>
+                            <div  id="ov-return-5y">--</div>
+                            <div  id="ov-return-10y">--</div>
 
-                        <div class="stat-box">
-                            <span class="stat-label">Market Cap (intraday)</span>
-                            <span class="stat-value" id="ov-market-cap">-</span>
+                            <!-- Wiersz: Sektor -->
+                            <div style="font-weight: 600; color: var(--text-secondary); font-size: 14px;">Sektor</div>
+                            <div  id="ov-sec-return-6m">--</div>
+                            <div  id="ov-sec-return-1y">--</div>
+                            <div  id="ov-sec-return-3y">--</div>
+                            <div  id="ov-sec-return-5y">--</div>
+                            <div  id="ov-sec-return-10y">--</div>
                         </div>
+                        <h3>About</h3>
+                        <div id="ov-description" style="display: none; color: var(--text-secondary); text-align: justify; padding-top: 20px; border-top: 1px solid var(--border-color)"></div>
 
-                        <div class="stat-box">
-                            <span class="stat-label">PEG Ratio (5yrs expected)</span>
-                            <span class="stat-value" id="ov-peg">-</span>
-                        </div>
+                            <!-- NOWA SEKCJA: Wiadomości Yahoo -->
 
-                        <div class="stat-box">
-                            <span id="ov-dividend-label" class="stat-label">Dividend Date</span>
-                            <span class="stat-value" id="ov-dividend-date">-</span>
+                        <div id="overview-news-container" style="display: block; margin-top: 25px; padding-bottom: 20px;">
+                            <h3 style="margin: 0 0 15px 0; font-size: 18px; color: var(--text-primary); border-bottom: 1px solid var(--border-color); padding-bottom: 10px;">
+                                Latest News
+                            </h3>
+                            <!-- ZMIENIONY KONTENER: Grid zamiast Flex -->
+                            <div id="overview-news-list" style="display: grid; grid-template-columns: repeat(2, 1fr); gap: 16px;">
+                                <!-- Tu wygenerują się kafelki z newsami -->
+                            </div>
                         </div>
-    
-                        <div class="stat-box">
-                            <span class="stat-label">Beta</span>
-                            <span class="stat-value" id="ov-beta">—</span>
+                        <h3>Recommendation</h3>
+                        <div id="ov-recommendation-wrapper" class="recommendation-wrapper" style="display: none;">
+                            
+                            <div class="rec-header">
+                                <span class="rec-title">Analysts' consensus</span>
+                                <span id="rec-mean-value" class="rec-mean-value">Brak</span>
+                            </div>
+                            
+                            <div class="rec-scale-container">
+                                <!-- Pasek gradientu (Zielony -> Żółty -> Czerwony) -->
+                                <div class="rec-gradient-bar"></div>
+                                <!-- Znacznik (kropka) poruszający się po pasku -->
+                                <div id="rec-marker" class="rec-marker"></div>
+                            </div>
+                            
+                            <!-- Podpisy osi -->
+                            <div class="rec-labels">
+                                <span>Silne Kupuj</span>
+                                <span>Kupuj</span>
+                                <span>Trzymaj</span>
+                                <span>Sprzedaj</span>
+                                <span>Silne Sprzedaj</span>
+                            </div>
                         </div>
-
-                        <div class="stat-box">
-                            <span class="stat-label">Price Target (12 months)</span>
-                            <span class="stat-value" id="ov-target-price">--</span>
-                        </div>
-
-                        <div class="stat-box">
-                            <span class="stat-label">Earnings Date (est.)</span>
-                            <span class="stat-value" id="ov-earnings-date">—</span>
-                        </div>
-
+                        <h3>Similar Companies</h3>
+                        <div id="ov-similar-companies"></div>
                     </div>
-
-                    <h3>Return Rates</h3>
-                    <div class="returns-container" style="display: grid; grid-template-columns: 80px repeat(5, minmax(0, 1fr)); grid-auto-rows: 30px; column-gap: clamp(60px, 7%, 200px); row-gap: 10px; margin-top: 20px; align-items: center; padding: 16px; border-top: 1px solid var(--border-color)">
-                    <!-- Nagłówki -->
-                        <div style="font-weight: bold; color: var(--text-secondary); font-size: 13px;">Zwrot</div>
-                        <div class="stat-label" style="text-align: right; font-weight: bold;">6 Mies.</div>
-                        <div class="stat-label" style="text-align: right; font-weight: bold;">1 Rok</div>
-                        <div class="stat-label" style="text-align: right; font-weight: bold;">3 Lata</div>
-                        <div class="stat-label" style="text-align: right; font-weight: bold;">5 Lat</div>
-                        <div class="stat-label" style="text-align: right; font-weight: bold;">10 Lat</div>
-                        
-                        <!-- Wiersz: Spółka -->
-                        <div style="font-weight: 600; color: var(--text-secondary); font-size: 14px;">Spółka</div>
-                        <div  id="ov-return-6m">--</div>
-                        <div  id="ov-return-1y">--</div>
-                        <div  id="ov-return-3y">--</div>
-                        <div  id="ov-return-5y">--</div>
-                        <div  id="ov-return-10y">--</div>
-
-                        <!-- Wiersz: Sektor -->
-                        <div style="font-weight: 600; color: var(--text-secondary); font-size: 14px;">Sektor</div>
-                        <div  id="ov-sec-return-6m">--</div>
-                        <div  id="ov-sec-return-1y">--</div>
-                        <div  id="ov-sec-return-3y">--</div>
-                        <div  id="ov-sec-return-5y">--</div>
-                        <div  id="ov-sec-return-10y">--</div>
-                    </div>
-                    <h3>About</h3>
-                    <div id="ov-description" style="display: none; color: var(--text-secondary); text-align: justify; padding-top: 20px; border-top: 1px solid var(--border-color)"></div>
-
-                        <!-- NOWA SEKCJA: Wiadomości Yahoo -->
-
-                    <div id="overview-news-container" style="display: block; margin-top: 25px; padding-bottom: 20px;">
-                        <h3 style="margin: 0 0 15px 0; font-size: 18px; color: var(--text-primary); border-bottom: 1px solid var(--border-color); padding-bottom: 10px;">
-                            Latest News
-                        </h3>
-                        <!-- ZMIENIONY KONTENER: Grid zamiast Flex -->
-                        <div id="overview-news-list" style="display: grid; grid-template-columns: repeat(2, 1fr); gap: 16px;">
-                            <!-- Tu wygenerują się kafelki z newsami -->
-                        </div>
-                    </div>
-                    <h3>Recommendation</h3>
-                    <div id="ov-recommendation-wrapper" class="recommendation-wrapper" style="display: none;">
-                        
-                        <div class="rec-header">
-                            <span class="rec-title">Analysts' consensus</span>
-                            <span id="rec-mean-value" class="rec-mean-value">Brak</span>
-                        </div>
-                        
-                        <div class="rec-scale-container">
-                            <!-- Pasek gradientu (Zielony -> Żółty -> Czerwony) -->
-                            <div class="rec-gradient-bar"></div>
-                            <!-- Znacznik (kropka) poruszający się po pasku -->
-                            <div id="rec-marker" class="rec-marker"></div>
-                        </div>
-                        
-                        <!-- Podpisy osi -->
-                        <div class="rec-labels">
-                            <span>Silne Kupuj</span>
-                            <span>Kupuj</span>
-                            <span>Trzymaj</span>
-                            <span>Sprzedaj</span>
-                            <span>Silne Sprzedaj</span>
-                        </div>
-                    </div>
-                    <h3>Similar Companies</h3>
-                    <div id="ov-similar-companies"></div>
+                    <div id="asset-des-view" style="display: none;"></div>
                 </div>
                 <small id="statements-info-label" style="display: none; margin-bottom: 15px; margin-top: 15px; color: var(--text-secondary)">All figures in USD millions, except per share data.</small>
                 <div class="table-wrapper" id="table-container"></div>
