@@ -13275,7 +13275,7 @@ function renderKpicTab() {
     filtered.forEach(m => (m.series || []).forEach((p: any) => periodSet.add(p.period)));
     const allPeriods = Array.from(periodSet)
         .sort((a, b) => periodSortVal(a) - periodSortVal(b))
-        .slice(-8);
+        
 
 
 
@@ -13433,6 +13433,11 @@ function renderKpicTab() {
     `;
 
     if (activeMetric) renderKpicChart(activeMetric);
+    setTimeout(() => {
+        const tblWrap = container.querySelector('.tv-table')?.parentElement;
+        if (tblWrap) tblWrap.scrollLeft = tblWrap.scrollWidth;
+    }, 30);
+
 
     // Event listenery
     container.querySelectorAll('.kpic-metric-row').forEach(row => {

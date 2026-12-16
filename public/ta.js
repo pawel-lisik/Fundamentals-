@@ -262,6 +262,7 @@ window.addEventListener('message', (e) => {
       fundCfg: {},
       theme: '',
       log: false,
+      autoScale: true,
       ctype: 'candle',
       pfCfg: { boxMode: 'traditional', boxSize: 2, atrLen: 14, reversal: 1 },
       renkoCfg: { boxMode: 'atr', boxSize: 2, atrLen: 14 },
@@ -779,6 +780,7 @@ renkoS.applyOptions({
       pfS.applyOptions({ visible: cfg.ctype === 'pf' });
       chart.priceScale('right').applyOptions({
         mode: cfg.log ? LW.PriceScaleMode.Logarithmic : LW.PriceScaleMode.Normal,
+        autoScale: !!cfg.autoScale,
       });
       $('#logb').classList.toggle('on', !!cfg.log);
       applyChartStyle();
@@ -3080,6 +3082,17 @@ function openFundSettings(anchorEl) {
         mkCheckRow('Horizontal grid lines', st.hGrid, (v) => { cfg.chartStyle.hGrid = v; saveCfg(); applyChartStyle(); })
       );
 
+      cfgPop.append(
+        mkCheckRow('Vertical grid lines', st.vGrid, (v) => { cfg.chartStyle.vGrid = v; saveCfg(); applyChartStyle(); }),
+        mkCheckRow('Horizontal grid lines', st.hGrid, (v) => { cfg.chartStyle.hGrid = v; saveCfg(); applyChartStyle(); }),
+        mkCheckRow('Auto-scale ceny przy przesuwaniu', cfg.autoScale !== false, (v) => {
+          cfg.autoScale = v;
+          saveCfg();
+          chart.priceScale('right').applyOptions({ autoScale: v });
+        })
+      );
+
+
       const s2 = document.createElement('div');
       s2.className = 'pop-sec';
       s2.textContent = 'Candles (↑ w górę / ↓ w dół)';
@@ -3358,7 +3371,13 @@ function setStatus(msg) {
 
       if (!keepRange) {
         chart.priceScale('right').applyOptions({ autoScale: true });
+        if (!cfg.autoScale) {
+          requestAnimationFrame(() => {
+            chart.priceScale('right').applyOptions({ autoScale: false });
+          });
+        }
       }
+
 
       rebuildOverlays(targetRange);
       rebuildSubPanels(targetRange);
@@ -5831,7 +5850,7 @@ syncHideBtn();
       const range = { from, to: state.data.length - 1 + padRight };
       const prevLock = syncLock;
       syncLock = true;
-      chart.priceScale('right').applyOptions({ autoScale: true });
+      chart.priceScale('right').applyOptions({ autoScale: !!cfg.autoScale });
       chart.timeScale().setVisibleLogicalRange(range);
       Object.values(subPanes).forEach((p) => {
         p.chart.priceScale('right').applyOptions({ autoScale: true });

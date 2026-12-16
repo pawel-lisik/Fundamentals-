@@ -133,7 +133,7 @@ function parsePeriodSortKey(period: string): number {
     m = s.match(/^(\d{4})\s*Q([1-4])$/i);
     if (m) return parseInt(m[1], 10) * 10 + parseInt(m[2], 10);
     m = s.match(/^(?:FY\s*'?)?(\d{4})$/i);
-    if (m) return parseInt(m[1], 10) * 10;
+    if (m) return parseInt(m[1], 10) * 10 + 5;
     if (/^TTM$/i.test(s)) return 99999;
     return 0;
 }
@@ -733,6 +733,114 @@ async function scrapeStockieKpis(
 // --- 2. FALLBACK: SEC EDGAR (8-K / 10-Q / 10-K) ---
 // ==========================================
 
+const SNAPSHOT_METRIC_RE =
+    /\b(member|members|membership|memberships|subscriber|subscribers|user|users|mau|dau|wau|customer|customers|account|accounts|merchant|merchants|store|stores|restaurant|restaurants|location|locations|employee|employees|headcount|fleet|aircraft|room|rooms|backlog|capacity|carrying amount|principal balance)\b/i;
+
+const FLOW_METRIC_RE =
+    /\b(add|addition|additions|revenue|sales|sold|volume|origination|originations|shipment|shipments|delivery|deliveries|production|booking|bookings|trip|trips|ride|rides|order|orders|transaction|transactions|stream|streams|download|downloads|install|installs|view|views|gmv|tpv)\b/i;
+
+function resolveFyToQ4(metricName: string, points: KpicPoint[]): KpicPoint[] {
+    const byPeriod = new Map<string, KpicPoint>();
+    for (const p of points) {
+        if (p.period && !byPeriod.has(p.period)) byPeriod.set(p.period, p);
+    }
+
+    const hasQuarters = Array.from(byPeriod.keys()).some(k => /^Q[1-4]\s+\d{4}$/.test(k));
+    if (!hasQuarters) return points;
+
+    const isSnapshot = SNAPSHOT_METRIC_RE.test(metricName) && !FLOW_METRIC_RE.test(metricName);
+    const out = new Map(byPeriod);
+
+    for (const [period, fyPt] of byPeriod.entries()) {
+        const m = period.match(/^FY\s+(\d{4})$/);
+        if (!m) continue;
+        const year = m[1];
+        const q4Key = `Q4 ${year}`;
+
+        if (!out.has(q4Key) && fyPt.value !== null) {
+            if (isSnapshot) {
+                // Stan na koniec roku z 10-K = Q4
+                out.set(q4Key, { ...fyPt, period: q4Key });
+            } else {
+                // Przepływ: Q4 = FY - (Q1 + Q2 + Q3)
+                const q1 = byPeriod.get(`Q1 ${year}`)?.value;
+                const q2 = byPeriod.get(`Q2 ${year}`)?.value;
+                const q3 = byPeriod.get(`Q3 ${year}`)?.value;
+                if (q1 != null && q2 != null && q3 != null) {
+                    const q4Val = Number((fyPt.value - (q1 + q2 + q3)).toPrecision(6));
+                    out.set(q4Key, { period: q4Key, value: q4Val, raw: q4Val.toLocaleString('en-US') });
+                }
+            }
+        }
+
+        // Usuń słupek FY z wykresu kwartalnego, żeby nie mieszać okresów
+        out.delete(period);
+    }
+
+    return Array.from(out.values());
+}
+
+
+async function mapWithConcurrency<T, R>(
+    items: T[],
+    limit: number,
+    delayMs: number,
+    fn: (item: T) => Promise<R>
+): Promise<R[]> {
+    const results: R[] = new Array(items.length);
+    let nextIdx = 0;
+
+    const worker = async () => {
+        while (nextIdx < items.length) {
+            const idx = nextIdx++;
+            results[idx] = await fn(items[idx]);
+            if (delayMs > 0 && nextIdx < items.length) {
+                await new Promise(r => setTimeout(r, delayMs));
+            }
+        }
+    };
+
+    await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker));
+    return results;
+}
+
+function normalizeMetricKey(label: string): string {
+    return label
+        .toLowerCase()
+        .replace(/\(\s*(in\s+)?(thousands|millions|billions|%|usd|\$)\s*\)/gi, '')
+        .replace(/[*†‡§]+/g, '')
+        .replace(/\(\d+\)|\[\d+\]/g, '')
+        .replace(/[^a-z0-9]+/g, ' ')
+        .trim();
+}
+
+function unitScaleMultiplier(unit: string): number | null {
+    const u = unit.replace(/[$€£¥\s]/g, '').toUpperCase();
+    if (u === 'K') return 1e3;
+    if (u === 'M') return 1e6;
+    if (u === 'B') return 1e9;
+    if (u === 'T') return 1e12;
+    return null;
+}
+
+function rescalePoints(points: KpicPoint[], fromUnit: string, toUnit: string): KpicPoint[] {
+    const fromMul = unitScaleMultiplier(fromUnit);
+    const toMul = unitScaleMultiplier(toUnit);
+    if (!fromMul || !toMul || fromMul === toMul) return points;
+
+    const factor = fromMul / toMul;
+    return points.map(p =>
+        p.value === null
+            ? p
+            : {
+                  ...p,
+                  value: Number((p.value * factor).toPrecision(6)),
+                  raw: `${(p.value * factor).toFixed(2)} ${toUnit}`.trim()
+              }
+    );
+}
+
+
 function normalizeSecPeriodLabel(raw: string, headerContext = ''): string | null {
     const s = String(raw || '').replace(/\s+/g, ' ').trim();
     if (!s) return null;
@@ -844,6 +952,27 @@ function parseSecKpiTablesHtml(html: string): Map<string, { points: KpicPoint[];
 
         if (periodRowIdx === -1 || periods.length < 2) return;
 
+        // Wewnątrz pętli $('table').each(...) w parseSecKpiTablesHtml,
+        // zaraz po znalezieniu `periods` i `headerContext`:
+
+        const hasThreeMonths = /three months/i.test(headerContext);
+        const hasYtd = /(six|nine)\s+months|year\s+to\s+date|\bytd\b/i.test(headerContext);
+
+        // Jeśli cała tabela to wyłącznie dane narastające (6M/9M bez 3M), pomijamy ją,
+        // żeby nie mieszać YTD z pojedynczymi kwartałami:
+        if (hasYtd && !hasThreeMonths) return;
+
+        // Jeśli w jednej tabeli są obok siebie 3M i 6M/9M, ten sam okres (np. Q3 2026)
+        // pojawi się dwukrotnie — bierzemy tylko pierwsze wystąpienia (kolumny 3M):
+        const seenPeriodsInTable = new Set<string>();
+        const validPeriodIndices: { idx: number; period: string }[] = [];
+        for (let i = 0; i < periods.length; i++) {
+            const p = periods[i];
+            if (seenPeriodsInTable.has(p)) continue;
+            seenPeriodsInTable.add(p);
+            validPeriodIndices.push({ idx: i, period: p });
+        }
+
         for (let r = periodRowIdx + 1; r < rows.length; r++) {
             const cells = cleanSecTableRow($, rows[r]);
             if (cells.length < 3) continue;
@@ -862,16 +991,17 @@ function parseSecKpiTablesHtml(html: string): Map<string, { points: KpicPoint[];
             const pts: KpicPoint[] = [];
             let unitHint = extractUnitFromHeading(label) || scaleHint;
 
-            for (let pIdx = 0; pIdx < periods.length; pIdx++) {
-                const raw = valCells[pIdx] || '';
+            for (const { idx, period } of validPeriodIndices) {
+                const raw = valCells[idx] || '';
                 const parsed = parseNumericCell(raw);
                 if (parsed.value === null) continue;
                 if (!unitHint && parsed.unitHint) unitHint = parsed.unitHint;
-                pts.push({ period: periods[pIdx], value: parsed.value, raw });
+                pts.push({ period, value: parsed.value, raw });
             }
 
             if (pts.length >= 2) {
-                const key = label.toLowerCase();
+                const key = normalizeMetricKey(label);
+                if (!key) continue;
                 const existing = collected.get(key);
                 if (existing) {
                     existing.points.push(...pts);
@@ -880,6 +1010,7 @@ function parseSecKpiTablesHtml(html: string): Map<string, { points: KpicPoint[];
                     collected.set(key, { points: pts, unit: unitHint });
                 }
             }
+
         }
     });
 
@@ -940,7 +1071,6 @@ async function scrapeSecEdgarKpis(
     resolveSecCik: (tk: string) => Promise<string | null>,
     customUrl?: string
 ): Promise<{ url: string | null; metrics: KpicMetric[]; highlights: string[] }> {
-    // Obsługa ręcznie wklejonego linku do dokumentu SEC
     if (customUrl && customUrl.includes('sec.gov')) {
         const res = await fetchTextFast(customUrl, SEC_HEADERS, 10000);
         if (res && res.ok && res.text) {
@@ -972,25 +1102,36 @@ async function scrapeSecEdgarKpis(
     const recent = subJson?.filings?.recent;
     if (!recent || !Array.isArray(recent.form)) return { url: null, metrics: [], highlights: [] };
 
+    const MAX_8K = 10;
+    const MAX_10Q = 8;
+    const MAX_10K = 2;
+
     const eightKAccns: string[] = [];
-    let latest10QUrl: string | null = null;
-    let latest10KUrl: string | null = null;
+    const tenQUrls: string[] = [];
+    const tenKUrls: string[] = [];
 
     for (let i = 0; i < recent.form.length; i++) {
         const form = String(recent.form[i] || '');
         const accn = String(recent.accessionNumber?.[i] || '');
         const primaryDoc = String(recent.primaryDocument?.[i] || '');
         const items: string[] = Array.isArray(recent.items?.[i]) ? recent.items[i] : [];
+        if (!accn) continue;
 
-        if (form === '8-K' && items.includes('2.02') && eightKAccns.length < 2) {
+        const docUrl = primaryDoc
+            ? `https://www.sec.gov/Archives/edgar/data/${cikInt}/${accn.replace(/-/g, '')}/${primaryDoc}`
+            : null;
+
+        if (form === '8-K' && items.includes('2.02') && eightKAccns.length < MAX_8K) {
             eightKAccns.push(accn);
-        } else if (!latest10QUrl && form === '10-Q' && accn && primaryDoc) {
-            latest10QUrl = `https://www.sec.gov/Archives/edgar/data/${cikInt}/${accn.replace(/-/g, '')}/${primaryDoc}`;
-        } else if (!latest10KUrl && /^(10-K|20-F)$/.test(form) && accn && primaryDoc) {
-            latest10KUrl = `https://www.sec.gov/Archives/edgar/data/${cikInt}/${accn.replace(/-/g, '')}/${primaryDoc}`;
+        } else if (form === '10-Q' && docUrl && tenQUrls.length < MAX_10Q) {
+            tenQUrls.push(docUrl);
+        } else if (/^(10-K|20-F)$/.test(form) && docUrl && tenKUrls.length < MAX_10K) {
+            tenKUrls.push(docUrl);
         }
 
-        if (eightKAccns.length >= 2 && latest10QUrl && latest10KUrl) break;
+        if (eightKAccns.length >= MAX_8K && tenQUrls.length >= MAX_10Q && tenKUrls.length >= MAX_10K) {
+            break;
+        }
     }
 
     const mergedMap = new Map<string, { displayName: string; points: KpicPoint[]; unit: string }>();
@@ -1000,47 +1141,72 @@ async function scrapeSecEdgarKpis(
     const ingestHtml = (html: string, url: string) => {
         if (!primarySourceUrl) primarySourceUrl = url;
         const parsed = parseSecKpiTablesHtml(html);
-        parsed.forEach((v, lowerKey) => {
-            const existing = mergedMap.get(lowerKey);
+
+        parsed.forEach((v, rawKey) => {
+            const key = normalizeMetricKey(rawKey);
+            if (!key) return;
+
+            const existing = mergedMap.get(key);
             if (existing) {
-                existing.points.push(...v.points);
+                const targetUnit = existing.unit || v.unit;
+                const incomingPts = targetUnit && v.unit ? rescalePoints(v.points, v.unit, targetUnit) : v.points;
+                existing.points.push(...incomingPts);
                 if (!existing.unit && v.unit) existing.unit = v.unit;
             } else {
-                const displayName = lowerKey.replace(/\b\w/g, ch => ch.toUpperCase());
-                mergedMap.set(lowerKey, { displayName, points: [...v.points], unit: v.unit });
+                const displayName = rawKey.replace(/\b\w/g, ch => ch.toUpperCase());
+                mergedMap.set(key, { displayName, points: [...v.points], unit: v.unit });
             }
         });
+
         if (highlights.length === 0) {
             highlights = extractSecHighlights(html);
         }
     };
 
-    // 1. Najpierw ostatnie 2 komunikaty wynikowe 8-K (Exhibit 99.1) — lekkie i pełne driverów
-    for (const accn of eightKAccns) {
-        const exUrl = await findExhibit991Url(cikInt, accn);
-        if (!exUrl) continue;
-        const docRes = await fetchTextFast(exUrl, SEC_HEADERS, 8500);
-        if (docRes && docRes.ok && docRes.text) {
-            ingestHtml(docRes.text, exUrl);
-        }
+    // 1. Pobierz ostatnie 10 komunikatów 8-K (Exhibit 99.1) równolegle z limitem
+    const ex99Urls = (
+        await mapWithConcurrency(eightKAccns, 4, 120, accn => findExhibit991Url(cikInt, accn))
+    ).filter((u): u is string => Boolean(u));
+
+    const eightKDocs = await mapWithConcurrency(ex99Urls, 4, 150, async url => ({
+        url,
+        res: await fetchTextFast(url, SEC_HEADERS, 8500)
+    }));
+
+    for (const { url, res } of eightKDocs) {
+        if (res?.ok && res.text) ingestHtml(res.text, url);
     }
 
-    // 2. Jeśli z 8-K wyszło mało metryk, dociągamy najnowszy 10-Q lub 10-K
-    if (mergedMap.size < 3) {
-        const fallbackDocUrl = latest10QUrl || latest10KUrl;
-        if (fallbackDocUrl) {
-            const docRes = await fetchTextFast(fallbackDocUrl, SEC_HEADERS, 12000);
-            if (docRes && docRes.ok && docRes.text) {
-                ingestHtml(docRes.text, fallbackDocUrl);
-            }
+    // Sprawdź głębokość historii (ile okresów ma najlepsza metryka), nie tylko liczbę metryk
+    const maxSeriesDepth = () => {
+        let best = 0;
+        mergedMap.forEach(entry => {
+            const uniquePeriods = new Set(entry.points.filter(p => p.value !== null).map(p => p.period)).size;
+            if (uniquePeriods > best) best = uniquePeriods;
+        });
+        return best;
+    };
+
+    // 2. Jeśli z 8-K jest mało metryk LUB historia jest krótka (< 6 okresów), dociągnij 10-Q i 10-K
+    if (mergedMap.size < 3 || maxSeriesDepth() < 6) {
+        const extraUrls = [...tenQUrls, ...tenKUrls];
+        const extraDocs = await mapWithConcurrency(extraUrls, 3, 180, async url => ({
+            url,
+            res: await fetchTextFast(url, SEC_HEADERS, 12000)
+        }));
+
+        for (const { url, res } of extraDocs) {
+            if (res?.ok && res.text) ingestHtml(res.text, url);
         }
     }
 
     const metrics: KpicMetric[] = [];
     mergedMap.forEach(entry => {
-        const built = buildMetric(entry.displayName, entry.points, 'SEC EDGAR', entry.unit);
+        const normalizedPoints = resolveFyToQ4(entry.displayName, entry.points);
+        const built = buildMetric(entry.displayName, normalizedPoints, 'SEC EDGAR', entry.unit);
         if (built) metrics.push(built);
     });
+
 
     return {
         url: primarySourceUrl || `https://www.sec.gov/edgar/browse/?CIK=${cikPadded}`,
@@ -1048,6 +1214,7 @@ async function scrapeSecEdgarKpis(
         highlights
     };
 }
+
 
 // ==========================================
 // --- REJESTRACJA HANDLERA IPC ---
