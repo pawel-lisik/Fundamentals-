@@ -6,6 +6,7 @@ import { registerTranscriptHandlers } from './transcriptAnalyzer';
 import { registerEsgHandlers } from './esgAnalyzer';
 import { registerKpicHandlers } from './kpicAnalyzer';
 import { registerWeiHandlers } from './weiAnalyzer';
+import { registerPortfolioHandlers } from './portfolioHandlers';
 
 import { registerCorporateActionsHandlers } from './corporateActions';
 
@@ -31,6 +32,7 @@ registerRiskHandlers({
     resolveSecCik: (tk: string) => resolveSecCik(tk)
 });
 
+
 import { registerEconForecastHandlers } from './econForecastAnalyzer';
 
 
@@ -50,6 +52,8 @@ registerEsgHandlers({
     yahooFinance,
     resolveSecCik: (tk: string) => resolveSecCik(tk)
 });
+
+registerPortfolioHandlers(yahooFinance);
 
 registerWeiHandlers({ yahooFinance });
 registerCorporateActionsHandlers({

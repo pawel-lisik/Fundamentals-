@@ -357,7 +357,7 @@ const METRICS_MAP: Record<string, MetricDef[]> = {
 };
 
 // Zmienne stanu (State)
-let currentMainTab: 'overview' | 'statements' | 'indicators' | 'dividends' | 'macro' | 'earnings' | 'ta' | 'calendar' | 'screener' | 'anr' | 'ownership' | 'filings' | 'supplychain' | 'transcript' | 'esg' | 'news' | 'topnews' | 'corpactions' | 'tickeractions' | 'finder' | 'companyCalendar' | 'watchlists' | 'kpic' | 'neco' | 'wei' | 'rskc' | 'ecfc' | 'wirp' | 'ifmo' | 'cris' | 'ecsu' | 'fxca' | 'pdf' = 'overview';
+let currentMainTab: 'overview' | 'statements' | 'indicators' | 'dividends' | 'macro' | 'earnings' | 'ta' | 'calendar' | 'screener' | 'anr' | 'ownership' | 'filings' | 'supplychain' | 'transcript' | 'esg' | 'news' | 'topnews' | 'corpactions' | 'tickeractions' | 'finder' | 'companyCalendar' | 'watchlists' | 'kpic' | 'neco' | 'wei' | 'rskc' | 'ecfc' | 'wirp' | 'ifmo' | 'cris' | 'ecsu' | 'fxca' | 'pdf' | 'portfolio' = 'overview';
 let currentTab: 'income' | 'balance' | 'cashflow' = 'income'; // Podzakładka aktywna tylko w statements
 let currentPeriod: 'annual' | 'quarterly' = 'annual';
 
@@ -425,6 +425,28 @@ window.addEventListener('message', async (e) => {
             );
         }
     }
+
+    if (msg.type === 'PF_IPC_REQ') {
+        const { reqId, channel, args } = msg;
+        const api = (window as any).electronAPI;
+        try {
+            const data = await api.pfInvoke(channel, ...(Array.isArray(args) ? args : []));
+            (e.source as WindowProxy | null)?.postMessage({ type: 'PF_IPC_RES', reqId, data }, '*');
+        } catch (err: any) {
+            (e.source as WindowProxy | null)?.postMessage(
+                { type: 'PF_IPC_RES', reqId, error: err?.message || 'Błąd komunikacji Portfolio IPC' },
+                '*'
+            );
+        }
+        return;
+    }
+
+    if (msg.type === 'PF_OPEN_IN_FUNDAMENTALS' && msg.ticker) {
+        navigateToBbgAction(BBG_ACTIONS.DES, String(msg.ticker));
+        return;
+    }
+
+
 });
 
 const taValuationCache = new Map<string, any>();
@@ -990,6 +1012,7 @@ type MainTab =
     | 'ecsu'
     | 'fxca'
     | 'pdf'
+    | 'portfolio'
     ;
 
 const VIEW_CONTAINERS = [
@@ -1071,6 +1094,8 @@ const TAB_LAYOUT: Record<MainTab, {
     ecsu: { show: ['ecsu-container'], standalone: true },
     fxca: { show: ['fxca-container'], standalone: true },
     pdf: { show: ['pdf-containder'], standalone: true },
+    portfolio: { standalone: true },
+
 
 
 
@@ -1081,18 +1106,43 @@ function setDisplay(id: string, display: string) {
     if (el) el.style.display = display;
 }
 
+let pendingPortfolioView: string | null = null;
+
+function postToPortfolio(payload: any) {
+    const frame = document.getElementById('portfolio-frame') as HTMLIFrameElement | null;
+    frame?.contentWindow?.postMessage(payload, '*');
+}
+
 function syncMainTabLayout(tab: MainTab) {
     const isTa = tab === 'ta';
-    setDisplay('main-content', isTa ? 'none' : 'block');
+    const isPortfolio = tab === 'portfolio';
+
+    setDisplay('main-content', (isTa || isPortfolio) ? 'none' : 'block');
     setDisplay('ta-container', isTa ? 'block' : 'none');
+    setDisplay('portfolio-container', isPortfolio ? 'block' : 'none');
 
     if (isTa) {
         postToTa({ type: 'TA_VISIBLE', ticker: currentLoadedTicker });
         syncSidebarStateToTa();
         return;
     }
-
     postToTa({ type: 'TA_HIDDEN' });
+
+    if (isPortfolio) {
+        const pfFrame = document.getElementById('portfolio-frame') as HTMLIFrameElement | null;
+        if (pfFrame && !pfFrame.getAttribute('src')) {
+            const targetSrc = pfFrame.dataset.src || 'portfolio.html';
+            pfFrame.setAttribute('src', targetSrc);
+            pfFrame.addEventListener('load', () => {
+                postToPortfolio({ type: 'PF_VISIBLE', subView: pendingPortfolioView });
+                pendingPortfolioView = null;
+            }, { once: true });
+        } else {
+            postToPortfolio({ type: 'PF_VISIBLE', subView: pendingPortfolioView });
+            pendingPortfolioView = null;
+        }
+        return;
+    }
 
     // 1. Twardy reset wszystkich kontenerów widoków
     VIEW_CONTAINERS.forEach(id => setDisplay(id, 'none'));
@@ -1107,8 +1157,10 @@ function syncMainTabLayout(tab: MainTab) {
     setDisplay('show-dupont-piramid', cfg.dupontBtn ? 'flex' : 'none');
 }
 
+
 function renderActiveTab() {
-    if (currentMainTab === 'ta') return;
+    if (currentMainTab === 'ta' || currentMainTab === 'portfolio') return;
+
     if (currentMainTab === 'macro') { loadMacroTab(); return; }
     if (currentMainTab === 'calendar') { loadCalendarTab(); return; }
     if (currentMainTab === 'screener') { initAndRenderScreener(); return; }
@@ -11863,6 +11915,7 @@ interface BbgActionDef {
     tab: MainTab;
     subTab?: 'income' | 'balance' | 'cashflow';
     weiView?: 'wei' | 'imap' | 'memb' | 'mov' | 'ics';
+    portfolioView?: 'dashboard' | 'history' | 'taxes' | 'portfolio-bonds' | 'portfolio-stocks' | 'journal';
     dupont?: boolean;
     scope: 'company' | 'market';
 }
@@ -11958,6 +12011,17 @@ const BBG_ACTIONS: Record<string, BbgActionDef> = {
     FXCA: { code: 'FXCA', aliases: ['FOREX', 'CALCULATOR', 'EXCHANGE', 'CONVERSION', 'CURRENCY'], label: 'Currency Conversion Calculator',  tab: 'fxca', scope: 'market' },
 
     PDF: { code: 'PDF', aliases: ['PERSONAL', 'DEFAULTS', 'SETTINGS', 'PREFERENCES'], label: 'Settings & Defaults',  tab: 'pdf', scope: 'market' },
+
+
+
+    // portfolio tracker 
+    PORT: { code: 'PORT', aliases: ['PRTU', 'PORTFOLIO'],      label: 'Portfolio Summary & Analytics', tab: 'portfolio', portfolioView: 'dashboard',        scope: 'market' },
+    PHIS: { code: 'PHIS', aliases: ['DEPOSITS', 'WPLATY'],     label: 'Deposits & FX Transfers',       tab: 'portfolio', portfolioView: 'history',          scope: 'market' },
+    PTAX: { code: 'PTAX', aliases: ['TAXES', 'PODATKI'],       label: 'Realized Profits & Taxes',      tab: 'portfolio', portfolioView: 'taxes',            scope: 'market' },
+    PBND: { code: 'PBND', aliases: ['BONDS', 'OBLIGACJE'],     label: 'Listed Bonds Portfolio',        tab: 'portfolio', portfolioView: 'portfolio-bonds',  scope: 'market' },
+    PSTK: { code: 'PSTK', aliases: ['PSTOCKS', 'AKCJE'],       label: 'Equity Holdings & Sectors',     tab: 'portfolio', portfolioView: 'portfolio-stocks', scope: 'market' },
+    PJRN: { code: 'PJRN', aliases: ['JOURNAL', 'DZIENNIK'],    label: 'Trading Journal & Strategy',    tab: 'portfolio', portfolioView: 'journal',          scope: 'market' },
+
 };
 
 const BBG_ALL_ACTIONS: BbgActionDef[] = Object.values(BBG_ACTIONS);
@@ -12190,6 +12254,22 @@ const BBG_LEVELS: Record<BbgLevelId, BbgLevelDef> = {
             { kind: 'action', category: 'FX', col: 2, actionCode: 'FXCA' },
         ]
     },
+
+    portfolio: {
+        id: 'portfolio',
+        title: () => 'Portfolio Management & Risk',
+        parent: 'main',
+        entries: [
+            { kind: 'action', category: 'Portfolio & Holdings', col: 1, actionCode: 'PORT' },
+            { kind: 'action', category: 'Portfolio & Holdings', col: 1, actionCode: 'PSTK' },
+            { kind: 'action', category: 'Portfolio & Holdings', col: 1, actionCode: 'PBND' },
+
+            { kind: 'action', category: 'Cash Flows, Tax & Journal', col: 2, actionCode: 'PHIS' },
+            { kind: 'action', category: 'Cash Flows, Tax & Journal', col: 2, actionCode: 'PTAX' },
+            { kind: 'action', category: 'Cash Flows, Tax & Journal', col: 2, actionCode: 'PJRN' }
+        ]
+    },
+
 
 };
 
@@ -12526,6 +12606,9 @@ function navigateToBbgAction(action: BbgActionDef | null, explicitTicker: string
     }
 
 
+    if (targetTab === 'portfolio' && action?.portfolioView) {
+        pendingPortfolioView = action.portfolioView;
+    }
 
 
     syncMainTabLayout(currentMainTab);
@@ -12950,6 +13033,7 @@ function resolveBbgLevelForCurrentView(): BbgLevelId {
 
     // Automatyczne wyszukanie poziomu w BBG_LEVELS (nowe funkcje dodane do BBG_LEVELS zadziałają same)
     const searchOrder: BbgLevelId[] = [
+        'portfolio',
         'economic',
         'indices',
         'analyze_index',

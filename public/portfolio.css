@@ -1,0 +1,530 @@
+* {
+    box-sizing: border-box;
+}
+
+:root {
+    --bg-color: #242321;
+    --page-header: rgba(37, 37, 38, 0.5);
+    --bottom-bar-bg: rgba(37, 37, 38, 0.5);
+    --menu-border: rgba(255, 255, 255, 0.10);
+    --text-color: #d4d4d4;
+    --widget-background: #282725;
+    --widget-border: #333230;
+    --accent: #007acc;
+    --btn-accent-border: #005f9e;
+    --accent-hover: #005f9e;
+    --border: #3e3e42;
+    --btn: #61605f;
+    --btn-border: #727170;
+    --nav-btn-active-bg: rgba(55, 55, 61, 0.50);
+    --grid-label: #666;
+    --grid: #323232;
+    --red: #ff383c;
+    --purple: #6155f5;
+    --input-bg: #434241;
+    --table-bg: #434241;
+}
+
+.light-mode {
+    --bg-color: #f8f8f8;
+    --page-header: rgba(255, 255, 255, 0.5);
+    --bottom-bar-bg: rgba(248, 248, 248, 0.5);
+    --menu-border: rgba(210, 210, 210, 0.5);
+    --text-color: #333;
+    --widget-background: #f2f2f2;
+    --widget-border: #e7e7e7;
+    --accent: #ff9230;
+    --btn-accent-border: #005f9e;
+    --accent-hover: #005f9e;
+    --border: #c7c7c7;
+    --btn: #fff;
+    --btn-border: #ccc;
+    --nav-btn-active-bg: rgba(220, 220, 220, 0.5);
+    --grid-label: #aaa;
+    --grid: #d9d9d9;
+    --red: #ff383c;
+    --purple: #6155f5;
+    --input-bg: #fff;
+    --table-bg: #fff;
+}
+
+/* --- STYLE DOLNEGO PASKA (BOTTOM BAR) --- */
+
+
+body {
+    margin: 0;
+    padding: 0;
+
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+
+    background-color: var(--bg-color);
+    color: var(--text-color);
+
+    height: 100vh;
+    overflow: hidden;
+}
+
+
+/* SCROLLUJĄCA ZAWARTOŚĆ */
+.main-content {
+    width: 100%;
+    height: 100vh;
+    box-sizing: border-box;
+
+    overflow-y: auto;
+    overflow-x: hidden;
+
+    padding: 20px;
+
+    /* żeby ostatnia zawartość nie chowała się pod paskiem */
+    padding-bottom: 110px;
+    padding-top: 50px;
+}
+
+.header {
+    position: fixed;
+    left: 0;
+    right: 0;
+    top: 0;
+    display: flex;
+    width: 100%;
+    justify-content: space-between;
+
+    padding: 0px 30px;      /* 15px od góry/dołu, 30px od lewej/prawej (idealnie do main-content) */
+    box-sizing: border-box;  /* sprawia, że padding nie rozpycha szerokości 100%*/
+    height: 50px;    
+    font-size: 10pt;
+    align-items: center;
+    background: var(--page-header);
+
+    backdrop-filter: blur(20px);
+    -webkit-backdrop-filter: blur(20px);
+
+    border-bottom: 1px solid var(--menu-border);
+    z-index: 100;
+}
+
+/* SZKLANY BOTTOM BAR */
+.bottom-bar {
+    position: fixed;
+
+    left: 0;
+    right: 0;
+    bottom: 0;
+
+    width: 100%;
+    background: var(--bottom-bar-bg);
+
+    backdrop-filter: blur(20px);
+    -webkit-backdrop-filter: blur(20px);
+
+    border-top: 1px solid var(--menu-border);
+
+    z-index: 100;
+}
+
+
+.bottom-bar nav {
+    display: flex;
+    width: 100%;
+    margin: 0;
+    padding: 0;
+}
+
+.nav-btn {
+    flex: 1;
+    background: none;
+    border: none;
+    color: #888;
+    padding: 8px 0;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    font-size: 11px;
+    cursor: pointer;
+    transition: 0.2s;
+}
+
+.nav-btn i {
+    font-size: 20px;
+    margin-bottom: 5px;
+}
+
+.nav-btn:hover {
+    color: #c7c7c7;
+}
+
+.nav-btn.active {
+    background-color: var(--nav-btn-active-bg);
+    color: var(--accent);
+}
+
+/* --- GŁÓWNA ZAWARTOŚĆ --- */
+
+
+.tab-content {
+    display: none;
+    padding-top: 30px;
+}
+
+.tab-content.active {
+    display: block;
+}
+
+
+
+.btn {
+    padding: 10px 16px;
+    border: none;
+    border-radius: 4px;
+    cursor: pointer;
+    font-size: 14px;
+    color: white;
+    background-color: #444;
+}
+
+.btn.primary {
+    background-color: transparent;
+    color: var(--text-color);
+    font-size: 20px;
+}
+
+.btn.primary:hover {
+    background-color: transparent;
+}
+
+.btn.secondary {
+    background-color: var(--btn);
+    border: 1px solid var(--btn-border);
+    color: var(--text-color);
+    border-radius: 8px;
+    min-width: 86px;
+}
+
+.btn.accent {
+    background-color: var(--accent);
+    border: 1px solid var(--btn-accent-border);
+    border-radius: 8px;
+}
+
+.stats-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+    gap: 20px;
+    margin-bottom: 30px;
+}
+
+.stat-card {
+    background-color: var(--widget-background);
+    color: var(--text-color);
+    padding: 20px;
+    border-radius: 8px;
+    border: 1px solid var(--widget-border);
+}
+
+.stat-card h3 {
+    margin: 0 0 10px 0;
+    font-size: 14px;
+    color: var(--text-color);
+}
+
+.stat-card h2 {
+    margin: 0;
+    font-size: 24px;
+    color: var(--text-color);
+}
+
+.charts-container {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 20px;
+}
+
+.chart-box {
+    background-color: var(--widget-background);
+    padding: 20px;
+    border-radius: 8px;
+    border: 1px solid var(--widget-border);
+    color: var(--text-color)
+}
+
+.data-table {
+    width: 100% !important;;
+    border-collapse: collapse;
+    min-width: 100% !important;
+    table-layout: auto;
+}
+
+.data-table th, .data-table td {
+    padding: 12px;
+    text-align: left;
+    border-bottom: 1px solid var(--widget-border);
+    background-color: var(--table-bg) ;
+}
+
+/* 1. Nakładamy taflę szkła na CAŁY nagłówek, a nie pojedyncze komórki */
+.data-table thead {
+    background-color: var(--bottom-bar-bg); /* Upewnij się, że tło nie jest lite! Musi mieć przezroczystość (np. 0.8) */
+    backdrop-filter: blur(20px);
+    -webkit-backdrop-filter: blur(20px);
+    
+    /* Przenosimy dolną linię na cały nagłówek */
+    box-shadow: 0 1px 0 var(--menu-border); 
+    
+    position: sticky;
+    left: 0;
+    right: 0;
+    top: 0;
+    z-index: 10;
+}
+
+/* 2. Same komórki wewnątrz nagłówka muszą być "puste", żeby szkło pod spodem działało */
+.data-table th {
+    background-color: transparent !important;
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
+    box-shadow: none !important; /* Usuwamy linie między komórkami */
+    color: var(--text-color);
+}
+
+.modal {
+    position: fixed;
+    top: 0; left: 0; right: 0; bottom: 0;
+    background-color: var(--bottom-bar-bg);
+    backdrop-filter: blur(5px) brightness(60%);
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    z-index: 1000;
+}
+
+.modal.hidden {
+    display: none;
+}
+
+.modal-box {
+    background-color: var(--bg-color);
+    padding: 30px;
+    border-radius: 8px;
+    width: 400px;
+    border: 1px solid var(--widget-border);
+}
+
+.settings-heading {
+    margin-top: 30px;
+    margin-bottom: 8px;
+    font-size: 15px;
+    font-weight: bold;
+}
+
+#setting-brokers-list > div:last-child {
+    border-bottom: none !important;
+}
+
+.form-group {
+    margin-bottom: 15px;
+    display: flex;
+    flex-direction: column;
+    border-radius: 8px;
+    border: 1px solid var(--widget-border);
+    background-color: var(--widget-background);
+    padding: 8px;
+}
+
+.form-row {
+    display: flex;
+    gap: 15px;
+}
+
+.form-row .form-group {
+    flex: 1;
+}
+
+label {
+    margin-bottom: 5px;
+    font-size: 13px;
+    color: var(--text-color);
+}
+
+input, select {
+    padding: 10px;
+    background-color: var(--input-bg);
+    border: 1px solid var(--btn-border);
+    color: var(--text-color);
+    border-radius: 4px;
+}
+
+input:focus, select:focus, textarea:focus {
+    border: 1px solid var(--btn-border);
+}
+
+.rate-info {
+    font-size: 13px;
+    color: #888;
+    margin-bottom: 15px;
+    min-height: 18px;
+}
+
+.modal-actions {
+    display: flex;
+    justify-content: flex-end;
+    gap: 10px;
+    margin-top: 20px;
+}
+
+.year-block {
+    background-color: var(--bottom-bar-bg);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    margin-bottom: 25px;
+    padding: 20px;
+}
+
+.year-block h2 {
+    margin-top: 0;
+    color: var(--accent);
+    border-bottom: 1px solid var(--border);
+    padding-bottom: 10px;
+}
+
+.tax-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 13px;
+    background-color: var(--table-bg);
+    border: 1px solid var(--widget-border) !important;
+}
+
+.tax-table th, .tax-table td {
+    padding: 10px;
+    text-align: right;
+    border-bottom: 1px solid var(--widget-border);
+}
+
+.tax-table th {
+    background-color: var(--bottom-bar-bg);
+    color: var(--text-color);
+    font-weight: bold;
+}
+
+.tax-table th:first-child, .tax-table td:first-child {
+    text-align: left;
+    font-weight: bold;
+    color: var(--text-color);
+}
+
+.tax-value {
+    color: #ff5252;
+}
+
+.profit-value {
+    color: #4CAF50;
+}
+
+
+/* --- STYLE DZIENNIKA ZAGRAŃ --- */
+.journal-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(350px, 1fr));
+    gap: 20px;
+}
+
+.journal-card {
+    background-color: var(--widget-background);
+    border: 1px solid var(--widget-border);
+    border-radius: 8px;
+    padding: 20px;
+    display: flex;
+    flex-direction: column;
+}
+
+.journal-card h3 {
+    margin-top: 0;
+    color: var(--accent);
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+}
+
+.journal-details p {
+    margin: 5px 0;
+    font-size: 13px;
+    color: rgba(120, 120, 120, 0.8);
+}
+
+.journal-details strong {
+    color: var(--text-color);
+}
+
+
+.journal-img {
+    width: 100%;
+    height: 220px; /* Sztywna wysokość dla każdej karty, żeby wszystkie były równe */
+    object-fit: contain; /* "contain" skaluje obraz tak, by widoczny był w całości (nic nie obcina) */
+    background-color: #1e1e1e; /* Ciemne tło na wypadek, gdyby zdjęcie miało inne proporcje */
+    border-radius: 4px;
+    margin-top: 15px;
+    border: 1px solid var(--border);
+    cursor: pointer;
+    transition: opacity 0.2s;
+}
+
+.journal-img:hover {
+    opacity: 0.8; /* Lekki efekt przyciemnienia przy najechaniu myszką */
+}
+
+textarea {
+    padding: 10px;
+    background-color: var(--bg-color);
+    border: 1px solid var(--border);
+    color: var(--text-color);
+    border-radius: 4px;
+    font-family: inherit;
+    resize: vertical;
+}
+
+
+/* Przełącznik suwakowy (Toggle Switch) */
+.switch {
+  position: relative;
+  display: inline-block;
+  width: 44px;
+  height: 24px;
+  flex-shrink: 0;
+}
+.switch input { 
+  opacity: 0;
+  width: 0;
+  height: 0;
+}
+.switch .slider {
+  position: absolute;
+  cursor: pointer;
+  top: 0; left: 0; right: 0; bottom: 0;
+  background-color: var(--input-bg);
+  border: 1px solid var(--btn-border);
+  transition: .3s;
+}
+.switch .slider:before {
+  position: absolute;
+  content: "";
+  height: 16px; width: 16px;
+  left: 3px; bottom: 3px;
+  background-color: var(--text-color);
+  transition: .3s;
+}
+.switch input:checked + .slider {
+  background-color: var(--accent);
+  border-color: var(--btn-accent-border);
+}
+.switch input:checked + .slider:before {
+  transform: translateX(20px);
+  background-color: #fff;
+}
+.switch .slider.round { border-radius: 24px; }
+.switch .slider.round:before { border-radius: 50%; }
+
+.remove-btn {
+    border: none;
+}

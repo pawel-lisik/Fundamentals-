@@ -81,6 +81,12 @@ getIfmoData: (params?: any) => ipcRenderer.invoke('get-ifmo-data', params),
 getCrisData: (params?: any) => ipcRenderer.invoke('get-cris-data', params),
 getEcsuData: (params?: any) => ipcRenderer.invoke('get-ecsu-data', params),
 
+pfInvoke: (channel: string, ...args: any[]) => {
+        if (channel.startsWith('pf-') || channel === 'get-yahoo-quote') {
+            return ipcRenderer.invoke(channel, ...args);
+        }
+        throw new Error(`Niedozwolony kanał Portfolio IPC: ${channel}`);
+    },
 
 });
 

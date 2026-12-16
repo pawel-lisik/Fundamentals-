@@ -30,7 +30,7 @@
     "npmRebuild": false
   },
   "devDependencies": {
-    "@electron/rebuild": "^3.2.13",
+    "@electron/rebuild": "^3.7.2",
     "@types/node": "^22.0.0",
     "@types/sqlite3": "^3.1.11",
     "electron": "^44.3.0",
