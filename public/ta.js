@@ -74,6 +74,12 @@ window.addEventListener('message', (e) => {
   }
 
 
+  if (msg.type === 'APP_THEME_CHANGE') {
+  if (typeof applyTaGlobalTheme === 'function') {
+    applyTaGlobalTheme(msg.theme, true);
+  }
+  return;
+  }
 
   if (msg.type === 'TA_HIDDEN') {
     taTabVisible = false;
@@ -205,6 +211,29 @@ window.addEventListener('message', (e) => {
         wickUp: '#26a69a',
         wickDown: '#ef5350',
       },
+      dark: {
+        bg: '#131722',
+        vGrid: false,
+        hGrid: false,
+        bodyUp: '#26a69a',
+        bodyDown: '#ef5350',
+        borderUp: '#26a69a',
+        borderDown: '#ef5350',
+        wickUp: '#26a69a',
+        wickDown: '#ef5350',        
+      },
+      bb: {
+        bg: '#131722',
+        vGrid: true,
+        hGrid: true,
+        bodyUp: '#131722',
+        bodyDown: '#4a90d9',
+        borderUp: '#787b86',
+        borderDown: '#4a90d9',
+        wickUp: '#787b86',
+        wickDown: '#4a90d9',
+      },
+
     };
 
     const DEF_TECH_CFG = {
@@ -271,6 +300,7 @@ window.addEventListener('message', (e) => {
       groupActive: { lines: 't', shapes: 'r', annotations: 'txt', patterns: 'xabcd', fibgann: 'f' },
       chartStyle: { ...CHART_PRESETS.rg },
       events: { earnings: true, earningsRecentOnly: false, dividends: true, splits: true },
+      applyChartTheme: true,
     }, rawCfg);
 
     if (!Array.isArray(cfg.overlays)) {
@@ -886,6 +916,19 @@ function showEventTooltip(cluster, clientX, clientY) {
   evTip.style.top = top + 'px';
 }
 
+function logicalFloatToX(ts, logical) {
+  if (!Number.isFinite(logical)) return null;
+  if (Number.isInteger(logical)) return ts.logicalToCoordinate(logical);
+
+  const lo = Math.floor(logical);
+  const hi = lo + 1;
+  const frac = logical - lo;
+  const x0 = ts.logicalToCoordinate(lo);
+  const x1 = ts.logicalToCoordinate(hi);
+  if (x0 == null || x1 == null) return x0 ?? x1 ?? null;
+  return x0 + frac * (x1 - x0);
+}
+
 function eventDateToX(pane, dateStr) {
   const ts = pane.chart.timeScale();
   const direct = ts.timeToCoordinate(dateStr);
@@ -896,8 +939,13 @@ function eventDateToX(pane, dateStr) {
   const targetMs = parseDayMs(dateStr);
   if (!targetMs) return null;
 
-  // Nadchodzące wydarzenia po ostatniej świecy (w obszarze rightOffset)
-  if (targetMs > state.dataMs[n - 1]) {
+  const defaultStepMs =
+    state.activeInterval === '1wk' ? 7 * 86400000 :
+    state.activeInterval === '1mo' ? 30 * 86400000 :
+    86400000;
+
+  // Event po ostatniej świecy (np. nadchodzący Earnings w strefie rightOffset)
+  if (targetMs >= state.dataMs[n - 1]) {
     if (n < 2) return null;
     const xA = ts.logicalToCoordinate(n - 2);
     const xB = ts.logicalToCoordinate(n - 1);
@@ -908,8 +956,24 @@ function eventDateToX(pane, dateStr) {
     return xB + frac * (xB - xA);
   }
 
-  return timeToXOnPane(pane, dateStr);
+  // Znajdź świecę, w której (lub przed którą) przypada event
+  const idx = findFloorBarIdx(targetMs);
+  if (idx < 0) {
+    const stepMs = n >= 2 ? Math.max(86400000, state.dataMs[1] - state.dataMs[0]) : defaultStepMs;
+    const frac = (targetMs - state.dataMs[0]) / stepMs;
+    if (frac < -15) return null;
+    return logicalFloatToX(ts, frac);
+  }
+
+  const startMs = state.dataMs[idx];
+  const nextMs = idx + 1 < n
+    ? state.dataMs[idx + 1]
+    : startMs + (n >= 2 ? Math.max(86400000, state.dataMs[n - 1] - state.dataMs[n - 2]) : defaultStepMs);
+
+  const frac = Math.max(0, Math.min(1, (targetMs - startMs) / Math.max(1, nextMs - startMs)));
+  return logicalFloatToX(ts, idx + frac);
 }
+
 
 function drawTimelineEvents(pane, R, B) {
   state.eventHits = [];
@@ -932,7 +996,15 @@ function drawTimelineEvents(pane, R, B) {
   if (cfg.events.dividends && Array.isArray(state.eventsData.dividends)) rawList.push(...state.eventsData.dividends);
   if (!rawList.length) return;
 
-  const minMs = state.dataMs[0] - 35 * 86400000;
+  const padMs =
+    state.activeInterval === '1mo' ? 90 * 86400000 :
+    state.activeInterval === '1wk' ? 60 * 86400000 :
+    35 * 86400000;
+  const minMs = state.dataMs[0] - padMs;
+
+
+
+
   const visible = [];
   for (const ev of rawList) {
     const ms = parseDayMs(ev.date);
@@ -3044,9 +3116,27 @@ function openFundSettings(anchorEl) {
       };
       presets.append(
         mkPreset('1. Czarno-białe świece (białe tło, bez siatki)', 'bw'),
-        mkPreset('2. Czerwono-zielone świece (białe tło, z siatką)', 'rg')
+        mkPreset('2. Czerwono-zielone świece (białe tło, z siatką)', 'rg'),
+        mkPreset('3. Tryb ciemmy', 'dark'),
+        mkPreset('3. Bloomberg', 'bb')
       );
       cfgPop.append(presets);
+
+      cfgPop.append(
+        mkCheckRow(
+          'Synchronizuj styl wykresu z motywem aplikacji',
+          cfg.applyChartTheme !== false,
+          (v) => {
+            cfg.applyChartTheme = v;
+            saveCfg();
+            if (v && typeof applyTaGlobalTheme === 'function') {
+              applyTaGlobalTheme(localStorage.getItem('appTheme') || 'system', true);
+            }
+            renderCfgPop();
+          }
+        )
+      );
+
 
       const s1 = document.createElement('div');
       s1.className = 'pop-sec';
@@ -3076,11 +3166,6 @@ function openFundSettings(anchorEl) {
       bgRow.innerHTML = '<span>Kolor tła wykresu</span>';
       bgRow.append(mkColorBtn('bg', 'Kolor tła wykresu'));
       cfgPop.append(bgRow);
-
-      cfgPop.append(
-        mkCheckRow('Vertical grid lines', st.vGrid, (v) => { cfg.chartStyle.vGrid = v; saveCfg(); applyChartStyle(); }),
-        mkCheckRow('Horizontal grid lines', st.hGrid, (v) => { cfg.chartStyle.hGrid = v; saveCfg(); applyChartStyle(); })
-      );
 
       cfgPop.append(
         mkCheckRow('Vertical grid lines', st.vGrid, (v) => { cfg.chartStyle.vGrid = v; saveCfg(); applyChartStyle(); }),
@@ -3141,7 +3226,7 @@ function openFundSettings(anchorEl) {
               return row;
             })()]
           : []),
-        mkCheckRow('Dividends (D)', cfg.events.dividends, (v) => toggleEv('earnings', v)),
+        mkCheckRow('Dividends (D)', cfg.events.dividends, (v) => toggleEv('dividends', v)),
         mkCheckRow('Splits (S)', cfg.events.splits, (v) => toggleEv('splits', v))
       );
 
@@ -3692,7 +3777,7 @@ function setStatus(msg) {
       return Math.round(timeToLogical(timeVal));
     }
 
-    function timeToXOnPane(pCtx, t) {
+function timeToXOnPane(pCtx, t) {
       const ts = pCtx.chart.timeScale();
       const direct = ts.timeToCoordinate(t);
       if (direct != null) return direct;
@@ -3700,7 +3785,7 @@ function setStatus(msg) {
       if (!n) return null;
 
       const logical = timeToLogical(t);
-      const coord = ts.logicalToCoordinate(logical);
+      const coord = logicalFloatToX(ts, logical);
       if (coord != null) return coord;
 
       if (n >= 2) {
@@ -5993,3 +6078,34 @@ syncHideBtn();
     window.addEventListener('resize', () => syncPriceScaleWidths());
 
     setTool('cursor');
+
+
+    function applyTaGlobalTheme(themeMode, redraw = true) {
+      const mode = themeMode || localStorage.getItem('appTheme') || 'system';
+      const resolved =
+        mode === 'dark' || mode === 'light'
+          ? mode
+          : (window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
+
+      document.documentElement.dataset.theme = resolved;
+      cfg.theme = resolved;
+
+      if (cfg.applyChartTheme !== false) {
+        const preset = resolved === 'dark' ? CHART_PRESETS.dark : CHART_PRESETS.bw;
+        cfg.chartStyle = { ...preset };
+        saveCfg();
+      }
+
+      if (redraw && typeof applyChartStyle === 'function') {
+        applyChartStyle();
+        if (typeof renderAllPanes === 'function') renderAllPanes();
+      }
+    }
+
+    applyTaGlobalTheme(localStorage.getItem('appTheme') || 'system', true);
+
+    window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => {
+      if ((localStorage.getItem('appTheme') || 'system') === 'system') {
+        applyTaGlobalTheme('system', true);
+      }
+    });

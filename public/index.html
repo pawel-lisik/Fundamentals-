@@ -78,7 +78,13 @@
             <div class="main-content" id="main-content">
                 <div class="header">
                     <div class="top-row">
-                        <h1 style="font-size: 27px" id="company-title">Fundamentals</h1>
+                        <div class="header-title-group">
+                            <h1 style="font-size: 27px" id="company-title">Fundamentals</h1>
+                            <button id="active-function-badge" class="active-fn-badge" type="button" title="Otwórz Bloomberg Menu (Ctrl/Cmd + K)">
+                                <span id="active-fn-code" class="active-fn-code">DES</span>
+                                <span id="active-fn-label" class="active-fn-label">Security Description</span>
+                            </button>
+                        </div>
                         <div style="display: flex; flex-direction: row; align-items: flex-end; gap: 10px;">
                             <!-- Przycisk domyślnie ukryty -->
 
@@ -241,6 +247,7 @@
                 <div id="cris-container" style="display: none;"></div>
                 <div id="ecsu-container" style="display: none;"></div>
 
+                <div id="pdf-container" style="display: none; padding-top: 15px; padding-bottom: 40px;"></div>
 
                 <div id="wei-container" style="display: none; padding-top: 15px; padding-bottom: 30px;"></div>
 

@@ -330,7 +330,7 @@ ipcMain.handle('get-yahoo-quote', async (event, ticker: string) => {
             peg: summary?.defaultKeyStatistics?.pegRatio || null,
             sector: summary?.assetProfile?.sector || 'Inne',
             marketCap: quote.marketCap || null,
-            dividendDate: rawDivDate ? new Date(rawDivDate).toISOString() : null,
+            dividendDate: finalDivDateStr,
             targetPrice: summary?.financialData?.targetMeanPrice || summary?.financialData?.targetMedianPrice || null,
             description: summary?.assetProfile?.longBusinessSummary || '',
             beta: summary?.defaultKeyStatistics?.beta ?? summary?.summaryDetail?.beta ?? null,

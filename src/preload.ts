@@ -68,25 +68,24 @@ contextBridge.exposeInMainWorld('electronAPI', {
     getTickerCorporateActions: (params: { ticker: string; companyName?: string; forceRefresh?: boolean }) =>
         ipcRenderer.invoke('get-ticker-corporate-actions', params),
     getKpicData: (params: any) => ipcRenderer.invoke('get-kpic-data', params),
-getWeiOverview: (params?: { period?: string; targetCurrency?: string; forceRefresh?: boolean }) =>
-    ipcRenderer.invoke('get-wei-overview', params),
-getWeiImap: (params: { indexId: string; forceRefresh?: boolean }) =>
-    ipcRenderer.invoke('get-wei-imap', params),
-getCompanyRisks: (params: { ticker: string; formType?: '10-K' | '10-Q'; forceRefresh?: boolean }) =>
-    ipcRenderer.invoke('get-company-risks', params),
-getEcfcData: (params: any) => ipcRenderer.invoke('get-ecfc-data', params),
-getWirpData: (params?: any) => ipcRenderer.invoke('get-wirp-data', params),
+    getWeiOverview: (params?: { period?: string; targetCurrency?: string; forceRefresh?: boolean }) =>
+        ipcRenderer.invoke('get-wei-overview', params),
+    getWeiImap: (params: { indexId: string; forceRefresh?: boolean }) =>
+        ipcRenderer.invoke('get-wei-imap', params),
+    getCompanyRisks: (params: { ticker: string; formType?: '10-K' | '10-Q'; forceRefresh?: boolean }) =>
+        ipcRenderer.invoke('get-company-risks', params),
+    getEcfcData: (params: any) => ipcRenderer.invoke('get-ecfc-data', params),
+    getWirpData: (params?: any) => ipcRenderer.invoke('get-wirp-data', params),
 
-getIfmoData: (params?: any) => ipcRenderer.invoke('get-ifmo-data', params),
-getCrisData: (params?: any) => ipcRenderer.invoke('get-cris-data', params),
-getEcsuData: (params?: any) => ipcRenderer.invoke('get-ecsu-data', params),
+    getIfmoData: (params?: any) => ipcRenderer.invoke('get-ifmo-data', params),
+    getCrisData: (params?: any) => ipcRenderer.invoke('get-cris-data', params),
+    getEcsuData: (params?: any) => ipcRenderer.invoke('get-ecsu-data', params),
 
-pfInvoke: (channel: string, ...args: any[]) => {
-        if (channel.startsWith('pf-') || channel === 'get-yahoo-quote') {
-            return ipcRenderer.invoke(channel, ...args);
-        }
-        throw new Error(`Niedozwolony kanał Portfolio IPC: ${channel}`);
-    },
-
+    pfInvoke: (channel: string, ...args: any[]) => {
+            if (channel.startsWith('pf-') || channel === 'get-yahoo-quote') {
+                return ipcRenderer.invoke(channel, ...args);
+            }
+            throw new Error(`Niedozwolony kanał Portfolio IPC: ${channel}`);
+        },
 });
 

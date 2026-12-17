@@ -1,4 +1,177 @@
 :root {
+    --bg-primary: #ffffff;
+    --bg-secondary: rgba(150, 150, 150, 0.06);
+    --bg-hover: rgba(0, 0, 0, 0.06);
+}
+
+:root[data-theme="dark"] {
+    --bg-color: #141414;
+    --bg-secondary: #0b0e14;
+    --orange: #e0a047;
+    --bg-hover: rgba(255, 255, 255, 0.08);
+    --tooltip-bg: rgba(30, 34, 45, 0.96);
+    --table-bg-secondary: #1a1e29;
+    --panel-bg: #1e222d;
+    --text-primary: #e2e8f0;
+    --text-secondary: #94a3b8;
+    --border-color: #2a2e39;
+    --accent-color: #2962ff;
+    --accent-hover: #3b72ff;
+    --sidebar-bg: rgba(24, 28, 38, 0.88);
+    --menu-border: #2a2e39;
+    --active-tab-bg: rgba(41, 98, 255, 0.16);
+    --search-bg: #1e222d;
+    --green: #3CD859;
+    --red: #FF5252;
+    --no-return-bg: #374151;
+    --toggle-btn-active-bg: #2a2e39;
+    --table-header-bg: rgba(19, 23, 34, 0.92);
+    --table-legend-bg: rgba(24, 28, 38, 0.92);
+    --table-border: #3a3f4b;
+}
+
+:root[data-theme="dark"] #hide-watchlist-btn img {
+    filter: invert(0.85);
+}
+
+.toggle-btn {
+    background: var(--search-bg);
+    color: var(--text-primary);
+    border: 1px solid var(--border-color);
+    border-radius: 6px;
+    padding: 5px 10px;
+    cursor: pointer;
+    transition: all 0.15s;
+}
+
+.toggle-btn.active {
+    background: var(--accent-color);
+    color: #ffffff;
+    border-color: var(--accent-color);
+}
+
+/* --- SETTINGS & DEFAULTS (PDF) --- */
+.pdf-wrap {
+    max-width: 780px;
+    display: flex;
+    flex-direction: column;
+    gap: 20px;
+}
+
+.pdf-card {
+    background: var(--bg-secondary);
+    border: 1px solid var(--border-color);
+    border-radius: 8px;
+    padding: 16px 18px;
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+}
+
+.pdf-card h3 {
+    margin: 0;
+    font-size: 15px;
+    color: var(--text-primary);
+    padding-bottom: 8px;
+    border-bottom: 1px solid var(--border-color);
+}
+
+.pdf-row {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 16px;
+    flex-wrap: wrap;
+}
+
+.pdf-row-label {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+}
+
+.pdf-row-label strong {
+    font-size: 13.5px;
+    color: var(--text-primary);
+}
+
+.pdf-row-label small {
+    font-size: 12px;
+    color: var(--text-secondary);
+}
+
+.pdf-input,
+.pdf-select {
+    padding: 7px 10px;
+    border-radius: 6px;
+    border: 1px solid var(--border-color);
+    background: var(--search-bg);
+    color: var(--text-primary);
+    font-size: 13px;
+    outline: none;
+}
+
+.pdf-broker-item {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    padding: 8px 10px;
+    border-bottom: 1px solid var(--border-color);
+    font-size: 13px;
+}
+
+.pdf-broker-item:last-child {
+    border-bottom: none;
+}
+
+.pdf-switch {
+    position: relative;
+    display: inline-block;
+    width: 44px;
+    height: 24px;
+    flex-shrink: 0;
+}
+
+.pdf-switch input {
+    opacity: 0;
+    width: 0;
+    height: 0;
+}
+
+.pdf-slider {
+    position: absolute;
+    cursor: pointer;
+    inset: 0;
+    background-color: var(--panel-bg);
+    border: 1px solid var(--border-color);
+    border-radius: 24px;
+    transition: 0.25s;
+}
+
+.pdf-slider:before {
+    position: absolute;
+    content: "";
+    height: 16px;
+    width: 16px;
+    left: 3px;
+    bottom: 3px;
+    background-color: var(--text-primary);
+    border-radius: 50%;
+    transition: 0.25s;
+}
+
+.pdf-switch input:checked + .pdf-slider {
+    background-color: var(--accent-color);
+    border-color: var(--accent-color);
+}
+
+.pdf-switch input:checked + .pdf-slider:before {
+    transform: translateX(20px);
+    background-color: #ffffff;
+}
+
+
+:root {
     --bg-color: rgb(236, 236, 236);
     --tooltip-bg: rgba(255, 255, 255, 0.9);
     --table-bg-secondary: rgb(246, 246, 246 );
@@ -1096,3 +1269,40 @@ body {
 }
 
 
+.header-title-group {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    min-width: 0;
+    flex-wrap: wrap;
+}
+
+.active-fn-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    padding: 4px 10px;
+    border-radius: 6px;
+    border: 1px solid var(--border-color);
+    background: var(--search-bg);
+    color: var(--text-primary);
+    font-size: 12px;
+    line-height: 1.2;
+    cursor: pointer;
+    transition: border-color 0.15s ease, background 0.15s ease;
+}
+
+.active-fn-badge:hover {
+    border-color: var(--accent-color);
+}
+
+.active-fn-code {
+    font-weight: 700;
+    letter-spacing: 0.04em;
+    color: var(--accent-color);
+}
+
+.active-fn-label {
+    color: var(--text-secondary);
+    font-weight: 500;
+}

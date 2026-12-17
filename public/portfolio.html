@@ -18,9 +18,7 @@
                     <button id="btn-pf-toggle-sidebar" class="btn primary" style="font-size: 18px;" title="Pokaż / ukryj panel boczny Watchlisty">
                         <i class="fa-solid fa-table-columns"></i>
                     </button>
-                    <button id="btn-settings" class="btn primary" style="font-size: 26px;" title="Profil i Ustawienia Portfela">
-                        <i class="fa-solid fa-circle-user"></i>
-                    </button>
+
                 </div>
             </div>
 
@@ -697,71 +695,7 @@
         </div>
     </div>
 
-    <div id="modal-settings" class="modal hidden" style="z-index: 3000;">
-        <div class="modal-box" style="position: relative; width: 650px; max-height: 85vh; overflow-y: auto; overflow-x: hidden;">
-            <button id="btn-close-settings" class="btn" style="position: absolute; top: 15px; right: 15px; background: transparent; border: none; font-size: 20px; cursor: pointer; color: #888;"><i class="fa-solid fa-circle-xmark"></i></button>
-            <h2 style="margin-top: 0;">Profil</h2>
-            <div class="form-group" style="margin-bottom: 20px; flex-direction: row; justify-content: space-between; align-items: center;">
-                <label>Motyw modułu Portfolio</label>
-                <select id="setting-theme">
-                    <option value="system">Systemowy (Domyślny)</option>
-                    <option value="dark">Ciemny</option>
-                    <option value="light">Jasny</option>
-                </select>
-            </div>
-            <div class="form-group" style="margin-top: 25px; flex-direction: row; justify-content: space-between; align-items: center;">
-                <div>
-                    <label style="margin-bottom: 0; font-weight: bold; color: var(--text-color);">Stopa zwrotu S&amp;P 500</label>
-                    <small style="color: #aaa; display: block; margin-top: 5px;">Wyświetla porównanie do S&amp;P 500 na wykresie rocznej stopy zwrotu TWR.</small>
-                </div>
-                <label class="switch">
-                    <input type="checkbox" id="setting-sp500-toggle">
-                    <span class="slider round"></span>
-                </label>
-            </div>
-            <div>
-                <p class="settings-heading">Lista Obserwowanych</p>
-                <div class="form-group" style="flex-direction: row; justify-content: space-between; align-items: center;">
-                    <div>
-                        <label style="margin-bottom: 0; font-weight: bold; color: var(--text-color);">Zaawansowane wyceny</label>
-                        <small style="color: #aaa; display: block; margin-top: 5px;">Pobiera wycenę DCF i Target Price w Liście Obserwowanych (wymaga klucza API z FMP).</small>
-                    </div>
-                    <label class="switch">
-                        <input type="checkbox" id="setting-fmp-toggle">
-                        <span class="slider round"></span>
-                    </label>
-                </div>
-                <div class="form-group" id="fmp-api-key-container" style="display: none; margin-top: 15px;">
-                    <div style="display: flex; justify-content: space-between; align-items: center;">
-                        <label>Klucz API do wyceny FMP</label>
-                        <input type="password" style="min-width: 60%" id="setting-fmp-api-key" placeholder="Wklej darmowy klucz z financialmodelingprep.com">
-                    </div>
-                </div>
-            </div>
-            <p class="settings-heading">Portfolio</p>
-            <div class="form-group" style="flex-direction: row; justify-content: space-between; align-items: center">
-                <label style="margin-bottom: 15px">Styl inwestowania</label>
-                <select id="setting-portfolio-type">
-                    <option value="20">Konserwatywny: 80/20 (max 20% akcji)</option>
-                    <option value="40">Umiarkowany: 60/40 (max 40% akcji)</option>
-                    <option value="50">Zrównoważony: 50/50 (max 50% akcji)</option>
-                    <option value="70">Agresywny: 30/70 (max 70% akcji)</option>
-                    <option value="90">Spekulacyjny: 10/90 (max 90% akcji)</option>
-                </select>
-            </div>
-            <div style="padding: 10px; margin-top: 25px; margin-bottom: 5px; background: rgba(255, 152, 0, 0.1); border: 1px solid #ff9800; border-radius: 4px; color: #ff9800; font-size: 13px;">
-                <i class="fa-solid fa-circle-info"></i> Jeśli dotyczy: pamiętaj, aby w nazwie konta uwzględnić typ - <i>IKE</i>, <i>IKZE</i>, <i>OKI</i> lub <i>OIPE</i>.
-            </div>
-            <div class="form-group" style="margin-top: 10px;">
-                <div style="display: flex; justify-content: space-between; align-items: center;">
-                    <label>Konta w Biurach Maklerskich</label>
-                    <button id="btn-open-add-broker" class="btn primary"><i class="fa-solid fa-plus"></i></button>
-                </div>
-                <div id="setting-brokers-list" style="background-color: var(--input-bg); padding: 10px; border-radius: 6px; border: 1px solid var(--btn-border)"></div>
-            </div>
-            <small style="color: rgba(120, 120, 120, 0.8); margin-top: 50px">Dane zawarte w niniejszej aplikacji nie stanowią porady podatkowej, prawnej, inwestycyjnej, ani finansowej. Jesteś odpowiedzialny za swoje inwestycje oraz za dane wprowadzone do PIT. <br><br>v1.0.0. 2026. Autor aplikacji: Paweł Lisik.</small>
-        </div>
-    </div>
+
 
     <div id="modal-strategy" class="modal hidden" style="z-index: 3000;">
         <div class="modal-box" style="width: 700px; height: 600px; position: relative;">
@@ -779,31 +713,6 @@
         </div>
     </div>
 
-    <div id="modal-add-broker" class="modal hidden" style="z-index: 3500;">
-        <div class="modal-box" style="width: 400px;">
-            <h2>Dodaj Konto / Brokera</h2>
-            <div class="form-group">
-                <label>Nazwa (np. XTB, mBank, Portfel Krypto)</label>
-                <input type="text" id="setting-new-broker-name">
-            </div>
-            <div class="form-group">
-                <label>Główny typ aktywów</label>
-                <select id="setting-new-broker-type">
-                    <option value="Akcje">Akcje</option>
-                    <option value="Obligacje skarbowe krajowe">Obligacje skarbowe krajowe</option>
-                    <option value="Obligacje korporacyjne i zagraniczne">Obligacje korporacyjne i zagraniczne</option>
-                    <option value="Konta oszczędnościowe">Konta oszczędnościowe</option>
-                    <option value="Kryptowaluty">Kryptowaluty</option>
-                    <option value="Metale szlachetne">Metale szlachetne</option>
-                    <option value="Inne">Inne</option>
-                </select>
-            </div>
-            <div class="modal-actions">
-                <button id="btn-cancel-add-broker" class="btn secondary">Anuluj</button>
-                <button id="btn-confirm-add-broker" class="btn accent">Dodaj do listy</button>
-            </div>
-        </div>
-    </div>
 
     <div id="modal-transfer" class="modal hidden" style="z-index: 3200;">
         <div class="modal-box">

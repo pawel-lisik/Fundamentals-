@@ -393,6 +393,12 @@ window.addEventListener('message', async (e) => {
     const msg = e.data;
     if (!msg || typeof msg !== 'object') return;
 
+
+    if (msg.type === 'PF_OPEN_SETTINGS') {
+    navigateToBbgAction(BBG_ACTIONS.PDF, null);
+    return;
+    }
+
     if (msg.type === 'TA_TOGGLE_SIDEBAR') {
         document.body.classList.toggle('sidebar-hidden');
         syncSidebarStateToTa();
@@ -1093,7 +1099,7 @@ const TAB_LAYOUT: Record<MainTab, {
     cris: { show: ['cris-container'], standalone: true },
     ecsu: { show: ['ecsu-container'], standalone: true },
     fxca: { show: ['fxca-container'], standalone: true },
-    pdf: { show: ['pdf-containder'], standalone: true },
+    pdf: { show: ['pdf-container'], standalone: true },
     portfolio: { standalone: true },
 
 
@@ -1113,7 +1119,55 @@ function postToPortfolio(payload: any) {
     frame?.contentWindow?.postMessage(payload, '*');
 }
 
+type AppThemeMode = 'system' | 'dark' | 'light';
+
+function getSavedAppTheme(): AppThemeMode {
+    const val = localStorage.getItem('appTheme');
+    return val === 'dark' || val === 'light' || val === 'system' ? val : 'system';
+}
+
+function resolveEffectiveTheme(mode: AppThemeMode): 'dark' | 'light' {
+    if (mode === 'dark' || mode === 'light') return mode;
+    return window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+}
+
+function broadcastThemeToIframes(mode: AppThemeMode) {
+    const resolved = resolveEffectiveTheme(mode);
+    const payload = { type: 'APP_THEME_CHANGE', theme: mode, resolved };
+    postToTa(payload);
+    postToPortfolio(payload);
+}
+
+function applyGlobalTheme(mode: AppThemeMode, persist = true) {
+    if (persist) localStorage.setItem('appTheme', mode);
+    const resolved = resolveEffectiveTheme(mode);
+    document.documentElement.dataset.theme = resolved;
+    broadcastThemeToIframes(mode);
+}
+
+function notifyPortfolioSettingsUpdated() {
+    postToPortfolio({ type: 'APP_SETTINGS_UPDATED' });
+}
+
+// Inicjalizacja motywu przy starcie aplikacji i nasłuch zmian motywu systemu
+applyGlobalTheme(getSavedAppTheme(), false);
+
+window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => {
+    if (getSavedAppTheme() === 'system') {
+        applyGlobalTheme('system', false);
+    }
+});
+
+// Wysłanie aktualnego motywu do ta-frame od razu po jego załadowaniu
+document.addEventListener('DOMContentLoaded', () => {
+    const taFrame = document.getElementById('ta-frame') as HTMLIFrameElement | null;
+    taFrame?.addEventListener('load', () => {
+        broadcastThemeToIframes(getSavedAppTheme());
+    });
+});
+
 function syncMainTabLayout(tab: MainTab) {
+    updateActiveFunctionHeader();
     const isTa = tab === 'ta';
     const isPortfolio = tab === 'portfolio';
 
@@ -1129,11 +1183,16 @@ function syncMainTabLayout(tab: MainTab) {
     postToTa({ type: 'TA_HIDDEN' });
 
     if (isPortfolio) {
+
+        
         const pfFrame = document.getElementById('portfolio-frame') as HTMLIFrameElement | null;
+
+        
         if (pfFrame && !pfFrame.getAttribute('src')) {
             const targetSrc = pfFrame.dataset.src || 'portfolio.html';
             pfFrame.setAttribute('src', targetSrc);
             pfFrame.addEventListener('load', () => {
+                broadcastThemeToIframes(getSavedAppTheme());
                 postToPortfolio({ type: 'PF_VISIBLE', subView: pendingPortfolioView });
                 pendingPortfolioView = null;
             }, { once: true });
@@ -1213,6 +1272,7 @@ document.addEventListener('DOMContentLoaded', () => {
         dupontBtn.addEventListener('click', () => {
             isDupontViewActive = !isDupontViewActive;
             document.body.classList.add('sidebar-hidden');
+            updateActiveFunctionHeader();
             if (isDupontViewActive) {
                 dupontBtn.style.color = 'var(--text-primary)';
                 dupontBtn.innerHTML = '<i class="fa-solid fa-list"></i>'; // Zmiana na ikonę listy (aby wrócić)
@@ -1267,6 +1327,7 @@ document.addEventListener('DOMContentLoaded', () => {
             const target = e.currentTarget as HTMLButtonElement;
             target.classList.add('active');
             currentTab = target.dataset.tab as 'income' | 'balance' | 'cashflow';
+            updateActiveFunctionHeader();
             if (rawSecData) renderData();
         });
     });
@@ -9005,7 +9066,7 @@ function renderSupplyChainTab() {
 
     const addModalHtml = splcShowAddModal ? `
         <div id="splc-add-modal-bg" style="position: fixed; inset: 0; background: rgba(0,0,0,0.55); z-index: 9999; display: flex; align-items: center; justify-content: center;">
-            <div style="background: var(--bg-primary, #131722); border: 1px solid var(--border-color); border-radius: 10px; padding: 18px; width: 420px; max-width: 92vw; display: flex; flex-direction: column; gap: 12px;">
+            <div style="background: var(--bg-color, #131722); border: 1px solid var(--border-color); border-radius: 10px; padding: 18px; width: 420px; max-width: 92vw; display: flex; flex-direction: column; gap: 12px;">
                 <div style="display: flex; justify-content: space-between; align-items: center;">
                     <h3 style="margin: 0; font-size: 15px;">Dodaj relację do ${escapeSplcHtml(tk)} (localStorage)</h3>
                     <button id="splc-close-add" style="background: none; border: none; color: var(--text-secondary); cursor: pointer; font-size: 16px;">✕</button>
@@ -9046,7 +9107,7 @@ function renderSupplyChainTab() {
 
     const settingsModalHtml = splcShowSettingsModal ? `
         <div id="splc-cfg-modal-bg" style="position: fixed; inset: 0; background: rgba(0,0,0,0.55); z-index: 9999; display: flex; align-items: center; justify-content: center;">
-            <div style="background: var(--bg-primary, #131722); border: 1px solid var(--border-color); border-radius: 10px; padding: 18px; width: 470px; max-width: 92vw; display: flex; flex-direction: column; gap: 12px;">
+            <div style="background: var(--bg-color, #131722); border: 1px solid var(--border-color); border-radius: 10px; padding: 18px; width: 470px; max-width: 92vw; display: flex; flex-direction: column; gap: 12px;">
                 <div style="display: flex; justify-content: space-between; align-items: center;">
                     <h3 style="margin: 0; font-size: 15px;">Źródło danych Supply Chain</h3>
                     <button id="splc-close-cfg" style="background: none; border: none; color: var(--text-secondary); cursor: pointer; font-size: 16px;">✕</button>
@@ -9551,7 +9612,7 @@ function renderTranscriptTab() {
                         ${escapeTrHtml(splcLlamaStatus.message || 'Przygotowywanie porcji tekstu (Map-Reduce)...')}
                     </div>
                     ${splcLlamaStatus.downloading ? `
-                    <div style="width: 100%; height: 7px; background: var(--bg-primary); border-radius: 4px; overflow: hidden; border: 1px solid var(--border-color);">
+                    <div style="width: 100%; height: 7px; background: var(--bg-color); border-radius: 4px; overflow: hidden; border: 1px solid var(--border-color);">
                         <div id="splc-llama-prog-bar" style="width: ${splcLlamaStatus.progressPct}%; height: 100%; background: #3CD859;"></div>
                     </div>` : ''}
                 </div>`;
@@ -9740,7 +9801,7 @@ function renderTranscriptTab() {
                         width: 100%;
                         border-collapse: collapse;
                         font-size: 12px;
-                        background: var(--bg-primary, transparent);
+                        background: var(--bg-color, transparent);
                     }
                     .sec-release-body th, .sec-release-body td {
                         padding: 6px 10px;
@@ -9849,7 +9910,7 @@ function renderTranscriptTab() {
     // --- MODAL WKLEJANIA WŁASNEGO TEKSTU ---
     const pasteModalHtml = transcriptShowPasteModal ? `
         <div id="tr-paste-modal-bg" style="position: fixed; inset: 0; background: rgba(0,0,0,0.6); z-index: 9999; display: flex; align-items: center; justify-content: center;">
-            <div style="background: var(--bg-primary, #131722); border: 1px solid var(--border-color); border-radius: 10px; padding: 18px; width: 580px; max-width: 94vw; display: flex; flex-direction: column; gap: 12px;">
+            <div style="background: var(--bg-color, #131722); border: 1px solid var(--border-color); border-radius: 10px; padding: 18px; width: 580px; max-width: 94vw; display: flex; flex-direction: column; gap: 12px;">
                 <div style="display: flex; justify-content: space-between; align-items: center;">
                     <h3 style="margin: 0; font-size: 15px;">Wklej transkrypt lub raport wynikowy dla ${escapeTrHtml(tk)}</h3>
                     <button id="tr-close-paste" style="background: none; border: none; color: var(--text-secondary); cursor: pointer; font-size: 16px;">✕</button>
@@ -10645,9 +10706,7 @@ function getTerminalNewsCSS(): string {
     return `
     <style>
         .bbg-news-wrap {
-            background: var(--bg-secondary, #0b0e14);
-            border: 1px solid var(--border-color, #2a2e39);
-            border-radius: 6px;
+            background: var(--bg-color);
             overflow: hidden;
             font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
         }
@@ -10671,7 +10730,7 @@ function getTerminalNewsCSS(): string {
             outline: none;
         }
         .bbg-narrow-input::placeholder {
-            color: #FFB300;
+            color: var(--orange);
             opacity: 0.85;
         }
         .bbg-sec-header {
@@ -10710,7 +10769,7 @@ function getTerminalNewsCSS(): string {
             padding-right: 4px !important;
         }
         .bbg-col-title {
-            color: #FFB300;
+            color: var(--orange);
             font-weight: 500;
             line-height: 1.3;
         }
@@ -10720,7 +10779,7 @@ function getTerminalNewsCSS(): string {
         .bbg-col-src {
             width: 72px;
             text-align: right;
-            color: #FF8A65;
+            color: var(--orange);
             font-weight: 700;
             font-size: 11px;
             white-space: nowrap;
@@ -11013,9 +11072,6 @@ function renderTopNewsTab() {
         ${getTerminalNewsCSS()}
         <div style="display: flex; flex-direction: column; gap: 12px;">
             <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px;">
-                <h2 style="margin: 0; font-size: 17px; color: var(--text-primary);">
-                    TOP · Global Market News
-                </h2>
                 <div style="display: flex; gap: 6px;">
                     <button id="top-pause-btn" class="toggle-btn ${topNewsPaused ? 'active' : ''}" style="font-size: 11.5px; padding: 5px 10px;">
                         <i class="fa-solid ${topNewsPaused ? 'fa-play' : 'fa-pause'}" style="margin-right: 5px;"></i>${topNewsPaused ? 'Resume' : 'Pause'}
@@ -11118,7 +11174,7 @@ async function openNewsPreviewModal(item: any) {
         'position: fixed; inset: 0; background: rgba(0, 0, 0, 0.68); z-index: 10000; display: flex; align-items: center; justify-content: center; padding: 24px;';
 
     modalBg.innerHTML = `
-        <div id="news-reader-card" style="background: var(--bg-primary, #131722); border: 1px solid var(--border-color, #2a2e39); border-radius: 10px; width: 780px; max-width: 94vw; max-height: 86vh; display: flex; flex-direction: column; overflow: hidden; box-shadow: 0 18px 48px rgba(0,0,0,0.55);">
+        <div id="news-reader-card" style="background: var(--bg-color, #131722); border: 1px solid var(--border-color, #2a2e39); border-radius: 10px; width: 780px; max-width: 94vw; max-height: 86vh; display: flex; flex-direction: column; overflow: hidden; box-shadow: 0 18px 48px rgba(0,0,0,0.55);">
             <!-- Górny pasek narzędzi -->
             <div style="display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 12px 16px; border-bottom: 1px solid var(--border-color, #2a2e39); background: var(--bg-secondary, rgba(150,150,150,0.06));">
                 <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap; min-width: 0;">
@@ -12476,6 +12532,7 @@ function syncDupontButtonVisual(active: boolean) {
         }
         if (toggleWatchlistBtn) toggleWatchlistBtn.style.display = 'block';
     }
+    updateActiveFunctionHeader();
 }
 
 
@@ -13104,6 +13161,11 @@ document.addEventListener('DOMContentLoaded', () => {
         e.stopPropagation();
         if (modal?.style.display === 'flex') closeBbgMenu();
         else openBbgMenu();
+    });
+
+    updateActiveFunctionHeader();
+    document.getElementById('active-function-badge')?.addEventListener('click', () => {
+        openBbgMenu();
     });
 
     closeBtn?.addEventListener('click', closeBbgMenu);
@@ -15327,6 +15389,7 @@ function renderWeiIcsView(container: HTMLElement) {
 
 
 function renderWeiTab() {
+    updateActiveFunctionHeader();
     const container = document.getElementById('wei-container');
     if (!container) return;
 
@@ -16708,8 +16771,243 @@ function loadAndRenderFxcaTab() {
     return
 }
 
-function loadAndRenderPdfTab() {
-    console.log('japko')
-    return
+const PDF_BROKER_TYPES = [
+    'Akcje',
+    'Obligacje skarbowe krajowe',
+    'Obligacje korporacyjne i zagraniczne',
+    'Konta oszczędnościowe',
+    'Kryptowaluty',
+    'Metale szlachetne',
+    'Inne'
+];
+
+function getPortfolioBrokersFromStorage(): { name: string; type: string }[] {
+    try {
+        const raw = JSON.parse(localStorage.getItem('userBrokers') || '[]');
+        if (Array.isArray(raw) && raw.length > 0) {
+            return typeof raw[0] === 'string'
+                ? raw.map((b: string) => ({ name: b, type: 'Inne' }))
+                : raw;
+        }
+    } catch {}
+    const defaults = [
+        { name: 'Akcje XTB', type: 'Akcje' },
+        { name: 'Konto Oszczędnościowe', type: 'Konta oszczędnościowe' }
+    ];
+    localStorage.setItem('userBrokers', JSON.stringify(defaults));
+    return defaults;
 }
 
+function loadAndRenderPdfTab() {
+    const container = document.getElementById('pdf-container');
+    if (!container) return;
+
+    const currentTheme = getSavedAppTheme();
+    const sp500Enabled = localStorage.getItem('sp500Enabled') !== 'false';
+    const fmpEnabled = localStorage.getItem('fmpEnabled') === 'true';
+    const fmpApiKey = localStorage.getItem('fmpApiKey') || '';
+    const portfolioThreshold = localStorage.getItem('userPortfolioThreshold') || '20';
+    const brokers = getPortfolioBrokersFromStorage();
+
+    const brokersHtml = brokers.length === 0
+        ? `<div style="padding: 12px; text-align: center; font-size: 12px; color: var(--text-secondary);">Brak dodanych kont.</div>`
+        : brokers.map((b, idx) => `
+            <div class="pdf-broker-item">
+                <span><strong>${escapeWeiHtml(b.name)}</strong> <small style="color: var(--text-secondary);">(${escapeWeiHtml(b.type)})</small></span>
+                <button class="pdf-del-broker" data-idx="${idx}" title="Usuń konto"
+                    style="background: var(--red); color: #fff; border: none; border-radius: 6px; padding: 5px 10px; cursor: pointer; font-size: 12px;">
+                    <i class="fa-solid fa-trash"></i>
+                </button>
+            </div>
+        `).join('');
+
+    container.innerHTML = `
+        <div class="pdf-wrap">
+            <div>
+                <h2 style="margin: 0; font-size: 20px; color: var(--text-primary);">Settings &amp; Defaults (PDF)</h2>
+                <div style="font-size: 12.5px; color: var(--text-secondary); margin-top: 3px;">
+                    Globalne ustawienia motywu dla całej aplikacji (w tym wykresów TA i Portfolio) oraz konfiguracja modułu Portfolio
+                </div>
+            </div>
+
+            <!-- 1. WYGLĄD GLOBALNY -->
+            <div class="pdf-card">
+                <h3>Wygląd aplikacji</h3>
+                <div class="pdf-row">
+                    <div class="pdf-row-label">
+                        <strong>Motyw aplikacji</strong>
+                        <small>Zmienia motyw w głównym oknie oraz w modułach Technical Analysis i Portfolio.</small>
+                    </div>
+                    <select id="pdf-setting-theme" class="pdf-select">
+                        <option value="system" ${currentTheme === 'system' ? 'selected' : ''}>Systemowy (Domyślny)</option>
+                        <option value="dark" ${currentTheme === 'dark' ? 'selected' : ''}>Ciemny</option>
+                        <option value="light" ${currentTheme === 'light' ? 'selected' : ''}>Jasny</option>
+                    </select>
+                </div>
+            </div>
+
+            <!-- 2. PORTFOLIO: WYKRESY I WATCHLISTA -->
+            <div class="pdf-card">
+                <h3>Portfolio – Wykresy i Lista Obserwowanych</h3>
+
+                <div class="pdf-row">
+                    <div class="pdf-row-label">
+                        <strong>Stopa zwrotu S&amp;P 500</strong>
+                        <small>Wyświetla porównanie do S&amp;P 500 na wykresie rocznej stopy zwrotu TWR.</small>
+                    </div>
+                    <label class="pdf-switch">
+                        <input type="checkbox" id="pdf-sp500-toggle" ${sp500Enabled ? 'checked' : ''}>
+                        <span class="pdf-slider"></span>
+                    </label>
+                </div>
+
+                <div class="pdf-row">
+                    <div class="pdf-row-label">
+                        <strong>Zaawansowane wyceny (FMP API)</strong>
+                        <small>Pobiera wycenę DCF i Target Price w Liście Obserwowanych Portfolio.</small>
+                    </div>
+                    <label class="pdf-switch">
+                        <input type="checkbox" id="pdf-fmp-toggle" ${fmpEnabled ? 'checked' : ''}>
+                        <span class="pdf-slider"></span>
+                    </label>
+                </div>
+
+                <div id="pdf-fmp-key-wrap" class="pdf-row" style="display: ${fmpEnabled ? 'flex' : 'none'};">
+                    <div class="pdf-row-label">
+                        <strong>Klucz API FMP</strong>
+                        <small>Darmowy klucz z financialmodelingprep.com</small>
+                    </div>
+                    <input type="password" id="pdf-fmp-key" class="pdf-input" style="min-width: 280px;"
+                        value="${escapeWeiHtml(fmpApiKey)}" placeholder="Wklej klucz API FMP">
+                </div>
+            </div>
+
+            <!-- 3. PORTFOLIO: STYL INWESTOWANIA I KONTA -->
+            <div class="pdf-card">
+                <h3>Portfolio – Profil ryzyka i Konta Maklerskie</h3>
+
+                <div class="pdf-row">
+                    <div class="pdf-row-label">
+                        <strong>Styl inwestowania</strong>
+                        <small>Próg udziału akcji, po którego przekroczeniu wyświetla się ostrzeżenie w Portfolio.</small>
+                    </div>
+                    <select id="pdf-portfolio-type" class="pdf-select">
+                        <option value="20" ${portfolioThreshold === '20' ? 'selected' : ''}>Konserwatywny: 80/20 (max 20% akcji)</option>
+                        <option value="40" ${portfolioThreshold === '40' ? 'selected' : ''}>Umiarkowany: 60/40 (max 40% akcji)</option>
+                        <option value="50" ${portfolioThreshold === '50' ? 'selected' : ''}>Zrównoważony: 50/50 (max 50% akcji)</option>
+                        <option value="70" ${portfolioThreshold === '70' ? 'selected' : ''}>Agresywny: 30/70 (max 70% akcji)</option>
+                        <option value="90" ${portfolioThreshold === '90' ? 'selected' : ''}>Spekulacyjny: 10/90 (max 90% akcji)</option>
+                    </select>
+                </div>
+
+                <div style="padding: 10px 12px; background: rgba(255, 152, 0, 0.1); border: 1px solid #ff9800; border-radius: 6px; color: #ff9800; font-size: 12.5px;">
+                    <i class="fa-solid fa-circle-info"></i> Jeśli dotyczy: pamiętaj, aby w nazwie konta uwzględnić typ – <i>IKE</i>, <i>IKZE</i>, <i>OKI</i> lub <i>OIPE</i>.
+                </div>
+
+                <!-- Dodawanie nowego brokera -->
+                <div style="display: flex; gap: 8px; flex-wrap: wrap;">
+                    <input type="text" id="pdf-new-broker-name" class="pdf-input" style="flex: 1; min-width: 190px;"
+                        placeholder="Nazwa konta (np. XTB, mBank IKE)">
+                    <select id="pdf-new-broker-type" class="pdf-select">
+                        ${PDF_BROKER_TYPES.map(t => `<option value="${t}">${t}</option>`).join('')}
+                    </select>
+                    <button id="pdf-add-broker-btn" class="toggle-btn active" style="padding: 7px 14px; font-weight: 600;">
+                        <i class="fa-solid fa-plus" style="margin-right: 5px;"></i>Dodaj konto
+                    </button>
+                </div>
+
+                <!-- Lista zapisanych kont -->
+                <div style="border: 1px solid var(--border-color); border-radius: 6px; background: var(--bg-color);">
+                    ${brokersHtml}
+                </div>
+            </div>
+
+            <small style="color: var(--text-secondary); line-height: 1.5;">
+                Dane zawarte w niniejszej aplikacji nie stanowią porady podatkowej, prawnej, inwestycyjnej, ani finansowej.
+                Jesteś odpowiedzialny za swoje inwestycje oraz za dane wprowadzone do PIT.<br>
+                v1.0.0. 2026. Autor aplikacji: Paweł Lisik.
+            </small>
+        </div>
+    `;
+
+    // --- LISTENERY ---
+    document.getElementById('pdf-setting-theme')?.addEventListener('change', (e) => {
+        const nextTheme = (e.currentTarget as HTMLSelectElement).value as AppThemeMode;
+        applyGlobalTheme(nextTheme, true);
+    });
+
+    document.getElementById('pdf-sp500-toggle')?.addEventListener('change', (e) => {
+        const checked = (e.currentTarget as HTMLInputElement).checked;
+        localStorage.setItem('sp500Enabled', String(checked));
+        notifyPortfolioSettingsUpdated();
+    });
+
+    document.getElementById('pdf-fmp-toggle')?.addEventListener('change', (e) => {
+        const checked = (e.currentTarget as HTMLInputElement).checked;
+        localStorage.setItem('fmpEnabled', String(checked));
+        const keyWrap = document.getElementById('pdf-fmp-key-wrap');
+        if (keyWrap) keyWrap.style.display = checked ? 'flex' : 'none';
+        notifyPortfolioSettingsUpdated();
+    });
+
+    const fmpKeyInput = document.getElementById('pdf-fmp-key') as HTMLInputElement | null;
+    fmpKeyInput?.addEventListener('change', () => {
+        localStorage.setItem('fmpApiKey', fmpKeyInput.value.trim());
+        notifyPortfolioSettingsUpdated();
+    });
+
+    document.getElementById('pdf-portfolio-type')?.addEventListener('change', (e) => {
+        const val = (e.currentTarget as HTMLSelectElement).value;
+        localStorage.setItem('userPortfolioThreshold', val);
+        notifyPortfolioSettingsUpdated();
+    });
+
+    document.getElementById('pdf-add-broker-btn')?.addEventListener('click', () => {
+        const nameInp = document.getElementById('pdf-new-broker-name') as HTMLInputElement | null;
+        const typeSel = document.getElementById('pdf-new-broker-type') as HTMLSelectElement | null;
+        const name = nameInp?.value.trim() || '';
+        const type = typeSel?.value || 'Inne';
+        if (!name) return;
+
+        const list = getPortfolioBrokersFromStorage();
+        if (list.some(b => b.name.toLowerCase() === name.toLowerCase())) {
+            alert('Konto o takiej nazwie już istnieje.');
+            return;
+        }
+        list.push({ name, type });
+        localStorage.setItem('userBrokers', JSON.stringify(list));
+        notifyPortfolioSettingsUpdated();
+        loadAndRenderPdfTab();
+    });
+
+    container.querySelectorAll('.pdf-del-broker').forEach(btn => {
+        btn.addEventListener('click', (e) => {
+            const idx = Number((e.currentTarget as HTMLElement).dataset.idx);
+            if (!confirm('Czy na pewno chcesz trwale usunąć tego brokera/konto?')) return;
+            const list = getPortfolioBrokersFromStorage();
+            list.splice(idx, 1);
+            localStorage.setItem('userBrokers', JSON.stringify(list));
+            notifyPortfolioSettingsUpdated();
+            loadAndRenderPdfTab();
+        });
+    });
+}
+
+function updateActiveFunctionHeader() {
+    const codeEl = document.getElementById('active-fn-code');
+    const labelEl = document.getElementById('active-fn-label');
+    const badgeEl = document.getElementById('active-function-badge');
+
+    const code = getCurrentActiveActionCode();
+    const action = code ? BBG_ACTIONS[code] : null;
+
+    if (action) {
+        if (codeEl) codeEl.textContent = action.code;
+        if (labelEl) labelEl.textContent = action.label;
+        if (badgeEl) badgeEl.style.display = 'inline-flex';
+        document.title = `${action.code} · ${action.label}`;
+    } else {
+        if (badgeEl) badgeEl.style.display = 'none';
+        document.title = 'Fundamentals';
+    }
+}

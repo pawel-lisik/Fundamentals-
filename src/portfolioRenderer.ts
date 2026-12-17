@@ -90,6 +90,16 @@
                 if (ch && typeof ch.resize === 'function') ch.resize();
             });
         }
+        if (msg.type === 'APP_THEME_CHANGE') {
+            localStorage.setItem('appTheme', msg.theme);
+            applyTheme(msg.theme);
+            return;
+        }
+
+        if (msg.type === 'APP_SETTINGS_UPDATED') {
+            reloadPortfolioSettings();
+            return;
+        }
     });
 
 // --- 1. ZMIENNE GLOBALNE I NAWIGACJA ---
@@ -387,8 +397,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
         if (sp500Toggle) sp500Toggle.checked = localStorage.getItem('sp500Enabled') !== 'false';
         
-        renderSettingsBrokers();
-        modalSettings?.classList.remove('hidden');
+
     });
 
     // Zamykanie głównych ustawień
@@ -3424,7 +3433,21 @@ document.getElementById('watchlist-tbody')?.addEventListener('click', async (e) 
 // START
 loadData();
 
-
+function reloadPortfolioSettings() {
+    userBrokers = JSON.parse(localStorage.getItem('userBrokers') || '[]');
+    if (userBrokers.length === 0) {
+        userBrokers = [
+            { name: 'Akcje XTB', type: 'Akcje' },
+            { name: 'Konto Oszczędnościowe', type: 'Konta oszczędnościowe' }
+        ];
+    }
+    userPortfolioThreshold = parseInt(localStorage.getItem('userPortfolioThreshold') || '20');
+    updateBrokerDropdowns();
+    loadData();
+    if (document.getElementById('watchlist')?.classList.contains('active')) {
+        (window as any).loadWatchlistData?.();
+    }
+}
 
 // ==========================================
 // --- 10. KALKULATOR WIELU PRZELEWÓW CSV ---
