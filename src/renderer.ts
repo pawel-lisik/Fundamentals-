@@ -1113,6 +1113,7 @@ function setDisplay(id: string, display: string) {
 }
 
 let pendingPortfolioView: string | null = null;
+let currentPortfolioView: string = 'dashboard';
 
 function postToPortfolio(payload: any) {
     const frame = document.getElementById('portfolio-frame') as HTMLIFrameElement | null;
@@ -11971,7 +11972,7 @@ interface BbgActionDef {
     tab: MainTab;
     subTab?: 'income' | 'balance' | 'cashflow';
     weiView?: 'wei' | 'imap' | 'memb' | 'mov' | 'ics';
-    portfolioView?: 'dashboard' | 'history' | 'taxes' | 'portfolio-bonds' | 'portfolio-stocks' | 'journal';
+    portfolioView?: 'dashboard' | 'history' | 'taxes' | 'portfolio-bonds' | 'portfolio-stocks' | 'journal' | 'calculator';
     dupont?: boolean;
     scope: 'company' | 'market';
 }
@@ -12064,7 +12065,7 @@ const BBG_ACTIONS: Record<string, BbgActionDef> = {
     CRIS: { code: 'CRIS', aliases: ['CRISIS', 'SOVEREIGN'],   label: 'Crisis Monitor',             tab: 'cris', scope: 'market' },
     ECSU: { code: 'ECSU', aliases: ['SURPRISE', 'SURPRISES'], label: 'Economic Surprise Monitor',  tab: 'ecsu', scope: 'market' },
   
-    FXCA: { code: 'FXCA', aliases: ['FOREX', 'CALCULATOR', 'EXCHANGE', 'CONVERSION', 'CURRENCY'], label: 'Currency Conversion Calculator',  tab: 'fxca', scope: 'market' },
+    FXCA: { code: 'FXCA', aliases: ['FOREX', 'CALCULATOR', 'EXCHANGE', 'CONVERSION', 'CURRENCY'], label: 'Currency Conversion Calculator', tab: 'portfolio',  portfolioView: 'calculator', scope: 'market' },
 
     PDF: { code: 'PDF', aliases: ['PERSONAL', 'DEFAULTS', 'SETTINGS', 'PREFERENCES'], label: 'Settings & Defaults',  tab: 'pdf', scope: 'market' },
 
@@ -12665,6 +12666,7 @@ function navigateToBbgAction(action: BbgActionDef | null, explicitTicker: string
 
     if (targetTab === 'portfolio' && action?.portfolioView) {
         pendingPortfolioView = action.portfolioView;
+        currentPortfolioView = action.portfolioView;
     }
 
 
@@ -13062,6 +13064,12 @@ function getCurrentActiveActionCode(): string | null {
         if (currentTab === 'balance') return 'BS';
         if (currentTab === 'cashflow') return 'CF';
         return 'IS';
+    }
+    if (currentMainTab === 'portfolio') {
+    const pfAct = BBG_ALL_ACTIONS.find(
+        a => a.tab === 'portfolio' && a.portfolioView === currentPortfolioView
+    );
+        return pfAct ? pfAct.code : 'PORT';
     }
     const found = BBG_ALL_ACTIONS.find(a => a.tab === currentMainTab);
     return found ? found.code : null;
@@ -17011,3 +17019,4 @@ function updateActiveFunctionHeader() {
         document.title = 'Fundamentals';
     }
 }
+

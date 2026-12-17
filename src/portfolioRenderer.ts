@@ -82,10 +82,16 @@
 
         if (msg.type === 'PF_VISIBLE') {
             if (msg.subView) {
-                const targetBtn = document.querySelector<HTMLElement>(`.bottom-bar .nav-btn[data-target="${msg.subView}"]`);
-                targetBtn?.click();
+                const targetBtn = document.querySelector<HTMLElement>(`.nav-btn[data-target="${msg.subView}"]`);
+                if (targetBtn) {
+                    targetBtn.click();
+                } else {
+                    // fallback, gdyby podwidok nie miał przycisku .nav-btn
+                    navBtns.forEach(b => b.classList.remove('active'));
+                    tabContents.forEach(c => c.classList.remove('active'));
+                    document.getElementById(msg.subView)?.classList.add('active');
+                }
             }
-            // Odświeżenie wymiarów wykresów Chart.js po odkryciu kontenera
             [allocChart, growthChart, profitBarChart, roiChart, bondsTreemapChart, stocksTreemapChart].forEach((ch) => {
                 if (ch && typeof ch.resize === 'function') ch.resize();
             });
