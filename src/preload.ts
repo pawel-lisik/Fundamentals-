@@ -87,5 +87,17 @@ contextBridge.exposeInMainWorld('electronAPI', {
             }
             throw new Error(`Niedozwolony kanał Portfolio IPC: ${channel}`);
         },
+    getRvData: (params: any) => ipcRenderer.invoke('get-rv-data', params),
+    getEqrvData: (params: any) => ipcRenderer.invoke('get-eqrv-data', params),
+    getBetaData: (params: any) => ipcRenderer.invoke('get-beta-data', params),
+
+    searchInvestors: (query: string) => ipcRenderer.invoke('ip-search-investors', query),
+    getInvestorProfile: (params: { cik: string; quarters?: number; forceRefresh?: boolean }) =>
+        ipcRenderer.invoke('ip-get-investor-profile', params),
+
+    getOptionChain: (params: { ticker: string; expirationIso?: string; forceRefresh?: boolean }) =>
+    ipcRenderer.invoke('omon-get-chain', params),
+
+
 });
 

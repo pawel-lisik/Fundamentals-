@@ -357,7 +357,7 @@ const METRICS_MAP: Record<string, MetricDef[]> = {
 };
 
 // Zmienne stanu (State)
-let currentMainTab: 'overview' | 'statements' | 'indicators' | 'dividends' | 'macro' | 'earnings' | 'ta' | 'calendar' | 'screener' | 'anr' | 'ownership' | 'filings' | 'supplychain' | 'transcript' | 'esg' | 'news' | 'topnews' | 'corpactions' | 'tickeractions' | 'finder' | 'companyCalendar' | 'watchlists' | 'kpic' | 'neco' | 'wei' | 'rskc' | 'ecfc' | 'wirp' | 'ifmo' | 'cris' | 'ecsu' | 'fxca' | 'pdf' | 'portfolio' = 'overview';
+let currentMainTab: 'overview' | 'statements' | 'indicators' | 'dividends' | 'macro' | 'earnings' | 'ta' | 'calendar' | 'screener' | 'anr' | 'ownership' | 'filings' | 'supplychain' | 'transcript' | 'esg' | 'news' | 'topnews' | 'corpactions' | 'tickeractions' | 'finder' | 'companyCalendar' | 'watchlists' | 'kpic' | 'neco' | 'wei' | 'rskc' | 'ecfc' | 'wirp' | 'ifmo' | 'cris' | 'ecsu' | 'fxca' | 'pdf' | 'portfolio'| 'rv'| 'eqrv' | 'beta' | 'ip' | 'omon' | 'gf' = 'overview';
 let currentTab: 'income' | 'balance' | 'cashflow' = 'income'; // Podzakładka aktywna tylko w statements
 let currentPeriod: 'annual' | 'quarterly' = 'annual';
 
@@ -866,14 +866,14 @@ let fallbackEpsData: Record<string, any> | null = null;
 let currentFinvizData: any = null;
 
 
-let indChartValuation: any = null;
+
 let indChartProfit: any = null;
 let indChartAssetUtil: any = null;
 let indChartLeverage: any = null;
 let indChartLiquid: any = null;
 let indChartGrowth: any = null;
 
-let activeValuationChart = 'P/E Ratio';
+
 let activeProfitChart = 'Return on Equity';
 let activeAssetUtilChart = 'Asset Turnover';
 let activeLeverageChart = 'Debt to Equity';
@@ -881,7 +881,7 @@ let activeLiquidChart = 'Current';
 let activeGrowthChart = 'Revenue Growth';
 
 (window as any).switchIndChart = function(section: string, chartName: string) {
-    if (section === 'valuation') activeValuationChart = chartName;
+    
     if (section === 'profit') activeProfitChart = chartName;
     if (section === 'assetUtil') activeAssetUtilChart = chartName;
     if (section === 'leverage') activeLeverageChart = chartName;
@@ -1019,6 +1019,12 @@ type MainTab =
     | 'fxca'
     | 'pdf'
     | 'portfolio'
+    | 'rv'
+    | 'eqrv'
+    | 'beta'
+    | 'ip'
+    | 'omon'
+    | 'gf'
     ;
 
 const VIEW_CONTAINERS = [
@@ -1055,7 +1061,13 @@ const VIEW_CONTAINERS = [
     'cris-container', 
     'ecsu-container',
     'fxca-container',
-    'pdf-container'
+    'pdf-container',
+    'rv-container',
+    'eqrv-container',
+    'beta-container',
+    'ip-container',
+    'omon-container',
+    'gf-container'
 ] as const;
 
 const TAB_LAYOUT: Record<MainTab, {
@@ -1101,6 +1113,12 @@ const TAB_LAYOUT: Record<MainTab, {
     fxca: { show: ['fxca-container'], standalone: true },
     pdf: { show: ['pdf-container'], standalone: true },
     portfolio: { standalone: true },
+    rv:   { show: ['rv-container'] },
+    eqrv: { show: ['eqrv-container'] },
+    beta: { show: ['beta-container'] },
+    ip: { show: ['ip-container'], standalone: true },
+    omon: { show: ['omon-container'] },
+    gf: { show: ['gf-container'] },
 
 
 
@@ -1250,6 +1268,14 @@ function renderActiveTab() {
     if (currentMainTab === 'ecsu') { loadAndRenderEcsuTab(); return; }
     if (currentMainTab === 'fxca') { loadAndRenderFxcaTab(); return; }
     if (currentMainTab === 'pdf') { loadAndRenderPdfTab(); return; }
+
+    if (currentMainTab === 'rv') { loadAndRenderRvTab(); return; }
+    if (currentMainTab === 'eqrv') { loadAndRenderEqrvTab(); return; }
+    if (currentMainTab === 'beta') { loadAndRenderBetaTab(); return; }
+    if (currentMainTab === 'ip') { loadAndRenderIpTab(); return; }
+    if (currentMainTab === 'omon') { loadAndRenderOmonTab(); return; }
+    if (currentMainTab === 'gf') { loadAndRenderGfTab(); return; }
+
 
 
     if (rawSecData || (currentMainTab === 'overview' && currentQuoteInfo)) {
@@ -1881,6 +1907,19 @@ async function loadSecData(rawTicker: string) {
     kpicSelectedMetricId = null;
     currentRskcData = null;
     rskcLoadedTicker = null;
+
+    omonState.data = null;
+    omonState.loadedTicker = null;
+    omonState.selectedExp = null;
+    gfState.primaryTicker = null;
+
+    rvState.data = null;
+    rvState.loadedTicker = null;
+    eqrvState.data = null;
+    eqrvState.loadedTicker = null;
+    betaState.data = null;
+    betaState.loadedTicker = null;
+
 
     try {
         // SZYBKA ŚCIEŻKA: Indeksy, Commodities, Currencies (bez SEC i Finviz)
@@ -2700,8 +2739,7 @@ function renderData() {
         const chartWrapper = document.getElementById('chart-wrapper');
         if (chartWrapper) chartWrapper.style.display = 'none'; 
 
-        // 1. P/E i P/BV z processSecData
-                const valuationRows = tableData.filter(r => ['P/E Ratio', 'Normalized P/E Ratio', 'P/BV Ratio'].includes(r.label));
+
 
         
         // 2. Wszystkie pozostałe wskaźniki z wyodrębnionej funkcji calculateIndicators
@@ -2906,17 +2944,7 @@ function renderData() {
         tableContainer.style.display = 'block';
         tableContainer.innerHTML = `
             <div style="display: flex; flex-direction: column; gap: 32px; margin-top: 10px;">
-                <!-- Sekcja 0: Wycena (P/E oraz P/BV) -->
-                <h3>Valuation</h3>
-                <div style="padding: 16px;">
-                    <div style="display: flex; gap: 8px; margin-bottom: 12px; justify-content: center; flex-wrap: wrap;">
-                        ${renderChartButtons('valuation', activeValuationChart, valuationRows)}
-                    </div>
-                    <div style="height: 450px; width: 100%; position: relative; margin-bottom: 16px;">
-                        <canvas id="ind-chart-valuation"></canvas>
-                    </div>
-                    ${generateTableHTML(valuationRows, displayColumns)}
-                </div>
+
 
                 <!-- Sekcja 1: Profitability and Return Ratios -->
                 <h3>Profitability and Return Ratios</h3>
@@ -2986,172 +3014,6 @@ function renderData() {
             </div>
         `;
 
-        // --- 1. WYKRES DLA WYCENY (DZIENNY P/E i P/BV - bez zmian) ---
-        const ctxValuation = document.getElementById('ind-chart-valuation') as HTMLCanvasElement;
-        if (ctxValuation) {
-            if (indChartValuation) indChartValuation.destroy();
-
-            const dailyDataPoints: (number | null)[] = [];
-            const dateLabels: string[] = [];
-            const quarterlyDict: { time: number, value: number }[] = [];
-            const qCols = getQuarterlyColumns();
-            let chartMinTime: number | null = null;
-            
-            if (activeValuationChart === 'P/E Ratio') {
-                const qIncomeData = processSecData(METRICS_MAP.income, qCols);
-                const qDilutedRow = qIncomeData.find(r => r.label === 'Diluted') ?? qIncomeData.find(r => r.label === 'Basic');
-
-                if (qDilutedRow) {
-                    for (let i = 0; i < qCols.length; i++) {
-                        let ttmSum = 0;
-                        let valid = true;
-                        for (let j = 0; j < 4; j++) {
-                            if (i + j >= qCols.length) { valid = false; break; }
-                            const val = qDilutedRow.values[qCols[i + j]];
-                            if (val == null) { valid = false; break; }
-                            ttmSum += Number(val);
-                        }
-                        if (valid) {
-                            const col = qCols[i];
-                            let targetTime = periodEndDates[col];
-                            if (!targetTime) {
-                                const year = parseInt(col.substring(0, 4));
-                                const q = col.substring(5, 7);
-                                let month = 11, day = 31;
-                                if (q === 'Q1') { month = 2; day = 31; }
-                                else if (q === 'Q2') { month = 5; day = 30; }
-                                else if (q === 'Q3') { month = 8; day = 30; }
-                                targetTime = new Date(year, month, day).getTime();
-                            }
-                            quarterlyDict.push({ time: targetTime + (45 * 86400000), value: ttmSum });
-                        }
-                    }
-                }
-            } else if (activeValuationChart === 'Normalized P/E Ratio') {
-                const normData = getLatestNormalizedTtmEps();
-                if (normData && normData.eps > 0) {
-                    chartMinTime = normData.startTime;
-                    quarterlyDict.push({ time: normData.startTime, value: normData.eps });
-                }
-            
-            } else if (activeValuationChart === 'P/BV Ratio') {
-                const qBalanceData = processSecData(METRICS_MAP.balance, qCols);
-                const qIncomeData = processSecData(METRICS_MAP.income, qCols);
-                const equityRow = qBalanceData.find(r => r.label === 'Total Shareholders Equity');
-                const epsRow = qIncomeData.find(r => r.label === 'Diluted') ?? qIncomeData.find(r => r.label === 'Basic');
-                const netIncomeRow = qIncomeData.find(r => r.label === 'Net Income');
-
-                if (equityRow && epsRow && netIncomeRow) {
-                    for (let i = 0; i < qCols.length; i++) {
-                        const col = qCols[i];
-                        const equity = equityRow.values[col];
-                        const eps = epsRow.values[col];
-                        const netIncome = netIncomeRow.values[col];
-                        if (equity != null && eps != null && netIncome != null && eps !== 0) {
-                            const sharesOutstanding = netIncome / eps;
-                            if (sharesOutstanding !== 0) {
-                                const bvps = equity / sharesOutstanding;
-                                let targetTime = periodEndDates[col];
-                                if (!targetTime) {
-                                    const year = parseInt(col.substring(0, 4));
-                                    const q = col.substring(5, 7);
-                                    let month = 11, day = 31;
-                                    if (q === 'Q1') { month = 2; day = 31; }
-                                    else if (q === 'Q2') { month = 5; day = 30; }
-                                    else if (q === 'Q3') { month = 8; day = 30; }
-                                    targetTime = new Date(year, month, day).getTime();
-                                }
-                                quarterlyDict.push({ time: targetTime + (45 * 86400000), value: bvps });
-                            }
-                        }
-                    }
-                }
-            }
-
-            quarterlyDict.sort((a, b) => a.time - b.time);
-            let currentFundamentalValue: number | null = null;
-            let valIdx = 0;
-
-            if (rawPriceData && rawPriceData.length > 0) {
-                for (const quote of rawPriceData) {
-                    if (!quote.date) continue;
-                    const dateObj = new Date(quote.date);
-                    const quoteTime = dateObj.getTime();
-
-                    // Jeśli wybrano Normalized P/E Ratio, pokazujemy tylko ostatnie 3 miesiące
-                    if (chartMinTime !== null && quoteTime < chartMinTime) continue;
-
-                    const price = quote.close ?? quote.adjClose;
-
-                    while (valIdx < quarterlyDict.length && quarterlyDict[valIdx].time <= quoteTime) {
-                        currentFundamentalValue = quarterlyDict[valIdx].value;
-                        valIdx++;
-                    }
-
-                    dateLabels.push(dateObj.toISOString().split('T')[0]);
-
-                    if (currentFundamentalValue && currentFundamentalValue > 0 && price) {
-                        const ratio = Number(price) / currentFundamentalValue;
-                        dailyDataPoints.push(ratio > 0 && ratio < 500 ? ratio : null);
-                    } else {
-                        dailyDataPoints.push(null);
-                    }
-                }
-            }
-
-            let averageRatio = 0;
-            const validRatios = dailyDataPoints.filter(val => val !== null) as number[];
-            if (validRatios.length > 0) {
-                averageRatio = validRatios.reduce((acc, val) => acc + val, 0) / validRatios.length;
-            }
-            const averageDataPoints = dailyDataPoints.map(() => averageRatio);
-            const rowDef = valuationRows.find(r => r.label === activeValuationChart);
-            const isPercent = rowDef?.format === 'percent';
-
-            indChartValuation = new Chart(ctxValuation, {
-                type: 'line',
-                data: {
-                    labels: dateLabels,
-                    datasets: [
-                        {
-                            label: `${activeValuationChart} (Daily)`,
-                            data: dailyDataPoints,
-                            borderColor: '#2962FF',
-                            backgroundColor: 'rgba(41, 98, 255, 0.1)',
-                            borderWidth: 1.5,
-                            pointRadius: 0,
-                            fill: true,
-                            spanGaps: false,
-                        },
-                        {
-                            label: `Średnia (${isPercent ? averageRatio.toFixed(2) + '%' : averageRatio.toFixed(2)})`,
-                            data: averageDataPoints,
-                            borderColor: 'rgba(255, 82, 82, 0.8)',
-                            borderWidth: 2,
-                            borderDash: [5, 5],
-                            pointRadius: 0,
-                            fill: false,
-                        }
-                    ]
-                },
-                options: {
-                    responsive: true,
-                    maintainAspectRatio: false,
-                    interaction: { mode: 'index', intersect: false },
-                    plugins: {
-                        legend: {
-                            display: true,
-                            position: 'top',
-                            labels: { usePointStyle: true, boxWidth: 8, color: 'var(--text-primary)' }
-                        }
-                    },
-                    scales: {
-                        x: { ticks: { maxTicksLimit: 10, color: 'var(--text-secondary)' }, grid: { display: false } },
-                        y: { grid: { color: 'rgba(150, 150, 150, 0.1)' }, ticks: { color: 'var(--text-secondary)' } }
-                    }
-                }
-            });
-        }
 
         // --- WYKRESY DLA WSZYSTKICH 5 SEKCJI WSKAŹNIKÓW ---
         indChartProfit = drawIndicatorChart('ind-chart-profit', indChartProfit, activeProfitChart, calcInd.profitability, displayColumns, '#00E676');
@@ -12026,7 +11888,11 @@ const BBG_ACTIONS: Record<string, BbgActionDef> = {
     IS:     { code: 'IS',     aliases: ['INCOME'],                      label: 'Income Statement',              tab: 'statements',    subTab: 'income',   scope: 'company' },
     BS:     { code: 'BS',     aliases: ['BALANCE'],                     label: 'Balance Sheet',                 tab: 'statements',    subTab: 'balance',  scope: 'company' },
     CF:     { code: 'CF',     aliases: ['CASHFLOW'],                    label: 'Cash Flow Statement',           tab: 'statements',    subTab: 'cashflow', scope: 'company' },
-    GF:     { code: 'GF',     aliases: ['RATIO', 'RATIOS', 'IND'],      label: 'Ratios & Valuation',            tab: 'indicators',    dupont: false,      scope: 'company' },
+
+    RATIOS: { code: 'RATIOS', aliases: ['RATIO', 'IND', 'Finantials', 'Margins'], label: 'Ratios', tab: 'indicators', dupont: false, scope: 'company' },
+    GF:     { code: 'GF',     aliases: ['GRAPH', 'GRAPHFUND'], label: 'Graph Fundamentals', tab: 'gf', scope: 'company' },
+
+
     DUPONT: { code: 'DUPONT', aliases: ['ROE'],                         label: '5-Step DuPont Pyramid',         tab: 'indicators',    dupont: true,       scope: 'company' },
     DVD:    { code: 'DVD',    aliases: ['DIV', 'DIVIDENDS'],            label: 'Dividends & Payout History',    tab: 'dividends',     scope: 'company' },
 
@@ -12069,6 +11935,12 @@ const BBG_ACTIONS: Record<string, BbgActionDef> = {
 
     PDF: { code: 'PDF', aliases: ['PERSONAL', 'DEFAULTS', 'SETTINGS', 'PREFERENCES'], label: 'Settings & Defaults',  tab: 'pdf', scope: 'market' },
 
+    RV:   { code: 'RV',   aliases: ['COMPS', 'PEERS', 'RELVAL'], label: 'Relative Valuation (Peers)',      tab: 'rv',   scope: 'company' },
+    EQRV: { code: 'EQRV', aliases: ['EQVAL', 'FAIRVAL'],         label: 'Equity Relative Valuation',       tab: 'eqrv', scope: 'company' },
+    BETA: { code: 'BETA', aliases: ['REG', 'REGRESSION'],        label: 'Historical Beta Analysis',        tab: 'beta', scope: 'company' },
+
+    IP: { code: 'IP', aliases: ['INVESTORS', 'PROFILE', '13F'], label: 'Investor Profile', tab: 'ip', scope: 'market' }, 
+    OMON: { code: 'OMON', aliases: ['OPT', 'OPTIONS', 'CHAIN'], label: 'Option Monitor', tab: 'omon', scope: 'company' },
 
 
     // portfolio tracker 
@@ -12124,6 +11996,7 @@ const BBG_LEVELS: Record<BbgLevelId, BbgLevelDef> = {
             { kind: 'action', category: 'Market Surveillance', col: 1, actionCode: 'SECF' },
             { kind: 'action', category: 'Market Surveillance', col: 1, actionCode: 'EVTS' },
             { kind: 'action', category: 'Market Surveillance', col: 1, actionCode: 'CACS' },
+            { kind: 'action', category: 'Market Surveillance', col: 1, actionCode: 'IP' },
 
             { kind: 'action', category: 'Idea Generation', col: 1, actionCode: 'WL' },
             { kind: 'action', category: 'Idea Generation', col: 1, actionCode: 'EQS' },
@@ -12190,15 +12063,22 @@ const BBG_LEVELS: Record<BbgLevelId, BbgLevelDef> = {
             { kind: 'action', category: 'Financial Analysis', col: 1, actionCode: 'IS' },
             { kind: 'action', category: 'Financial Analysis', col: 1, actionCode: 'BS' },
             { kind: 'action', category: 'Financial Analysis', col: 1, actionCode: 'CF' },
-            { kind: 'action', category: 'Financial Analysis', col: 1, actionCode: 'GF' },
+            { kind: 'action', category: 'Financial Analysis', col: 1, actionCode: 'RATIOS' },
             { kind: 'action', category: 'Financial Analysis', col: 1, actionCode: 'DVD' },
             
-
+            // comps, dcf i opcje 
+            { kind: 'action', category: 'Comparative Analytics', col: 1, actionCode: 'RV' },
+            { kind: 'action', category: 'Comparative Analytics', col: 1, actionCode: 'EQRV' },
+            { kind: 'action', category: 'Comparative Analytics', col: 1, actionCode: 'BETA' },
             
-            { kind: 'action', category: 'Charting', col: 1, actionCode: 'GP' },
-            { kind: 'action', category: 'Charting', col: 1, actionCode: 'DUPONT' },
+
+
 
             // Kolumna 2
+            { kind: 'action', category: 'Charting', col: 2, actionCode: 'GP' },
+            { kind: 'action', category: 'Charting', col: 2, actionCode: 'GF' },
+            { kind: 'action', category: 'Charting', col: 2, actionCode: 'DUPONT' },
+
             { kind: 'action', category: 'Company Analysis', col: 2, actionCode: 'DS' },
             { kind: 'action', category: 'Company Analysis', col: 2, actionCode: 'ANR' },
             { kind: 'action', category: 'Company Analysis', col: 2, actionCode: 'OWN' },
@@ -12210,7 +12090,8 @@ const BBG_LEVELS: Record<BbgLevelId, BbgLevelDef> = {
             { kind: 'action', category: 'Earnings Analysis', col: 2, actionCode: 'EVT' },           
             { kind: 'action', category: 'Earnings Analysis', col: 2, actionCode: 'TRAN' },
             
-            // comps, dcf i opcje 
+
+            { kind: 'action', category: 'Derivatives', col: 2, actionCode: 'OMON' },
             
             
         ]
@@ -13058,8 +12939,9 @@ function getCurrentActiveActionCode(): string | null {
         return 'WEI';
     }
     if (currentMainTab === 'indicators') {
-        return isDupontViewActive ? 'DUPONT' : 'GF';
+        return isDupontViewActive ? 'DUPONT' : 'RATIOS';
     }
+
     if (currentMainTab === 'statements') {
         if (currentTab === 'balance') return 'BS';
         if (currentTab === 'cashflow') return 'CF';
@@ -13840,6 +13722,22 @@ function getWeiCSS(): string {
         .imap-bc-link:hover {
             text-decoration: underline;
         }
+
+
+        .wei-shell .toggle-btn {
+            background: #1e293b;
+            color: #e2e8f0;
+            border: 1px solid #334155;
+        }
+        .wei-shell .toggle-btn:hover {
+            background: #273549;
+        }
+        .wei-shell .toggle-btn.active {
+            background: #2563eb;
+            color: #ffffff;
+            border-color: #2563eb;
+        }
+
     </style>
     `;
 }
@@ -17020,3 +16918,3517 @@ function updateActiveFunctionHeader() {
     }
 }
 
+
+// ==========================================
+// --- WSPÓLNE HELPERY WIZUALNE (RV / EQRV) ---
+// ==========================================
+
+function buildRangeDotBarSvg(
+    low: number | null,
+    high: number | null,
+    current: number | null,
+    histAvgOrMedian: number | null,
+    width = 130,
+    height = 18
+): string {
+    if (low == null || high == null || high <= low) {
+        return `<span class="wei-dim">—</span>`;
+    }
+    const pad = 8;
+    const span = high - low;
+    const toX = (v: number) => {
+        const clamped = Math.max(low, Math.min(high, v));
+        return pad + ((clamped - low) / span) * (width - pad * 2);
+    };
+    const cy = height / 2;
+    const avgX = histAvgOrMedian != null ? toX(histAvgOrMedian) : null;
+    const curX = current != null ? toX(current) : null;
+
+    return `
+        <svg width="${width}" height="${height}" viewBox="0 0 ${width} ${height}" style="display: inline-block; vertical-align: middle;">
+            <line x1="${pad}" y1="${cy}" x2="${width - pad}" y2="${cy}" stroke="#64748b" stroke-width="1.4" />
+            ${avgX != null ? `<polygon points="${avgX.toFixed(1)},${cy - 4.5} ${(avgX + 4.5).toFixed(1)},${cy} ${avgX.toFixed(1)},${cy + 4.5} ${(avgX - 4.5).toFixed(1)},${cy}" fill="#f97316" />` : ''}
+            ${curX != null ? `<circle cx="${curX.toFixed(1)}" cy="${cy}" r="4.2" fill="#38bdf8" stroke="#0b0e14" stroke-width="1" />` : ''}
+        </svg>`;
+}
+
+function buildMiniSparklineSvg(vals: number[], width = 56, height = 18): string {
+    if (!Array.isArray(vals) || vals.length < 2) return '';
+    const min = Math.min(...vals);
+    const max = Math.max(...vals);
+    const span = max - min || 1;
+    const pad = 2;
+    const pts = vals
+        .map((v, i) => {
+            const x = (i / (vals.length - 1)) * width;
+            const y = pad + (height - pad * 2) * (1 - (v - min) / span);
+            return `${i === 0 ? 'M' : 'L'}${x.toFixed(1)},${y.toFixed(1)}`;
+        })
+        .join(' ');
+    return `<svg width="${width}" height="${height}" viewBox="0 0 ${width} ${height}" style="display:inline-block; vertical-align:middle;">
+        <path d="${pts}" fill="none" stroke="#cbd5e1" stroke-width="1.2" />
+    </svg>`;
+}
+
+// ==========================================
+// --- 1. MODUŁ RV (RELATIVE VALUATION) ---
+// ==========================================
+
+const rvState = {
+    loading: false,
+    loadedTicker: null as string | null,
+    data: null as any,
+    subTab: 'overview' as 'overview' | 'valuation' | 'profitability' | 'balance' | 'markets',
+    customPeersInput: '',
+    customPeers: [] as string[],
+    sortBy: 'marketCap' as string,
+    sortDir: 'desc' as 'asc' | 'desc'
+};
+
+async function loadAndRenderRvTab(forceRefresh = false) {
+    if (!currentLoadedTicker) {
+        renderRvTab();
+        return;
+    }
+    const tk = currentLoadedTicker.toUpperCase();
+    if (!forceRefresh && rvState.loadedTicker === tk && rvState.data) {
+        renderRvTab();
+        return;
+    }
+
+    rvState.loading = true;
+    renderRvTab();
+
+    try {
+        const api = (window as any).electronAPI;
+        const res = api?.getRvData
+            ? await api.getRvData({
+                  ticker: tk,
+                  customPeers: rvState.customPeers.length > 0 ? rvState.customPeers : undefined,
+                  forceRefresh
+              })
+            : null;
+        if (currentLoadedTicker?.toUpperCase() === tk) {
+            rvState.data = res;
+            rvState.loadedTicker = tk;
+        }
+    } catch (err) {
+        console.error('Błąd ładowania RV:', err);
+    } finally {
+        rvState.loading = false;
+        if (currentMainTab === 'rv') renderRvTab();
+    }
+}
+
+function renderRvTab() {
+    const container = document.getElementById('rv-container');
+    if (!container) return;
+
+    if (!currentLoadedTicker) {
+        container.innerHTML = `<div style="text-align:center; padding:60px 20px; color:var(--text-secondary);">Wybierz spółkę, aby otworzyć Relative Valuation (RV).</div>`;
+        return;
+    }
+
+    if (rvState.loading) {
+        container.innerHTML = `${getWeiCSS()}<div class="wei-shell" style="padding:60px 20px; text-align:center; color:var(--text-secondary);"><i class="fa-solid fa-circle-notch fa-spin" style="margin-right:8px;"></i>Pobieranie grupy porównawczej (RV) dla <strong>${escapeWeiHtml(currentLoadedTicker)}</strong>...</div>`;
+        return;
+    }
+
+    const d = rvState.data;
+    if (!d?.target) {
+        container.innerHTML = `${getWeiCSS()}<div class="wei-shell" style="padding:48px 20px; text-align:center; color:var(--text-secondary);">Brak danych RV dla ${escapeWeiHtml(currentLoadedTicker)}.</div>`;
+        return;
+    }
+
+    const fmtX = (v: number | null) => v != null && Number.isFinite(v) ? `${v.toFixed(2)}` : '—';
+    const fmtPct = (v: number | null, colored = false) => {
+        if (v == null || !Number.isFinite(v)) return '<span class="wei-dim">—</span>';
+        const txt = `${v >= 0 && colored ? '+' : ''}${v.toFixed(2)}%`;
+        if (!colored) return txt;
+        return `<span class="${v >= 0 ? 'wei-pos' : 'wei-neg'}">${txt}</span>`;
+    };
+
+    const tabCols: Record<typeof rvState.subTab, { key: string; label: string; fmt: (v: number | null) => string }[]> = {
+        overview: [
+            { key: 'marketCap', label: 'Mkt Cap', fmt: v => formatLargeNumber(v) },
+            { key: 'price', label: 'Last Px', fmt: fmtX },
+            { key: 'change1d', label: 'Chg 1D', fmt: v => fmtPct(v, true) },
+            { key: 'change1m', label: 'Chg 1M', fmt: v => fmtPct(v, true) },
+            { key: 'revGrowth1y', label: 'Rev 1Y Gr', fmt: v => fmtPct(v, true) },
+            { key: 'epsGrowth1y', label: 'EPS 1Y Gr', fmt: v => fmtPct(v, true) },
+            { key: 'pe', label: 'P/E', fmt: fmtX },
+            { key: 'roe', label: 'ROE', fmt: v => fmtPct(v) },
+            { key: 'divYield', label: 'Dvd Yld', fmt: v => fmtPct(v) }
+        ],
+        valuation: [
+            { key: 'pe', label: 'P/E (TTM)', fmt: fmtX },
+            { key: 'fwdPe', label: 'Fwd P/E', fmt: fmtX },
+            { key: 'evEbitda', label: 'EV/EBITDA', fmt: fmtX },
+            { key: 'evEbit', label: 'EV/EBIT', fmt: fmtX },
+            { key: 'evRev', label: 'EV/Sales', fmt: fmtX },
+            { key: 'ps', label: 'P/Sales', fmt: fmtX },
+            { key: 'pb', label: 'P/Book', fmt: fmtX },
+            { key: 'pfcf', label: 'P/FCF', fmt: fmtX },
+            { key: 'marketCap', label: 'Mkt Cap', fmt: v => formatLargeNumber(v) }
+        ],
+        profitability: [
+            { key: 'grossMargin', label: 'Gross Mgn', fmt: v => fmtPct(v) },
+            { key: 'ebitdaMargin', label: 'EBITDA Mgn', fmt: v => fmtPct(v) },
+            { key: 'opMargin', label: 'Oper Mgn', fmt: v => fmtPct(v) },
+            { key: 'netMargin', label: 'Net Mgn', fmt: v => fmtPct(v) },
+            { key: 'roe', label: 'ROE', fmt: v => fmtPct(v) },
+            { key: 'roa', label: 'ROA', fmt: v => fmtPct(v) },
+            { key: 'roic', label: 'ROIC', fmt: v => fmtPct(v) }
+        ],
+        balance: [
+            { key: 'marketCap', label: 'Mkt Cap', fmt: v => formatLargeNumber(v) },
+            { key: 'debtToEquity', label: 'Debt/Eq', fmt: fmtX },
+            { key: 'debtToEbitda', label: 'Debt/EBITDA', fmt: fmtX },
+            { key: 'currentRatio', label: 'Curr Ratio', fmt: fmtX },
+            { key: 'totalDebt', label: 'Total Debt', fmt: v => formatLargeNumber(v) },
+            { key: 'cash', label: 'Cash & ST', fmt: v => formatLargeNumber(v) }
+        ],
+        markets: [
+            { key: 'price', label: 'Last Px', fmt: fmtX },
+            { key: 'change1d', label: '1D %', fmt: v => fmtPct(v, true) },
+            { key: 'change1m', label: '1M %', fmt: v => fmtPct(v, true) },
+            { key: 'changeYtd', label: 'YTD %', fmt: v => fmtPct(v, true) },
+            { key: 'beta', label: 'Beta 1Y', fmt: fmtX },
+            { key: 'divYield', label: 'Div Yld', fmt: v => fmtPct(v) },
+            { key: 'marketCap', label: 'Mkt Cap', fmt: v => formatLargeNumber(v) }
+        ]
+    };
+
+    const activeCols = tabCols[rvState.subTab];
+    const dir = rvState.sortDir === 'asc' ? 1 : -1;
+    const sortedPeers = [...(d.peers || [])].sort((a, b) => {
+        const va = a[rvState.sortBy];
+        const vb = b[rvState.sortBy];
+        if (va == null && vb == null) return 0;
+        if (va == null) return 1;
+        if (vb == null) return -1;
+        return (Number(va) - Number(vb)) * dir;
+    });
+
+    const summaryRowsHtml = (d.rangeSummary || []).map((r: any) => `
+        <tr class="wei-row">
+            <td class="left" style="color:#cbd5e1;">${escapeWeiHtml(r.label)}</td>
+            <td style="color:#38bdf8; font-weight:700;">${r.targetVal != null ? r.targetVal.toFixed(2) : '—'}</td>
+            <td class="wei-dim">${r.low != null ? r.low.toFixed(2) : '—'}</td>
+            <td style="text-align:center;">${buildRangeDotBarSvg(r.low, r.high, r.targetVal, r.median, 140, 16)}</td>
+            <td class="wei-dim">${r.high != null ? r.high.toFixed(2) : '—'}</td>
+        </tr>
+    `).join('');
+
+    const renderDataRow = (row: any, idxLabel: string, isTarget = false) => `
+        <tr class="wei-row ${isTarget ? '' : 'rv-peer-row'}" data-ticker="${escapeWeiHtml(row.yahooTicker)}"
+            style="${isTarget ? 'background: rgba(56, 189, 248, 0.14); font-weight: 700;' : ''}">
+            <td class="left" style="color: ${isTarget ? '#38bdf8' : '#FFB300'};">
+                <span class="wei-dim" style="margin-right:6px;">${idxLabel}</span>
+                <strong>${escapeWeiHtml(row.ticker)}</strong>
+                <span class="wei-dim" style="margin-left:6px; font-size:11px;">${escapeWeiHtml(row.name.slice(0, 26))}</span>
+            </td>
+            ${activeCols.map(c => `<td>${c.fmt(row[c.key])}</td>`).join('')}
+        </tr>`;
+
+    const subTabs: { id: typeof rvState.subTab; label: string }[] = [
+        { id: 'overview', label: '21) Overview' },
+        { id: 'valuation', label: '22) Equity Valuation' },
+        { id: 'profitability', label: '23) Profitability' },
+        { id: 'balance', label: '24) Balance Sheet' },
+        { id: 'markets', label: '25) Markets' }
+    ];
+
+    container.innerHTML = `
+        ${getWeiCSS()}
+        <div class="wei-shell">
+            <div class="wei-banner">
+                <span>${escapeWeiHtml(d.target.ticker)} · RV · Relative Valuation (${escapeWeiHtml(d.target.industry)})</span>
+                <div style="display:flex; gap:8px; align-items:center;">
+                    <button id="rv-open-eqrv" style="background:#d97706; color:#111; border:none; border-radius:4px; padding:3px 10px; font-size:11.5px; font-weight:700; cursor:pointer;">Open EQRV »</button>
+                    <button id="rv-refresh-btn" style="background:rgba(0,0,0,0.28); color:#fff; border:1px solid rgba(255,255,255,0.25); border-radius:4px; padding:3px 10px; font-size:11.5px; cursor:pointer;">
+                        <i class="fa-solid fa-rotate-right" style="margin-right:4px;"></i>Odśwież
+                    </button>
+                </div>
+            </div>
+
+            <!-- Górny panel: Kontrola Peerów + Zakresy (Comp Range) -->
+            <div style="display:grid; grid-template-columns: minmax(250px, 0.9fr) minmax(360px, 1.3fr); gap:12px; padding:12px; border-bottom:1px solid var(--border-color); align-items:start;">
+                <div style="display:flex; flex-direction:column; gap:8px; font-size:12px;">
+                    <div><span class="wei-dim">Comp Source:</span> <strong style="color:#FFB300;">${escapeWeiHtml(d.peerSource)}</strong></div>
+                    <div><span class="wei-dim">Sector / Industry:</span> <strong>${escapeWeiHtml(d.target.sector)} · ${escapeWeiHtml(d.target.industry)}</strong></div>
+                    <div style="display:flex; gap:6px; margin-top:4px;">
+                        <input id="rv-custom-peers" type="text" value="${escapeWeiHtml(rvState.customPeersInput)}"
+                            placeholder="Własne peery (np. MSFT, GOOGL, META)..."
+                            style="flex:1; padding:5px 8px; border-radius:4px; border:1px solid var(--border-color); background:#141824; color:#e2e8f0; font-size:12px; outline:none;" />
+                        <button id="rv-apply-peers" class="wei-select">Zastosuj</button>
+                        ${rvState.customPeers.length > 0 ? `<button id="rv-reset-peers" class="toggle-btn" style="font-size:11px; padding:3px 8px;">Auto</button>` : ''}
+                    </div>
+                    <div style="font-size:11px; color:#94a3b8; margin-top:4px;">
+                        <span style="color:#38bdf8;">●</span> ${escapeWeiHtml(d.target.ticker)} &nbsp;&nbsp;
+                        <span style="color:#f97316;">◆</span> Group Median
+                    </div>
+                </div>
+
+                <div style="overflow-x:auto; border:1px solid var(--border-color); border-radius:4px;">
+                    <table class="wei-table">
+                        <thead>
+                            <tr>
+                                <th class="left">Metric</th>
+                                <th>${escapeWeiHtml(d.target.ticker)}</th>
+                                <th>Low</th>
+                                <th style="text-align:center;">Comp Range</th>
+                                <th>High</th>
+                            </tr>
+                        </thead>
+                        <tbody>${summaryRowsHtml}</tbody>
+                    </table>
+                </div>
+            </div>
+
+            <!-- Podzakładki tabeli (jak 21-25 w Bloomberg RV) -->
+            <div class="wei-toolbar" style="gap:6px;">
+                ${subTabs.map(t => `
+                    <button class="toggle-btn rv-subtab-btn ${rvState.subTab === t.id ? 'active' : ''}" data-sub="${t.id}" style="font-size:11.5px; padding:4px 10px;">
+                        ${t.label}
+                    </button>
+                `).join('')}
+            </div>
+
+            <!-- Główna tabela porównawcza -->
+            <div style="overflow-x:auto;">
+                <table class="wei-table">
+                    <thead>
+                        <tr>
+                            <th class="left">Name (${d.peers.length + 1} Companies)</th>
+                            ${activeCols.map(c => `
+                                <th class="rv-sort-th" data-sort="${c.key}" style="cursor:pointer;">
+                                    ${c.label}${rvState.sortBy === c.key ? (rvState.sortDir === 'asc' ? ' ▲' : ' ▼') : ''}
+                                </th>
+                            `).join('')}
+                        </tr>
+                    </thead>
+                    <tbody>
+                        <tr class="wei-region-row">
+                            <td class="left">Average</td>
+                            ${activeCols.map(c => `<td style="text-align:right; color:#e2e8f0;">${c.fmt(d.average[c.key])}</td>`).join('')}
+                        </tr>
+                        <tr class="wei-region-row">
+                            <td class="left" style="color:#f97316;">Median</td>
+                            ${activeCols.map(c => `<td style="text-align:right; color:#f97316;">${c.fmt(d.median[c.key])}</td>`).join('')}
+                        </tr>
+                        ${renderDataRow(d.target, '100)', true)}
+                        ${sortedPeers.map((p, i) => renderDataRow(p, `${101 + i})`, false)).join('')}
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    `;
+
+    document.getElementById('rv-refresh-btn')?.addEventListener('click', () => loadAndRenderRvTab(true));
+    document.getElementById('rv-open-eqrv')?.addEventListener('click', () => navigateToBbgAction(BBG_ACTIONS.EQRV, currentLoadedTicker));
+
+    const applyCustom = () => {
+        const val = (document.getElementById('rv-custom-peers') as HTMLInputElement)?.value || '';
+        rvState.customPeersInput = val;
+        rvState.customPeers = val.split(/[\s,;]+/).map(s => s.trim().toUpperCase()).filter(Boolean);
+        loadAndRenderRvTab(true);
+    };
+    document.getElementById('rv-apply-peers')?.addEventListener('click', applyCustom);
+    document.getElementById('rv-custom-peers')?.addEventListener('keydown', (e) => {
+        if ((e as KeyboardEvent).key === 'Enter') applyCustom();
+    });
+    document.getElementById('rv-reset-peers')?.addEventListener('click', () => {
+        rvState.customPeersInput = '';
+        rvState.customPeers = [];
+        loadAndRenderRvTab(true);
+    });
+
+    container.querySelectorAll('.rv-subtab-btn').forEach(btn => {
+        btn.addEventListener('click', (e) => {
+            rvState.subTab = (e.currentTarget as HTMLElement).dataset.sub as any;
+            renderRvTab();
+        });
+    });
+
+    container.querySelectorAll('.rv-sort-th').forEach(th => {
+        th.addEventListener('click', (e) => {
+            const k = (e.currentTarget as HTMLElement).dataset.sort!;
+            if (rvState.sortBy === k) rvState.sortDir = rvState.sortDir === 'desc' ? 'asc' : 'desc';
+            else { rvState.sortBy = k; rvState.sortDir = 'desc'; }
+            renderRvTab();
+        });
+    });
+
+    container.querySelectorAll('.rv-peer-row').forEach(row => {
+        row.addEventListener('click', (e) => {
+            const tk = (e.currentTarget as HTMLElement).dataset.ticker;
+            if (tk) loadSecData(tk);
+        });
+    });
+}
+
+// ==========================================
+// --- 2. MODUŁ EQRV (EQUITY RELATIVE VAL) ---
+// ==========================================
+// ==========================================
+// --- 2. MODUŁ EQRV (EQUITY RELATIVE VAL) ---
+// ==========================================
+
+type EqrvMetricKey = 'pe' | 'norm_pe' | 'pb' | 'evEbitda' | 'evEbit' | 'evRev';
+type EqrvHorizon = '3M' | '6M' | '1Y' | '2Y' | '5Y' | 'MAX';
+
+const eqrvState = {
+    loading: false,
+    loadedTicker: null as string | null,
+    data: null as any,
+    subTab: 'vs_comps' as 'vs_comps' | 'group_dynamics' | 'vs_self',
+    horizon: '2Y' as EqrvHorizon,
+    selectedMetric: 'pe' as EqrvMetricKey
+};
+let eqrvSelfChartInstance: any = null;
+
+function buildEqrvSelfFromSec(horizon: EqrvHorizon) {
+    if (!rawSecData || !rawPriceData || rawPriceData.length === 0) return null;
+
+    const qCols = getQuarterlyColumns();
+    const aCols = getAnnualColumns();
+    const qIncome = processSecData(METRICS_MAP.income, qCols, true);
+    const qBalance = processSecData(METRICS_MAP.balance, qCols, true);
+    const qCashflow = processSecData(METRICS_MAP.cashflow, qCols, true);
+    const aIncome = processSecData(METRICS_MAP.income, aCols, false);
+
+    const getRow = (rows: any[], label: string) => rows.find(r => r.label === label);
+    const getVal = (row: any, col: string): number | null => {
+        const v = row?.values?.[col];
+        return v !== null && v !== undefined && Number.isFinite(Number(v)) ? Number(v) : null;
+    };
+    const get4QSum = (row: any, startIdx: number): number | null => {
+        if (!row) return null;
+        let sum = 0;
+        for (let j = 0; j < 4; j++) {
+            const c = qCols[startIdx + j];
+            if (!c) return null;
+            const v = getVal(row, c);
+            if (v === null) return null;
+            sum += v;
+        }
+        return sum;
+    };
+    const getShares = (incomeRows: any[], col: string): number | null => {
+        const dil = getVal(getRow(incomeRows, 'Shares (Diluted)'), col);
+        const bas = getVal(getRow(incomeRows, 'Shares (Basic)'), col);
+        if (dil && dil > 0) return dil;
+        if (bas && bas > 0) return bas;
+        const ni = getVal(getRow(incomeRows, 'Net Income'), col);
+        const eps = getVal(getRow(incomeRows, 'Diluted'), col) ?? getVal(getRow(incomeRows, 'Basic'), col);
+        if (ni !== null && eps !== null && eps !== 0) return Math.abs(ni / eps);
+        return null;
+    };
+
+    const qEpsRow = getRow(qIncome, 'Diluted') ?? getRow(qIncome, 'Basic');
+    const qRevRow = getRow(qIncome, 'Revenue');
+    const qEbitRow = getRow(qIncome, 'Operating income (EBIT)');
+    const qEbitdaRow = getRow(qIncome, 'EBITDA');
+    const qDeprRow = getRow(qCashflow, 'Depreciation');
+    const qNormRow = getRow(qIncome, 'Normalized Income');
+    const aNormRow = getRow(aIncome, 'Normalized Income');
+
+    const qEquityRow = getRow(qBalance, 'Total Shareholders Equity');
+    const qStDebtRow = getRow(qBalance, 'Loans / Short-Term Debt');
+    const qLtDebtRow = getRow(qBalance, 'Long-Term Debt');
+    const qCashRow = getRow(qBalance, 'Cash & Equivalents');
+    const qAssetsRow = getRow(qBalance, 'Total Assets');
+
+    const peDict: { time: number; val: number }[] = [];
+    const normPeMap = new Map<number, number>();
+    const pbDict: { time: number; val: number }[] = [];
+    const evEbitdaDict: { time: number; shares: number; netDebt: number; denom: number }[] = [];
+    const evEbitDict: { time: number; shares: number; netDebt: number; denom: number }[] = [];
+    const evRevDict: { time: number; shares: number; netDebt: number; denom: number }[] = [];
+
+    for (let i = 0; i < qCols.length; i++) {
+        const col = qCols[i];
+        const time = getColEffectiveTime(col);
+        const shares = getShares(qIncome, col);
+
+        // 1. P/E Ratio (4Q TTM Diluted EPS)
+        const ttmEps = get4QSum(qEpsRow, i);
+        if (ttmEps !== null && ttmEps > 0) {
+            peDict.push({ time, val: ttmEps });
+        }
+
+        // 2. Normalized P/E (4Q TTM Normalized Income / Shares)
+        const ttmNormInc = get4QSum(qNormRow, i);
+        if (ttmNormInc !== null && ttmNormInc > 0 && shares && shares > 0) {
+            normPeMap.set(time, ttmNormInc / shares);
+        }
+
+        // 3. P/BV Ratio (Book Value per Share)
+        const equity = getVal(qEquityRow, col);
+        if (equity !== null && equity > 0 && shares && shares > 0) {
+            pbDict.push({ time, val: equity / shares });
+        }
+
+        // 4. EV Multiples (EV/EBITDA, EV/EBIT, EV/Rev)
+        const hasBalance = getVal(qAssetsRow, col) !== null || equity !== null || getVal(qCashRow, col) !== null;
+        if (shares && shares > 0 && hasBalance) {
+            const stDebt = getVal(qStDebtRow, col) ?? 0;
+            const ltDebt = getVal(qLtDebtRow, col) ?? 0;
+            const cash = getVal(qCashRow, col) ?? 0;
+            const netDebt = (stDebt + ltDebt) - cash;
+
+            const ttmEbit = get4QSum(qEbitRow, i);
+            const ttmDepr = get4QSum(qDeprRow, i);
+            const ttmEbitdaFromInc = get4QSum(qEbitdaRow, i);
+            const ttmEbitda = (ttmEbit !== null && ttmDepr !== null) ? (ttmEbit + ttmDepr) : ttmEbitdaFromInc;
+            const ttmRev = get4QSum(qRevRow, i);
+
+            if (ttmEbitda !== null && ttmEbitda > 0) evEbitdaDict.push({ time, shares, netDebt, denom: ttmEbitda });
+            if (ttmEbit !== null && ttmEbit > 0) evEbitDict.push({ time, shares, netDebt, denom: ttmEbit });
+            if (ttmRev !== null && ttmRev > 0) evRevDict.push({ time, shares, netDebt, denom: ttmRev });
+        }
+    }
+
+    // Uzupełnienie historii Normalized P/E o dane roczne + najnowszy TTM z Yahoo
+    for (const col of aCols) {
+        const normInc = getVal(aNormRow, col);
+        const shares = getShares(aIncome, col);
+        if (normInc !== null && normInc > 0 && shares && shares > 0) {
+            const time = getColEffectiveTime(col);
+            if (!normPeMap.has(time)) normPeMap.set(time, normInc / shares);
+        }
+    }
+    const latestNorm = getLatestNormalizedTtmEps();
+    let normPeDict = Array.from(normPeMap.entries())
+        .map(([time, val]) => ({ time, val }))
+        .sort((a, b) => a.time - b.time);
+    if (latestNorm && latestNorm.eps > 0) {
+        normPeDict = normPeDict.filter(pt => pt.time < latestNorm.startTime);
+        normPeDict.push({ time: latestNorm.startTime, val: latestNorm.eps });
+    }
+
+    peDict.sort((a, b) => a.time - b.time);
+    pbDict.sort((a, b) => a.time - b.time);
+    evEbitdaDict.sort((a, b) => a.time - b.time);
+    evEbitDict.sort((a, b) => a.time - b.time);
+    evRevDict.sort((a, b) => a.time - b.time);
+
+    const latestQuote = rawPriceData[rawPriceData.length - 1];
+    const latestTime = new Date(latestQuote.date).getTime();
+    const latestPrice = Number(latestQuote.close ?? latestQuote.adjClose);
+
+    const horizonDaysMap: Record<Exclude<EqrvHorizon, 'MAX'>, number> = {
+        '3M': 92,
+        '6M': 184,
+        '1Y': 365,
+        '2Y': 730,
+        '5Y': 1826
+    };
+    const minTime = horizon === 'MAX' ? 0 : latestTime - horizonDaysMap[horizon] * 86400000;
+
+    const buildPerShareSeries = (dict: { time: number; val: number }[], maxCap = 500) => {
+        const dates: string[] = [];
+        const values: (number | null)[] = [];
+        let idx = 0;
+        let curFund: number | null = null;
+
+        for (const q of rawPriceData!) {
+            if (!q?.date) continue;
+            const dObj = new Date(q.date);
+            const t = dObj.getTime();
+            const px = Number(q.close ?? q.adjClose);
+            while (idx < dict.length && dict[idx].time <= t) {
+                curFund = dict[idx].val;
+                idx++;
+            }
+            if (t < minTime) continue;
+            dates.push(dObj.toISOString().slice(0, 10));
+            if (curFund && curFund > 0 && Number.isFinite(px) && px > 0) {
+                const ratio = px / curFund;
+                values.push(ratio > 0 && ratio < maxCap ? ratio : null);
+            } else {
+                values.push(null);
+            }
+        }
+        return { dates, values };
+    };
+
+    const buildEvSeries = (dict: { time: number; shares: number; netDebt: number; denom: number }[], maxCap = 500) => {
+        const dates: string[] = [];
+        const values: (number | null)[] = [];
+        let idx = 0;
+        let cur: { shares: number; netDebt: number; denom: number } | null = null;
+
+        for (const q of rawPriceData!) {
+            if (!q?.date) continue;
+            const dObj = new Date(q.date);
+            const t = dObj.getTime();
+            const px = Number(q.close ?? q.adjClose);
+            while (idx < dict.length && dict[idx].time <= t) {
+                cur = dict[idx];
+                idx++;
+            }
+            if (t < minTime) continue;
+            dates.push(dObj.toISOString().slice(0, 10));
+            if (cur && cur.denom > 0 && Number.isFinite(px) && px > 0) {
+                const ev = px * cur.shares + cur.netDebt;
+                const ratio = ev / cur.denom;
+                values.push(ratio > 0 && ratio < maxCap ? ratio : null);
+            } else {
+                values.push(null);
+            }
+        }
+        return { dates, values };
+    };
+
+    const defs: { key: EqrvMetricKey; label: string; series: { dates: string[]; values: (number | null)[] } }[] = [
+        { key: 'pe',       label: 'P/E Ratio',            series: buildPerShareSeries(peDict) },
+        { key: 'norm_pe',  label: 'Normalized P/E Ratio', series: buildPerShareSeries(normPeDict) },
+        { key: 'pb',       label: 'P/BV Ratio',           series: buildPerShareSeries(pbDict) },
+        { key: 'evEbitda', label: 'EV/EBITDA',            series: buildEvSeries(evEbitdaDict) },
+        { key: 'evEbit',   label: 'EV/EBIT',              series: buildEvSeries(evEbitDict) },
+        { key: 'evRev',    label: 'EV/Rev',               series: buildEvSeries(evRevDict) }
+    ];
+
+    const vsSelfRows: any[] = [];
+    const selfSeriesByMetric: Record<string, any> = {};
+
+    for (const def of defs) {
+        const { dates, values } = def.series;
+        const valid = values.filter((v): v is number => v !== null && Number.isFinite(v));
+        const current = valid.length > 0 ? valid[valid.length - 1] : null;
+        const histAvg = valid.length > 0 ? valid.reduce((a, b) => a + b, 0) / valid.length : null;
+        const sd = histAvg != null && valid.length > 1
+            ? Math.sqrt(valid.reduce((acc, v) => acc + (v - histAvg) ** 2, 0) / (valid.length - 1))
+            : 0;
+        const diffPct = current != null && histAvg != null && histAvg > 0
+            ? ((current / histAvg) - 1) * 100
+            : null;
+        const zScore = current != null && histAvg != null && sd > 0
+            ? (current - histAvg) / sd
+            : null;
+        const impliedPrice =
+            Number.isFinite(latestPrice) && latestPrice > 0 && histAvg != null && current != null && current > 0
+                ? latestPrice * (histAvg / current)
+                : null;
+
+        vsSelfRows.push({
+            key: def.key,
+            label: def.label,
+            current,
+            histAvg,
+            diffPct,
+            zScore,
+            low: valid.length > 0 ? Math.min(...valid) : null,
+            high: valid.length > 0 ? Math.max(...valid) : null,
+            trend3M: values.slice(-63).filter((v): v is number => v !== null),
+            impliedPrice
+        });
+
+        selfSeriesByMetric[def.key] = {
+            dates,
+            values,
+            mean: histAvg,
+            plus1Sd: histAvg != null ? histAvg + sd : null,
+            minus1Sd: histAvg != null ? Math.max(0, histAvg - sd) : null
+        };
+    }
+
+    return { currentPrice: latestPrice, vsSelfRows, selfSeriesByMetric };
+}
+
+async function loadAndRenderEqrvTab(forceRefresh = false) {
+    if (!currentLoadedTicker) {
+        renderEqrvTab();
+        return;
+    }
+    const tk = currentLoadedTicker.toUpperCase();
+    const apiHorizon = eqrvState.horizon === 'MAX' ? '5Y' : eqrvState.horizon;
+    if (!forceRefresh && eqrvState.loadedTicker === tk && eqrvState.data?.horizon === apiHorizon) {
+        renderEqrvTab();
+        return;
+    }
+
+    eqrvState.loading = true;
+    renderEqrvTab();
+
+    try {
+        const api = (window as any).electronAPI;
+        const res = api?.getEqrvData
+            ? await api.getEqrvData({
+                  ticker: tk,
+                  customPeers: rvState.customPeers.length > 0 ? rvState.customPeers : undefined,
+                  horizon: apiHorizon,
+                  forceRefresh
+              })
+            : null;
+        if (currentLoadedTicker?.toUpperCase() === tk) {
+            eqrvState.data = res;
+            eqrvState.loadedTicker = tk;
+        }
+    } catch (err) {
+        console.error('Błąd ładowania EQRV:', err);
+    } finally {
+        eqrvState.loading = false;
+        if (currentMainTab === 'eqrv') renderEqrvTab();
+    }
+}
+
+function renderEqrvTab() {
+    const container = document.getElementById('eqrv-container');
+    if (!container) return;
+
+    if (eqrvSelfChartInstance) {
+        eqrvSelfChartInstance.destroy();
+        eqrvSelfChartInstance = null;
+    }
+
+    if (!currentLoadedTicker) {
+        container.innerHTML = `<div style="text-align:center; padding:60px 20px; color:var(--text-secondary);">Wybierz spółkę, aby otworzyć Equity Relative Valuation (EQRV).</div>`;
+        return;
+    }
+
+    if (eqrvState.loading) {
+        container.innerHTML = `${getWeiCSS()}<div class="wei-shell" style="padding:60px 20px; text-align:center; color:var(--text-secondary);"><i class="fa-solid fa-circle-notch fa-spin" style="margin-right:8px;"></i>Wyliczanie wyceny relatywnej (EQRV · ${eqrvState.horizon}) dla <strong>${escapeWeiHtml(currentLoadedTicker)}</strong>...</div>`;
+        return;
+    }
+
+    const d = eqrvState.data;
+    if (!d) {
+        container.innerHTML = `${getWeiCSS()}<div class="wei-shell" style="padding:48px 20px; text-align:center; color:var(--text-secondary);">Brak danych EQRV.</div>`;
+        return;
+    }
+
+    const secSelf = buildEqrvSelfFromSec(eqrvState.horizon);
+
+    const fmtPrem = (v: number | null) => v != null ? `${v.toFixed(0)}%` : '—';
+    const fmtDiffColor = (v: number | null) => v == null ? 'wei-dim' : v > 0 ? 'wei-neg' : 'wei-pos';
+    const fmtMult = (v: number | null) => v != null ? `${v.toFixed(2)}x` : '—';
+    const fmtPx = (v: number | null) => v != null ? v.toFixed(2) : '—';
+
+    let bodyHtml = '';
+
+    // --- PODZAKŁADKA 1: vs Comps ---
+    if (eqrvState.subTab === 'vs_comps') {
+        const rowsHtml = (d.vsCompsRows || []).map((r: any, idx: number) => `
+            <tr class="wei-row">
+                <td class="left" style="color:#FFB300;"><span class="wei-dim" style="margin-right:6px;">${11 + idx})</span>${escapeWeiHtml(r.label)}</td>
+                <td style="color:#38bdf8; font-weight:700;">${fmtPrem(r.currentPrem)}</td>
+                <td style="color:#FFB300;">${fmtPrem(r.histAvgPrem)}</td>
+                <td class="${fmtDiffColor(r.diff)}">${fmtPrem(r.diff)}</td>
+                <td class="${fmtDiffColor(r.zScore)}">${r.zScore != null ? r.zScore.toFixed(1) : '—'}</td>
+                <td style="text-align:center;">${buildMiniSparklineSvg(r.trend3M)}</td>
+                <td class="wei-dim">${fmtPrem(r.low)}</td>
+                <td style="text-align:center;">${buildRangeDotBarSvg(r.low, r.high, r.currentPrem, r.histAvgPrem)}</td>
+                <td class="wei-dim">${fmtPrem(r.high)}</td>
+                <td style="color:#FFB300;">${fmtMult(r.impliedMultiple)}</td>
+                <td style="color:#FFB300; font-weight:700;">${fmtPx(r.impliedPrice)}</td>
+            </tr>
+        `).join('');
+
+        const cs = d.currentSummary;
+        const summaryTableHtml = `
+            <div style="border-top:1px solid var(--border-color); margin-top:12px;">
+                <div style="padding:7px 12px; font-weight:700; font-size:12.5px; color:#e2e8f0; background:rgba(150,150,150,0.06);">
+                    Summary of Current Multiples
+                </div>
+                <table class="wei-table">
+                    <thead>
+                        <tr>
+                            <th class="left">Name</th>
+                            <th>${d.horizon} Corr</th>
+                            <th>Mkt Cap (${escapeWeiHtml(d.currency)})</th>
+                            <th>P/E</th>
+                            <th>EV/EBITDA</th>
+                            <th>EV/EBIT</th>
+                            <th>EV/Rev</th>
+                            <th>P/BV</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        <tr class="wei-row" style="background:rgba(56,189,248,0.12); font-weight:700;">
+                            <td class="left" style="color:#38bdf8;">1) ${escapeWeiHtml(cs.target.name)}</td>
+                            <td class="wei-dim">—</td>
+                            <td style="color:#38bdf8;">${formatLargeNumber(cs.target.marketCap)}</td>
+                            <td style="color:#38bdf8;">${fmtMult(cs.target.pe)}</td>
+                            <td style="color:#38bdf8;">${fmtMult(cs.target.evEbitda)}</td>
+                            <td style="color:#38bdf8;">${fmtMult(cs.target.evEbit)}</td>
+                            <td style="color:#38bdf8;">${fmtMult(cs.target.evRev)}</td>
+                            <td style="color:#38bdf8;">${fmtMult(cs.target.pb)}</td>
+                        </tr>
+                        <tr class="wei-region-row">
+                            <td class="left">Mean (Including ${escapeWeiHtml(d.ticker)})</td>
+                            <td></td>
+                            <td style="text-align:right;">${formatLargeNumber(cs.mean.marketCap)}</td>
+                            <td style="text-align:right;">${fmtMult(cs.mean.pe)}</td>
+                            <td style="text-align:right;">${fmtMult(cs.mean.evEbitda)}</td>
+                            <td style="text-align:right;">${fmtMult(cs.mean.evEbit)}</td>
+                            <td style="text-align:right;">${fmtMult(cs.mean.evRev)}</td>
+                            <td style="text-align:right;">${fmtMult(cs.mean.pb)}</td>
+                        </tr>
+                        ${(cs.peers || []).map((p: any, i: number) => `
+                            <tr class="wei-row eqrv-peer-row" data-ticker="${escapeWeiHtml(p.ticker)}">
+                                <td class="left" style="color:#FFB300;">${i + 2}) ${escapeWeiHtml(p.name)}</td>
+                                <td style="color:#FFB300;">${p.corr2y != null ? p.corr2y.toFixed(2) : '—'}</td>
+                                <td>${formatLargeNumber(p.marketCap)}</td>
+                                <td>${fmtMult(p.pe)}</td>
+                                <td>${fmtMult(p.evEbitda)}</td>
+                                <td>${fmtMult(p.evEbit)}</td>
+                                <td>${fmtMult(p.evRev)}</td>
+                                <td>${fmtMult(p.pb)}</td>
+                            </tr>
+                        `).join('')}
+                    </tbody>
+                </table>
+            </div>`;
+
+        bodyHtml = `
+            <div style="overflow-x:auto;">
+                <table class="wei-table">
+                    <thead>
+                        <tr>
+                            <th class="left">Metric (Premium to Comps)</th>
+                            <th>Current</th>
+                            <th>Hist Avg</th>
+                            <th>Diff</th>
+                            <th># SD</th>
+                            <th style="text-align:center;">3M Trend</th>
+                            <th>Low</th>
+                            <th style="text-align:center;">${d.horizon} Range (<span style="color:#38bdf8;">●</span> Cur <span style="color:#f97316;">◆</span> Avg)</th>
+                            <th>High</th>
+                            <th>Impl. Mult</th>
+                            <th>Impl. Price (${escapeWeiHtml(d.currency)})</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        <tr class="wei-region-row">
+                            <td class="left" style="color:#38bdf8;">Current Price</td>
+                            <td colspan="9"></td>
+                            <td style="text-align:right; color:#38bdf8; font-weight:700;">${fmtPx(d.currentPrice)}</td>
+                        </tr>
+                        ${rowsHtml}
+                    </tbody>
+                </table>
+            </div>
+            ${summaryTableHtml}
+        `;
+    }
+
+    // --- PODZAKŁADKA 2: Group Dynamics ---
+    if (eqrvState.subTab === 'group_dynamics') {
+        const gdKey = eqrvState.selectedMetric === 'norm_pe' ? 'pe' : eqrvState.selectedMetric;
+        const gd = d.groupDynamicsByMetric?.[gdKey] || { groupMeanCurrent: null, rows: [] };
+        const metricOpts = [
+            { k: 'pe', l: 'P/E' },
+            { k: 'evEbitda', l: 'EV/EBITDA' },
+            { k: 'evEbit', l: 'EV/EBIT' },
+            { k: 'evRev', l: 'EV/Rev' },
+            { k: 'pb', l: 'P/BV' }
+        ];
+
+        bodyHtml = `
+            <div class="wei-toolbar" style="border-top:none;">
+                <span class="wei-dim">Metric:</span>
+                <select id="eqrv-gd-metric" class="wei-select">
+                    ${metricOpts.map(m => `<option value="${m.k}" ${gdKey === m.k ? 'selected' : ''}>${m.l}</option>`).join('')}
+                </select>
+                <span class="wei-dim" style="margin-left:10px;">Peers Benchmarked Against Group Average</span>
+            </div>
+            <div style="overflow-x:auto;">
+                <table class="wei-table">
+                    <thead>
+                        <tr>
+                            <th class="left">Name</th>
+                            <th>Current Metric</th>
+                            <th>Prem</th>
+                            <th>Hist Avg</th>
+                            <th>Diff</th>
+                            <th># SD</th>
+                            <th style="text-align:center;">3M Trend</th>
+                            <th>Low</th>
+                            <th style="text-align:center;">${d.horizon} Premium Range</th>
+                            <th>High</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        <tr class="wei-region-row">
+                            <td class="left">Peer Group Average</td>
+                            <td style="text-align:right;">${fmtMult(gd.groupMeanCurrent)}</td>
+                            <td colspan="8"></td>
+                        </tr>
+                        ${(gd.rows || []).map((r: any, i: number) => `
+                            <tr class="wei-row ${r.isTarget ? '' : 'eqrv-peer-row'}" data-ticker="${escapeWeiHtml(r.ticker)}"
+                                style="${r.isTarget ? 'background:rgba(56,189,248,0.14); font-weight:700;' : ''}">
+                                <td class="left" style="color:${r.isTarget ? '#38bdf8' : '#FFB300'};">${11 + i}) ${escapeWeiHtml(r.name)}</td>
+                                <td>${fmtMult(r.currentMetric)}</td>
+                                <td style="color:#38bdf8;">${fmtPrem(r.currentPrem)}</td>
+                                <td style="color:#FFB300;">${fmtPrem(r.histAvgPrem)}</td>
+                                <td class="${fmtDiffColor(r.diff)}">${fmtPrem(r.diff)}</td>
+                                <td class="${fmtDiffColor(r.zScore)}">${r.zScore != null ? r.zScore.toFixed(1) : '—'}</td>
+                                <td style="text-align:center;">${buildMiniSparklineSvg(r.trend3M)}</td>
+                                <td class="wei-dim">${fmtPrem(r.low)}</td>
+                                <td style="text-align:center;">${buildRangeDotBarSvg(r.low, r.high, r.currentPrem, r.histAvgPrem)}</td>
+                                <td class="wei-dim">${fmtPrem(r.high)}</td>
+                            </tr>
+                        `).join('')}
+                    </tbody>
+                </table>
+            </div>
+        `;
+    }
+
+    // --- PODZAKŁADKA 3: vs Self (z prawdziwych danych SEC + Yahoo Normalized EPS) ---
+    const activeSelfRows = secSelf ? secSelf.vsSelfRows : (d.vsSelfRows || []);
+    const activeSelfSeriesMap = secSelf ? secSelf.selfSeriesByMetric : (d.selfSeriesByMetric || {});
+    const activePrice = secSelf?.currentPrice ?? d.currentPrice;
+
+    if (eqrvState.subTab === 'vs_self') {
+        const selectedRow = activeSelfRows.find((r: any) => r.key === eqrvState.selectedMetric) || activeSelfRows[0];
+        if (selectedRow) eqrvState.selectedMetric = selectedRow.key;
+
+        const selfRowsHtml = activeSelfRows.map((r: any) => {
+            const isSel = r.key === eqrvState.selectedMetric;
+            return `
+                <tr class="wei-row eqrv-self-row" data-metric="${r.key}" style="${isSel ? 'background:rgba(37,99,235,0.28);' : ''}">
+                    <td class="left" style="color:#FFB300;">
+                        <span style="display:inline-block; width:10px; height:10px; border-radius:50%; margin-right:7px; background:${isSel ? '#38bdf8' : '#475569'};"></span>
+                        ${escapeWeiHtml(r.label)}
+                    </td>
+                    <td style="color:#38bdf8; font-weight:700;">${fmtMult(r.current)}</td>
+                    <td style="color:#FFB300;">${fmtMult(r.histAvg)}</td>
+                    <td class="${fmtDiffColor(r.diffPct)}">${fmtPrem(r.diffPct)}</td>
+                    <td class="${fmtDiffColor(r.zScore)}">${r.zScore != null ? r.zScore.toFixed(1) : '—'}</td>
+                    <td style="text-align:center;">${buildMiniSparklineSvg(r.trend3M)}</td>
+                    <td class="wei-dim">${fmtMult(r.low)}</td>
+                    <td style="text-align:center;">${buildRangeDotBarSvg(r.low, r.high, r.current, r.histAvg)}</td>
+                    <td class="wei-dim">${fmtMult(r.high)}</td>
+                    <td style="color:#FFB300;">${fmtMult(r.histAvg)}</td>
+                    <td style="color:#FFB300; font-weight:700;">${fmtPx(r.impliedPrice)}</td>
+                </tr>`;
+        }).join('');
+
+        bodyHtml = `
+            <div style="overflow-x:auto;">
+                <table class="wei-table">
+                    <thead>
+                        <tr>
+                            <th class="left">Metric (SEC EDGAR Daily · Click to chart)</th>
+                            <th>Current</th>
+                            <th>Hist Avg</th>
+                            <th>Diff</th>
+                            <th># SD</th>
+                            <th style="text-align:center;">3M Trend</th>
+                            <th>Low</th>
+                            <th style="text-align:center;">${eqrvState.horizon} Historical Range</th>
+                            <th>High</th>
+                            <th>Hist Avg</th>
+                            <th>Implied Price (${escapeWeiHtml(d.currency)})</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        <tr class="wei-region-row">
+                            <td class="left" style="color:#38bdf8;">Current Price</td>
+                            <td colspan="9"></td>
+                            <td style="text-align:right; color:#38bdf8; font-weight:700;">${fmtPx(activePrice)}</td>
+                        </tr>
+                        ${selfRowsHtml}
+                    </tbody>
+                </table>
+            </div>
+            <div style="padding:12px; border-top:1px solid var(--border-color);">
+                <div style="font-size:12px; color:#e2e8f0; margin-bottom:6px; font-weight:700;">
+                    Historical Multiple &amp; ±1 SD Bands (${escapeWeiHtml(d.ticker)} · ${escapeWeiHtml(selectedRow?.label || '')})
+                </div>
+                <div style="height:280px; position:relative; background:rgba(0,0,0,0.22); border:1px solid var(--border-color); border-radius:5px; padding:8px;">
+                    <canvas id="eqrv-self-chart"></canvas>
+                </div>
+            </div>
+        `;
+    }
+
+    const horizons: EqrvHorizon[] = ['3M', '6M', '1Y', '2Y', '5Y', 'MAX'];
+
+    container.innerHTML = `
+        ${getWeiCSS()}
+        <div class="wei-shell">
+            <div class="wei-banner">
+                <span>${escapeWeiHtml(d.ticker)} · EQRV · Equity Relative Valuation (${escapeWeiHtml(d.companyName)})</span>
+                <button id="eqrv-refresh-btn" style="background:rgba(0,0,0,0.28); color:#fff; border:1px solid rgba(255,255,255,0.25); border-radius:4px; padding:3px 10px; font-size:11.5px; cursor:pointer;">
+                    <i class="fa-solid fa-rotate-right" style="margin-right:4px;"></i>Odśwież
+                </button>
+            </div>
+
+            <div class="wei-toolbar" style="justify-content:space-between;">
+                <div style="display:flex; gap:5px;">
+                    <button class="toggle-btn eqrv-subtab ${eqrvState.subTab === 'vs_comps' ? 'active' : ''}" data-sub="vs_comps" style="font-size:11.5px; padding:4px 12px;">vs Comps</button>
+                    <button class="toggle-btn eqrv-subtab ${eqrvState.subTab === 'group_dynamics' ? 'active' : ''}" data-sub="group_dynamics" style="font-size:11.5px; padding:4px 12px;">Group Dynamics</button>
+                    <button class="toggle-btn eqrv-subtab ${eqrvState.subTab === 'vs_self' ? 'active' : ''}" data-sub="vs_self" style="font-size:11.5px; padding:4px 12px;">vs Self</button>
+                </div>
+
+                <div style="display:flex; gap:4px; align-items:center;">
+                    <span class="wei-dim" style="margin-right:4px;">Horizon:</span>
+                    ${horizons.map(h => `
+                        <button class="toggle-btn eqrv-hor-btn ${eqrvState.horizon === h ? 'active' : ''}" data-hor="${h}" style="font-size:11px; padding:3px 9px;">${h}</button>
+                    `).join('')}
+                </div>
+            </div>
+
+            ${bodyHtml}
+        </div>
+    `;
+
+    // Rysowanie wykresu vs Self (z liniami Mean, +1 SD, -1 SD)
+    if (eqrvState.subTab === 'vs_self') {
+        const sData = activeSelfSeriesMap?.[eqrvState.selectedMetric];
+        const ctx = document.getElementById('eqrv-self-chart') as HTMLCanvasElement | null;
+        if (ctx && sData && sData.dates.length > 0) {
+            const len = sData.dates.length;
+            eqrvSelfChartInstance = new Chart(ctx, {
+                type: 'line',
+                data: {
+                    labels: sData.dates,
+                    datasets: [
+                        {
+                            label: `${d.ticker} Multiple (Daily)`,
+                            data: sData.values,
+                            borderColor: '#38bdf8',
+                            backgroundColor: 'rgba(56, 189, 248, 0.12)',
+                            borderWidth: 1.6,
+                            pointRadius: 0,
+                            fill: true,
+                            spanGaps: false,
+                            tension: 0.1
+                        },
+                        {
+                            label: `Hist Avg (${sData.mean != null ? sData.mean.toFixed(2) : '—'})`,
+                            data: Array(len).fill(sData.mean),
+                            borderColor: '#f97316',
+                            borderDash: [5, 4],
+                            borderWidth: 1.5,
+                            pointRadius: 0,
+                            fill: false
+                        },
+                        {
+                            label: `+1 SD (${sData.plus1Sd != null ? sData.plus1Sd.toFixed(2) : '—'})`,
+                            data: Array(len).fill(sData.plus1Sd),
+                            borderColor: '#eab308',
+                            borderDash: [4, 4],
+                            borderWidth: 1.2,
+                            pointRadius: 0,
+                            fill: false
+                        },
+                        {
+                            label: `-1 SD (${sData.minus1Sd != null ? sData.minus1Sd.toFixed(2) : '—'})`,
+                            data: Array(len).fill(sData.minus1Sd),
+                            borderColor: '#eab308',
+                            borderDash: [4, 4],
+                            borderWidth: 1.2,
+                            pointRadius: 0,
+                            fill: false
+                        }
+                    ]
+                },
+                options: {
+                    responsive: true,
+                    maintainAspectRatio: false,
+                    interaction: { mode: 'index', intersect: false },
+                    plugins: { legend: { position: 'top', labels: { color: '#e2e8f0', boxWidth: 10, font: { size: 11 } } } },
+                    scales: {
+                        x: { grid: { display: false }, ticks: { maxTicksLimit: 10, color: '#94a3b8', font: { size: 10 } } },
+                        y: { position: 'right', grid: { color: 'rgba(150,150,150,0.12)' }, ticks: { color: '#94a3b8' } }
+                    }
+                }
+            });
+        }
+    }
+
+    document.getElementById('eqrv-refresh-btn')?.addEventListener('click', () => loadAndRenderEqrvTab(true));
+    container.querySelectorAll('.eqrv-subtab').forEach(btn => {
+        btn.addEventListener('click', (e) => {
+            eqrvState.subTab = (e.currentTarget as HTMLElement).dataset.sub as any;
+            renderEqrvTab();
+        });
+    });
+    container.querySelectorAll('.eqrv-hor-btn').forEach(btn => {
+        btn.addEventListener('click', (e) => {
+            eqrvState.horizon = (e.currentTarget as HTMLElement).dataset.hor as EqrvHorizon;
+            if (eqrvState.subTab === 'vs_self') renderEqrvTab();
+            else loadAndRenderEqrvTab(false);
+        });
+    });
+    document.getElementById('eqrv-gd-metric')?.addEventListener('change', (e) => {
+        eqrvState.selectedMetric = (e.currentTarget as HTMLSelectElement).value as EqrvMetricKey;
+        renderEqrvTab();
+    });
+    container.querySelectorAll('.eqrv-self-row').forEach(row => {
+        row.addEventListener('click', (e) => {
+            eqrvState.selectedMetric = (e.currentTarget as HTMLElement).dataset.metric as EqrvMetricKey;
+            renderEqrvTab();
+        });
+    });
+    container.querySelectorAll('.eqrv-peer-row').forEach(row => {
+        row.addEventListener('click', (e) => {
+            const tk = (e.currentTarget as HTMLElement).dataset.ticker;
+            if (tk) loadSecData(tk);
+        });
+    });
+}
+
+
+// ==========================================
+// --- 3. MODUŁ BETA (HISTORICAL BETA) ---
+// ==========================================
+
+const betaState = {
+    loading: false,
+    loadedTicker: null as string | null,
+    data: null as any,
+    benchmark: '^GSPC',
+    range: '2Y' as '6M' | '1Y' | '2Y' | '3Y' | '5Y',
+    interval: '1wk' as '1d' | '1wk' | '1mo',
+    winsorize: false
+};
+let betaScatterChartInstance: any = null;
+let betaCompareChartInstance: any = null;
+
+async function loadAndRenderBetaTab(forceRefresh = false) {
+    if (!currentLoadedTicker) {
+        renderBetaTab();
+        return;
+    }
+    const tk = currentLoadedTicker.toUpperCase();
+    if (
+        !forceRefresh &&
+        betaState.loadedTicker === tk &&
+        betaState.data?.benchmark === betaState.benchmark &&
+        betaState.data?.range === betaState.range &&
+        betaState.data?.interval === betaState.interval &&
+        betaState.data?.winsorize === betaState.winsorize
+    ) {
+        renderBetaTab();
+        return;
+    }
+
+    betaState.loading = true;
+    renderBetaTab();
+
+    try {
+        const api = (window as any).electronAPI;
+        const res = api?.getBetaData
+            ? await api.getBetaData({
+                  ticker: tk,
+                  benchmark: betaState.benchmark,
+                  range: betaState.range,
+                  interval: betaState.interval,
+                  winsorize: betaState.winsorize,
+                  forceRefresh
+              })
+            : null;
+        if (currentLoadedTicker?.toUpperCase() === tk) {
+            betaState.data = res;
+            betaState.loadedTicker = tk;
+        }
+    } catch (err) {
+        console.error('Błąd ładowania BETA:', err);
+    } finally {
+        betaState.loading = false;
+        if (currentMainTab === 'beta') renderBetaTab();
+    }
+}
+
+function renderBetaTab() {
+    const container = document.getElementById('beta-container');
+    if (!container) return;
+
+    if (betaScatterChartInstance) { betaScatterChartInstance.destroy(); betaScatterChartInstance = null; }
+    if (betaCompareChartInstance) { betaCompareChartInstance.destroy(); betaCompareChartInstance = null; }
+
+    if (!currentLoadedTicker) {
+        container.innerHTML = `<div style="text-align:center; padding:60px 20px; color:var(--text-secondary);">Wybierz spółkę, aby uruchomić analizę Historical Beta (BETA).</div>`;
+        return;
+    }
+
+    if (betaState.loading) {
+        container.innerHTML = `${getWeiCSS()}<div class="wei-shell" style="padding:60px 20px; text-align:center; color:var(--text-secondary);"><i class="fa-solid fa-circle-notch fa-spin" style="margin-right:8px;"></i>Obliczanie regresji BETA (${escapeWeiHtml(currentLoadedTicker)} vs ${escapeWeiHtml(betaState.benchmark)})...</div>`;
+        return;
+    }
+
+    const d = betaState.data;
+    if (!d || d.error) {
+        container.innerHTML = `${getWeiCSS()}<div class="wei-shell" style="padding:48px 20px; text-align:center; color:#FF5252;">${escapeWeiHtml(d?.error || 'Brak danych BETA.')}</div>`;
+        return;
+    }
+
+    const s = d.stats;
+    const eqLabel = `Y = ${s.rawBeta.toFixed(3)} X ${s.alpha >= 0 ? '+' : '-'} ${Math.abs(s.alpha).toFixed(3)}`;
+
+    const benchmarks = [
+        { sym: '^GSPC', label: 'SPX Index (S&P 500)' },
+        { sym: '^IXIC', label: 'NDX / NASDAQ Comp' },
+        { sym: '^DJI',  label: 'DJI (Dow Jones)' },
+        { sym: '^RUT',  label: 'RUT (Russell 2000)' },
+        { sym: 'WIG20.WA', label: 'WIG20 (GPW)' },
+        { sym: '^GDAXI', label: 'DAX (Germany)' }
+    ];
+
+    const ranges: (typeof betaState.range)[] = ['6M', '1Y', '2Y', '3Y', '5Y'];
+
+    const statRows: [string, string][] = [
+        ['Raw BETA', s.rawBeta.toFixed(3)],
+        ['Adjusted BETA', s.adjustedBeta.toFixed(3)],
+        ['ALPHA (Intercept)', s.alpha.toFixed(3)],
+        ['R^2 (Correlation^2)', s.rSquared.toFixed(3)],
+        ['R (Correlation)', s.r.toFixed(3)],
+        ['Std Dev of Error', s.stdDevError.toFixed(3)],
+        ['Std Error of ALPHA', s.stdErrorAlpha.toFixed(3)],
+        ['Std Error of BETA', s.stdErrorBeta.toFixed(3)],
+        ['t-Test', s.tTest.toFixed(3)],
+        ['Significance (p-val)', s.significance.toFixed(4)],
+        ['Last T-Value', s.lastTValue.toFixed(3)],
+        ['Last P-Value', s.lastPValue.toFixed(3)],
+        ['Number of Points', String(s.numberOfPoints)],
+        ['Last Spread', s.lastSpread.toFixed(2)],
+        ['Last Ratio', s.lastRatio != null ? s.lastRatio.toFixed(4) : '—']
+    ];
+
+    container.innerHTML = `
+        ${getWeiCSS()}
+        <div class="wei-shell">
+            <div class="wei-banner">
+                <span>${escapeWeiHtml(d.ticker)} · BETA · Historical Beta (${escapeWeiHtml(d.startDate)} – ${escapeWeiHtml(d.endDate)})</span>
+                <button id="beta-refresh-btn" style="background:rgba(0,0,0,0.28); color:#fff; border:1px solid rgba(255,255,255,0.25); border-radius:4px; padding:3px 10px; font-size:11.5px; cursor:pointer;">
+                    <i class="fa-solid fa-rotate-right" style="margin-right:4px;"></i>Odśwież
+                </button>
+            </div>
+
+            <div class="wei-toolbar">
+                <div style="display:inline-flex; align-items:center; gap:6px;">
+                    <span class="wei-dim">Relative Index:</span>
+                    <select id="beta-bench-sel" class="wei-select">
+                        ${benchmarks.map(b => `<option value="${b.sym}" ${betaState.benchmark === b.sym ? 'selected' : ''}>${b.label}</option>`).join('')}
+                    </select>
+                </div>
+
+                <div style="display:inline-flex; align-items:center; gap:6px;">
+                    <span class="wei-dim">Period:</span>
+                    <select id="beta-interval-sel" class="wei-select">
+                        <option value="1d" ${betaState.interval === '1d' ? 'selected' : ''}>Daily</option>
+                        <option value="1wk" ${betaState.interval === '1wk' ? 'selected' : ''}>Weekly</option>
+                        <option value="1mo" ${betaState.interval === '1mo' ? 'selected' : ''}>Monthly</option>
+                    </select>
+                </div>
+
+                <div style="display:inline-flex; gap:4px;">
+                    ${ranges.map(r => `
+                        <button class="toggle-btn beta-range-btn ${betaState.range === r ? 'active' : ''}" data-range="${r}" style="font-size:11px; padding:3px 8px;">${r}</button>
+                    `).join('')}
+                </div>
+
+                <label style="margin-left:8px;">
+                    <input type="checkbox" id="beta-wins-chk" ${betaState.winsorize ? 'checked' : ''} />
+                    Winsorize 2 Std Dev
+                </label>
+
+                <span style="margin-left:auto; color:#FFB300; font-weight:700; font-size:12px;">${eqLabel}</span>
+            </div>
+
+            <!-- Główny panel: Scatter + Regression (lewo) | Statistics Table (prawo) -->
+            <div style="display:grid; grid-template-columns: minmax(380px, 1.45fr) minmax(260px, 0.85fr); gap:12px; padding:12px; align-items:stretch;">
+                <div style="display:flex; flex-direction:column; gap:12px;">
+                    <div style="height:310px; position:relative; background:rgba(0,0,0,0.28); border:1px solid var(--border-color); border-radius:5px; padding:8px;">
+                        <canvas id="beta-scatter-chart"></canvas>
+                    </div>
+                    <div style="height:175px; position:relative; background:rgba(0,0,0,0.28); border:1px solid var(--border-color); border-radius:5px; padding:8px;">
+                        <canvas id="beta-compare-chart"></canvas>
+                    </div>
+                </div>
+
+                <div style="border:1px solid var(--border-color); border-radius:5px; overflow:hidden; display:flex; flex-direction:column;">
+                    <div style="padding:7px 10px; background:rgba(150,150,150,0.08); border-bottom:1px solid var(--border-color); font-size:11.5px;">
+                        <div><strong style="color:#38bdf8;">Y = ${escapeWeiHtml(d.companyName)}</strong></div>
+                        <div><strong style="color:#FFB300;">X = ${escapeWeiHtml(d.benchmarkName)}</strong></div>
+                    </div>
+                    <table class="wei-table">
+                        <thead>
+                            <tr>
+                                <th class="left">Linear Beta</th>
+                                <th>Range 1</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            ${statRows.map(([lbl, val]) => `
+                                <tr class="wei-row">
+                                    <td class="left" style="color:#FFB300;">${lbl}</td>
+                                    <td style="font-weight:700; color:#e2e8f0;">${val}</td>
+                                </tr>
+                            `).join('')}
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+        </div>
+    `;
+
+    // 1. Wykres rozrzutu (Scatter) + linia regresji OLS
+    const sCtx = document.getElementById('beta-scatter-chart') as HTMLCanvasElement | null;
+    if (sCtx) {
+        betaScatterChartInstance = new Chart(sCtx, {
+            type: 'scatter',
+            data: {
+                datasets: [
+                    {
+                        label: `${d.ticker} vs ${d.benchmark} (%)`,
+                        data: d.points,
+                        backgroundColor: '#f59e0b',
+                        borderColor: '#fbbf24',
+                        pointStyle: 'rectRot',
+                        pointRadius: 3.8
+                    },
+                    {
+                        type: 'line',
+                        label: eqLabel,
+                        data: d.regressionLine,
+                        borderColor: '#ef4444',
+                        borderWidth: 2.2,
+                        pointRadius: 0,
+                        fill: false
+                    }
+                ]
+            },
+            options: {
+                responsive: true,
+                maintainAspectRatio: false,
+                plugins: {
+                    legend: { position: 'top', labels: { color: '#e2e8f0', boxWidth: 10, font: { size: 11 } } },
+                    tooltip: {
+                        callbacks: {
+                            label: (c: any) => {
+                                const pt = c.raw;
+                                if (pt?.date) {
+                                    return `${pt.date}: ${d.benchmark} ${pt.x.toFixed(2)}% | ${d.ticker} ${pt.y.toFixed(2)}%`;
+                                }
+                                return `${c.dataset.label}`;
+                            }
+                        }
+                    }
+                },
+                scales: {
+                    x: {
+                        title: { display: true, text: `${d.benchmark} Return (%)`, color: '#94a3b8', font: { size: 11 } },
+                        grid: { color: 'rgba(150,150,150,0.14)' },
+                        ticks: { color: '#94a3b8' }
+                    },
+                    y: {
+                        title: { display: true, text: `${d.ticker} Return (%)`, color: '#94a3b8', font: { size: 11 } },
+                        grid: { color: 'rgba(150,150,150,0.14)' },
+                        ticks: { color: '#94a3b8' }
+                    }
+                }
+            }
+        });
+    }
+
+    // 2. Dolny wykres porównawczy cen (Stock vs Benchmark na dwóch osiach Y)
+    const cCtx = document.getElementById('beta-compare-chart') as HTMLCanvasElement | null;
+    if (cCtx && d.history?.dates?.length > 0) {
+        betaCompareChartInstance = new Chart(cCtx, {
+            type: 'line',
+            data: {
+                labels: d.history.dates,
+                datasets: [
+                    {
+                        label: d.ticker,
+                        data: d.history.stockPrices,
+                        borderColor: '#f59e0b',
+                        borderWidth: 1.6,
+                        pointRadius: 0,
+                        yAxisID: 'yStock'
+                    },
+                    {
+                        label: d.benchmark,
+                        data: d.history.benchPrices,
+                        borderColor: '#94a3b8',
+                        borderWidth: 1.4,
+                        pointRadius: 0,
+                        yAxisID: 'yBench'
+                    }
+                ]
+            },
+            options: {
+                responsive: true,
+                maintainAspectRatio: false,
+                interaction: { mode: 'index', intersect: false },
+                plugins: { legend: { position: 'top', labels: { color: '#e2e8f0', boxWidth: 10, font: { size: 10.5 } } } },
+                scales: {
+                    x: { grid: { display: false }, ticks: { maxTicksLimit: 8, color: '#94a3b8', font: { size: 10 } } },
+                    yStock: { position: 'left', grid: { color: 'rgba(150,150,150,0.1)' }, ticks: { color: '#f59e0b', font: { size: 10 } } },
+                    yBench: { position: 'right', grid: { display: false }, ticks: { color: '#94a3b8', font: { size: 10 } } }
+                }
+            }
+        });
+    }
+
+    document.getElementById('beta-refresh-btn')?.addEventListener('click', () => loadAndRenderBetaTab(true));
+    document.getElementById('beta-bench-sel')?.addEventListener('change', (e) => {
+        betaState.benchmark = (e.currentTarget as HTMLSelectElement).value;
+        loadAndRenderBetaTab(false);
+    });
+    document.getElementById('beta-interval-sel')?.addEventListener('change', (e) => {
+        betaState.interval = (e.currentTarget as HTMLSelectElement).value as any;
+        loadAndRenderBetaTab(false);
+    });
+    document.getElementById('beta-wins-chk')?.addEventListener('change', (e) => {
+        betaState.winsorize = (e.currentTarget as HTMLInputElement).checked;
+        loadAndRenderBetaTab(false);
+    });
+    container.querySelectorAll('.beta-range-btn').forEach(btn => {
+        btn.addEventListener('click', (e) => {
+            betaState.range = (e.currentTarget as HTMLElement).dataset.range as any;
+            loadAndRenderBetaTab(false);
+        });
+    });
+}
+
+
+
+// ==========================================
+// --- MODUŁ IP (INVESTOR PROFILE / 13F) ---
+// ==========================================
+
+const IP_QUICK_INVESTORS = [
+    { cik: '0001067983', label: 'Berkshire Hathaway' },
+    { cik: '0001336528', label: 'Pershing Square' },
+    { cik: '0001037389', label: 'Renaissance Tech' },
+    { cik: '0001649339', label: 'Scion (Burry)' },
+    { cik: '0001350694', label: 'Bridgewater' },
+    { cik: '0001536411', label: 'Duquesne' },
+    { cik: '0001423053', label: 'Citadel' },
+    { cik: '0001697748', label: 'ARK Invest' }
+];
+
+const IP_PALETTE = [
+    '#38bdf8', '#c084fc', '#f472b6', '#fb923c', '#facc15',
+    '#4ade80', '#2dd4bf', '#60a5fa', '#a78bfa', '#94a3b8'
+];
+
+const ipState = {
+    selectedCik: '0001067983', // Domyślnie Berkshire Hathaway
+    loading: false,
+    data: null as any,
+    subTab: 'summary' as 'summary' | 'holdings',
+    breakdownMode: 'sector' as 'sector' | 'cap',
+    quarters: 6,
+
+    // Wyszukiwarka funduszy
+    investorQuery: '',
+    searchResults: [] as any[],
+    searchOpen: false,
+
+    // Filtry zakładki Holdings (lewy panel jak na screenie Bloomberga)
+    showFilters: true,
+    filterActivities: new Set<string>(),
+    filterSectors: new Set<string>(),
+    filterIndustries: new Set<string>(),
+    includeOptions: true,
+    holdingSearch: '',
+    sortBy: 'mv' as 'ticker' | 'issuer' | 'mv' | 'pctPort' | 'mvDelta' | 'shares' | 'sharesDeltaPct',
+    sortDir: 'desc' as 'asc' | 'desc',
+    displayLimit: 100
+};
+
+let ipHistoryChartInstance: any = null;
+let ipSearchDebounce: ReturnType<typeof setTimeout> | null = null;
+
+async function loadAndRenderIpTab(forceRefresh = false, cikOverride?: string) {
+    if (cikOverride) {
+        ipState.selectedCik = cikOverride;
+        ipState.filterActivities.clear();
+        ipState.filterSectors.clear();
+        ipState.filterIndustries.clear();
+        ipState.holdingSearch = '';
+        ipState.displayLimit = 100;
+    }
+
+    if (!forceRefresh && ipState.data && ipState.data.cik === ipState.selectedCik && !ipState.data.error) {
+        renderIpTab();
+        return;
+    }
+
+    ipState.loading = true;
+    renderIpTab();
+
+    try {
+        const api = (window as any).electronAPI;
+        const res = api?.getInvestorProfile
+            ? await api.getInvestorProfile({
+                  cik: ipState.selectedCik,
+                  quarters: ipState.quarters,
+                  forceRefresh
+              })
+            : { error: 'Brak podpiętego API getInvestorProfile w preload.ts.' };
+
+        ipState.data = res;
+    } catch (err: any) {
+        ipState.data = { error: err?.message || 'Błąd ładowania Investor Profile.' };
+    } finally {
+        ipState.loading = false;
+        if (currentMainTab === 'ip') renderIpTab();
+    }
+}
+
+function formatIpUsd(val: number | null | undefined, signed = false): string {
+    if (val == null || !Number.isFinite(val)) return '—';
+    const sign = val < 0 ? '-' : (signed && val > 0 ? '+' : '');
+    const abs = Math.abs(val);
+    if (abs >= 1e12) return `${sign}$${(abs / 1e12).toFixed(2)}T`;
+    if (abs >= 1e9) return `${sign}$${(abs / 1e9).toFixed(2)}B`;
+    if (abs >= 1e6) return `${sign}$${(abs / 1e6).toFixed(1)}M`;
+    if (abs >= 1e3) return `${sign}$${(abs / 1e3).toFixed(1)}K`;
+    return `${sign}$${abs.toFixed(0)}`;
+}
+
+function buildIpAboutText(d: any): string {
+    const topSectors: any[] = (d.sectorBreakdown || []).slice(0, 2);
+    const topCaps: any[] = (d.capBreakdown || []).slice(0, 2);
+    const topHoldings: any[] = (d.holdings || []).filter((h: any) => h.activity !== 'Sell Off').slice(0, 3);
+
+    const p1 = `${d.name} is an institutional ${d.instType.toLowerCase()} with total reported 13F equity assets of ${formatIpUsd(d.totalMvUsd)} invested across ${d.holdingsCount.toLocaleString('en-US')} positions (as of ${d.reportDate}).`;
+
+    const p2 = topSectors.length > 0
+        ? `By industry sector, its largest current exposures are in ${topSectors
+              .map(s => `${s.name} (${s.pctPort.toFixed(1)}%)`)
+              .join(' and ')}.`
+        : '';
+
+    const p3 = topCaps.length > 0
+        ? `By market capitalization, its largest exposures are in ${topCaps
+              .map(c => `${c.name} (${c.pctPort.toFixed(1)}%)`)
+              .join(' and ')} equities.`
+        : '';
+
+    const p4 = topHoldings.length > 0
+        ? `Top equity holdings include ${topHoldings
+              .map(h => `${h.ticker || h.issuer} (${h.pctPort.toFixed(1)}%)`)
+              .join(', ')}.`
+        : '';
+
+    return [p1, p2, p3, p4]
+        .filter(Boolean)
+        .map(p => `<p style="margin: 0 0 12px 0; color: #FFB300; line-height: 1.5; font-size: 12.5px;">${escapeWeiHtml(p)}</p>`)
+        .join('');
+}
+
+function renderIpHistoryChart(d: any) {
+    if (ipHistoryChartInstance) {
+        ipHistoryChartInstance.destroy();
+        ipHistoryChartInstance = null;
+    }
+
+    const ctx = document.getElementById('ip-history-chart') as HTMLCanvasElement | null;
+    const history: any[] = d?.history || [];
+    if (!ctx || history.length === 0) return;
+
+    const labels = history.map(h => h.quarter);
+    const isSector = ipState.breakdownMode === 'sector';
+    const breakdownList: any[] = isSector ? (d.sectorBreakdown || []) : (d.capBreakdown || []);
+    const topKeys = breakdownList.slice(0, 7).map(b => b.name);
+
+    const barDatasets: any[] = topKeys.map((key, idx) => ({
+        type: 'bar',
+        label: key,
+        data: history.map(h => (isSector ? h.sectorPcts?.[key] : h.capPcts?.[key]) ?? 0),
+        backgroundColor: IP_PALETTE[idx % IP_PALETTE.length],
+        stack: 'port',
+        yAxisID: 'yPct',
+        order: 2
+    }));
+
+    // Pozostałe kategorie zgrupowane jako "Other"
+    if (breakdownList.length > 7) {
+        barDatasets.push({
+            type: 'bar',
+            label: 'Other',
+            data: history.map(h => {
+                const map = isSector ? (h.sectorPcts || {}) : (h.capPcts || {});
+                let sum = 0;
+                for (const [k, v] of Object.entries(map)) {
+                    if (!topKeys.includes(k)) sum += Number(v) || 0;
+                }
+                return Number(sum.toFixed(2));
+            }),
+            backgroundColor: '#475569',
+            stack: 'port',
+            yAxisID: 'yPct',
+            order: 2
+        });
+    }
+
+    const lineDataset = {
+        type: 'line',
+        label: 'Total Equity Assets ($B)',
+        data: history.map(h => Number((h.totalMvUsd / 1e9).toFixed(2))),
+        borderColor: '#ffffff',
+        backgroundColor: '#ffffff',
+        borderWidth: 2.2,
+        pointRadius: 3,
+        tension: 0.15,
+        yAxisID: 'yAssets',
+        order: 1
+    };
+
+    ipHistoryChartInstance = new Chart(ctx, {
+        type: 'bar',
+        data: {
+            labels,
+            datasets: [lineDataset, ...barDatasets]
+        },
+        options: {
+            responsive: true,
+            maintainAspectRatio: false,
+            interaction: { mode: 'index', intersect: false },
+            plugins: {
+                legend: {
+                    position: 'right',
+                    labels: { color: '#cbd5e1', boxWidth: 10, font: { size: 10.5 } }
+                },
+                tooltip: {
+                    callbacks: {
+                        label: (c: any) => {
+                            if (c.dataset.yAxisID === 'yAssets') {
+                                return `${c.dataset.label}: $${Number(c.parsed.y).toFixed(2)}B`;
+                            }
+                            return `${c.dataset.label}: ${Number(c.parsed.y).toFixed(1)}%`;
+                        }
+                    }
+                }
+            },
+            scales: {
+                x: {
+                    stacked: true,
+                    grid: { display: false },
+                    ticks: { color: '#94a3b8', font: { size: 10.5 } }
+                },
+                yPct: {
+                    stacked: true,
+                    position: 'left',
+                    min: 0,
+                    max: 100,
+                    title: { display: true, text: '% Port', color: '#94a3b8', font: { size: 10.5 } },
+                    grid: { color: 'rgba(150,150,150,0.12)' },
+                    ticks: { color: '#94a3b8', font: { size: 10 }, callback: (v: any) => `${v}%` }
+                },
+                yAssets: {
+                    position: 'right',
+                    title: { display: true, text: 'Total Equity Assets ($B)', color: '#e2e8f0', font: { size: 10.5 } },
+                    grid: { drawOnChartArea: false },
+                    ticks: { color: '#e2e8f0', font: { size: 10 }, callback: (v: any) => `$${v}B` }
+                }
+            }
+        }
+    });
+}
+
+function renderIpTab() {
+    const container = document.getElementById('ip-container');
+    if (!container) return;
+
+    if (ipHistoryChartInstance) {
+        ipHistoryChartInstance.destroy();
+        ipHistoryChartInstance = null;
+    }
+
+    const d = ipState.data;
+
+    const searchDropdownHtml =
+        ipState.searchOpen && ipState.searchResults.length > 0
+            ? `<div id="ip-search-dropdown" style="position:absolute; top:100%; left:0; width:390px; max-width:90vw; max-height:280px; overflow-y:auto; background:#111622; border:1px solid #d97706; border-radius:4px; z-index:999; box-shadow:0 10px 28px rgba(0,0,0,0.6);">
+                   ${ipState.searchResults
+                       .map(
+                           r => `
+                       <div class="ip-search-opt" data-cik="${escapeWeiHtml(r.cik)}"
+                           style="padding:7px 10px; cursor:pointer; border-bottom:1px solid rgba(150,150,150,0.12); display:flex; justify-content:space-between; gap:8px;">
+                           <div>
+                               <div style="color:#FFB300; font-weight:700; font-size:12px;">${escapeWeiHtml(r.name)}</div>
+                               <div style="color:#94a3b8; font-size:10.5px;">${escapeWeiHtml(r.manager || r.instType)}</div>
+                           </div>
+                           <span style="color:#64748b; font-size:10.5px; white-space:nowrap;">CIK ${escapeWeiHtml(r.cik)}</span>
+                       </div>`
+                       )
+                       .join('')}
+               </div>`
+            : '';
+
+    const quickChipsHtml = IP_QUICK_INVESTORS.map(inv => `
+        <button class="toggle-btn ip-quick-btn ${ipState.selectedCik === inv.cik ? 'active' : ''}" data-cik="${inv.cik}"
+            style="font-size:11px; padding:3px 8px;">
+            ${escapeWeiHtml(inv.label)}
+        </button>
+    `).join('');
+
+    let mainBodyHtml = '';
+
+    if (ipState.loading) {
+        mainBodyHtml = `
+            <div style="padding: 64px 20px; text-align: center; color: var(--text-secondary);">
+                <i class="fa-solid fa-circle-notch fa-spin" style="font-size: 20px; margin-bottom: 10px; display: block; color: #FFB300;"></i>
+                Pobieranie raportów SEC 13F-HR, mapowanie CUSIP → Ticker i sektorów...
+            </div>`;
+    } else if (!d || d.error) {
+        mainBodyHtml = `
+            <div style="padding: 48px 20px; text-align: center; color: #FF5252;">
+                ${escapeWeiHtml(d?.error || 'Nie udało się załadować profilu inwestora.')}
+            </div>`;
+    } else if (ipState.subTab === 'summary') {
+        const activeBreakdown: any[] = ipState.breakdownMode === 'sector' ? (d.sectorBreakdown || []) : (d.capBreakdown || []);
+
+        mainBodyHtml = `
+            <!-- Pasek metadanych funduszu (jak górna część 1. screena Bloomberga) -->
+            <div style="display:grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap:8px 18px; padding:10px 14px; border-bottom:1px solid var(--border-color); font-size:12px; background:rgba(150,150,150,0.03);">
+                <div style="display:flex; flex-direction:column; gap:4px;">
+                    <div style="display:flex; justify-content:space-between;"><span class="wei-dim">Total Equity Assets</span><strong style="color:#e2e8f0;">${formatIpUsd(d.totalMvUsd)}</strong></div>
+                    <div style="display:flex; justify-content:space-between;"><span class="wei-dim">Holdings</span><strong style="color:#e2e8f0;">${d.holdingsCount.toLocaleString('en-US')}</strong></div>
+                    <div style="display:flex; justify-content:space-between;"><span class="wei-dim">Report Period</span><strong style="color:#e2e8f0;">${escapeWeiHtml(d.quarterLabel)} (${escapeWeiHtml(d.reportDate)})</strong></div>
+                    <div style="display:flex; justify-content:space-between;"><span class="wei-dim">Filing Date</span><strong style="color:#e2e8f0;">${escapeWeiHtml(d.filingDate)}</strong></div>
+                </div>
+                <div style="display:flex; flex-direction:column; gap:4px;">
+                    <div style="display:flex; justify-content:space-between;"><span class="wei-dim">Inst Type</span><strong style="color:#e2e8f0;">${escapeWeiHtml(d.instType)}</strong></div>
+                    <div style="display:flex; justify-content:space-between;"><span class="wei-dim">Management Style</span><strong style="color:#e2e8f0;">${escapeWeiHtml(d.style)}</strong></div>
+                    <div style="display:flex; justify-content:space-between;"><span class="wei-dim">Filer Type</span><strong style="color:#e2e8f0;">${escapeWeiHtml(d.filerType)} · CIK ${escapeWeiHtml(d.cik)}</strong></div>
+                    ${d.manager ? `<div style="display:flex; justify-content:space-between;"><span class="wei-dim">Manager</span><strong style="color:#FFB300;">${escapeWeiHtml(d.manager)}</strong></div>` : ''}
+                </div>
+                <div style="display:flex; flex-direction:column; gap:4px;">
+                    <div style="display:flex; justify-content:space-between; gap:8px;"><span class="wei-dim">Address</span><span style="color:#e2e8f0; text-align:right;">${escapeWeiHtml(d.address)}</span></div>
+                    <div style="display:flex; justify-content:space-between; gap:8px;">
+                        <span class="wei-dim">SEC Filing</span>
+                        <button id="ip-open-sec-btn" style="background:none; border:none; color:#60a5fa; cursor:pointer; padding:0; font-size:12px;">Open 13F-HR Index ↗</button>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Dwukolumnowy układ Summary: About (lewo) | Historical Breakdown + Tabela (prawo) -->
+            <div style="display:grid; grid-template-columns: minmax(260px, 0.85fr) minmax(380px, 1.45fr); gap:14px; padding:14px; align-items:start;">
+                <div style="border:1px solid var(--border-color); border-radius:5px; padding:12px 14px; background:rgba(0,0,0,0.2);">
+                    <div style="font-size:13px; font-weight:700; color:#e2e8f0; border-bottom:1px solid var(--border-color); padding-bottom:6px; margin-bottom:10px;">About</div>
+                    ${buildIpAboutText(d)}
+                </div>
+
+                <div style="display:flex; flex-direction:column; gap:12px;">
+                    <div style="border:1px solid var(--border-color); border-radius:5px; padding:10px 12px; background:rgba(0,0,0,0.2);">
+                        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px; flex-wrap:wrap; gap:8px;">
+                            <strong style="font-size:13px; color:#e2e8f0;">Historical Breakdown</strong>
+                            <div style="display:flex; gap:8px; align-items:center; font-size:12px;">
+                                <span class="wei-dim">Breakdown by:</span>
+                                <button class="toggle-btn ip-bd-btn ${ipState.breakdownMode === 'sector' ? 'active' : ''}" data-bd="sector" style="font-size:11px; padding:3px 9px;">Sector</button>
+                                <button class="toggle-btn ip-bd-btn ${ipState.breakdownMode === 'cap' ? 'active' : ''}" data-bd="cap" style="font-size:11px; padding:3px 9px;">Market Cap</button>
+                            </div>
+                        </div>
+                        <div style="height:220px; position:relative;">
+                            <canvas id="ip-history-chart"></canvas>
+                        </div>
+                    </div>
+
+                    <div style="border:1px solid var(--border-color); border-radius:5px; overflow:hidden;">
+                        <table class="wei-table">
+                            <thead>
+                                <tr>
+                                    <th class="left">${ipState.breakdownMode === 'sector' ? 'Sector' : 'Market Cap'}</th>
+                                    <th>%Port</th>
+                                    <th>MV ▼</th>
+                                    <th>MV Δ (QoQ)</th>
+                                    <th># Sec</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                ${activeBreakdown
+                                    .map(b => {
+                                        const dCls = b.mvDelta == null ? 'wei-dim' : b.mvDelta >= 0 ? 'wei-pos' : 'wei-neg';
+                                        return `
+                                            <tr class="wei-row ip-summary-bd-row" data-bd-name="${escapeWeiHtml(b.name)}" title="Kliknij, aby przefiltrować Holdings">
+                                                <td class="left wei-idx-name">${escapeWeiHtml(b.name)}</td>
+                                                <td style="color:#e2e8f0; font-weight:600;">${b.pctPort.toFixed(1)}%</td>
+                                                <td style="color:#FFB300; font-weight:600;">${formatIpUsd(b.mv)}</td>
+                                                <td class="${dCls}">${formatIpUsd(b.mvDelta, true)}</td>
+                                                <td style="color:#FFB300;">${b.count}</td>
+                                            </tr>`;
+                                    })
+                                    .join('')}
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+            </div>
+        `;
+    } else {
+        // --- ZAKŁADKA HOLDINGS (jak na 2. screenie Bloomberga) ---
+        const allHoldings: any[] = d.holdings || [];
+        const q = ipState.holdingSearch.trim().toLowerCase();
+
+        const filtered = allHoldings.filter(h => {
+            if (!ipState.includeOptions && h.putCall !== 'SH') return false;
+            if (ipState.filterActivities.size > 0 && !ipState.filterActivities.has(h.activity)) return false;
+            if (ipState.filterSectors.size > 0 && !ipState.filterSectors.has(h.sector)) return false;
+            if (ipState.filterIndustries.size > 0 && !ipState.filterIndustries.has(h.industry)) return false;
+            if (q && !`${h.ticker || ''} ${h.issuer} ${h.cusip} ${h.sector}`.toLowerCase().includes(q)) return false;
+            return true;
+        });
+
+        const dir = ipState.sortDir === 'asc' ? 1 : -1;
+        const sk = ipState.sortBy;
+        filtered.sort((a, b) => {
+            const va = a[sk];
+            const vb = b[sk];
+            if (va == null && vb == null) return 0;
+            if (va == null) return 1;
+            if (vb == null) return -1;
+            if (typeof va === 'string' && typeof vb === 'string') return va.localeCompare(vb) * dir;
+            return (Number(va) - Number(vb)) * dir;
+        });
+
+        const filteredMv = filtered.reduce((s, h) => s + (h.mv || 0), 0);
+        const filteredMvDelta = filtered.reduce((s, h) => s + (h.mvDelta || 0), 0);
+        const filteredPctPort = d.totalMvUsd > 0 ? (filteredMv / d.totalMvUsd) * 100 : 0;
+
+        const arrow = (k: string) => (ipState.sortBy === k ? (ipState.sortDir === 'asc' ? ' ▲' : ' ▼') : '');
+        const actBadge = (act: string) => {
+            const map: Record<string, { bg: string; fg: string }> = {
+                'New Buy':   { bg: 'rgba(56,189,248,0.2)',  fg: '#38bdf8' },
+                'Increased': { bg: 'rgba(60,216,89,0.2)',   fg: '#3CD859' },
+                'Decreased': { bg: 'rgba(255,179,0,0.2)',   fg: '#FFB300' },
+                'Static':    { bg: 'rgba(148,163,184,0.16)', fg: '#94a3b8' },
+                'Sell Off':  { bg: 'rgba(255,82,82,0.2)',   fg: '#FF5252' }
+            };
+            const st = map[act] || map['Static'];
+            return `<span style="background:${st.bg}; color:${st.fg}; padding:1px 6px; border-radius:3px; font-size:10px; font-weight:700;">${act}</span>`;
+        };
+
+        const actItems = [
+            { key: 'Increased', label: 'Increased Holdings', val: `${d.activityPct.increased.toFixed(1)}%` },
+            { key: 'Decreased', label: 'Decreased Holdings', val: `${d.activityPct.decreased.toFixed(1)}%` },
+            { key: 'New Buy',   label: 'New Buys',           val: `${d.activityPct.newBuy.toFixed(1)}%` },
+            { key: 'Static',    label: 'Static Holdings',    val: `${d.activityPct.static.toFixed(1)}%` },
+            { key: 'Sell Off',  label: 'Sell Offs',          val: `${d.activityPct.soldOutCount} pos.` }
+        ];
+
+        const hasActiveFilters =
+            ipState.filterActivities.size > 0 ||
+            ipState.filterSectors.size > 0 ||
+            ipState.filterIndustries.size > 0 ||
+            !ipState.includeOptions;
+
+        const leftFiltersHtml = ipState.showFilters
+            ? `<div style="border-right:1px solid var(--border-color); padding:10px; display:flex; flex-direction:column; gap:12px; font-size:11.5px; background:rgba(150,150,150,0.03); max-height:74vh; overflow-y:auto;">
+                   <div style="display:flex; justify-content:space-between; align-items:center;">
+                       <strong style="color:#e2e8f0;">Filters</strong>
+                       ${hasActiveFilters ? `<button id="ip-clear-filters" style="background:none; border:none; color:#60a5fa; cursor:pointer; font-size:11px; padding:0;">Clear all</button>` : ''}
+                   </div>
+
+                   <label style="display:flex; align-items:center; gap:6px; cursor:pointer; color:#cbd5e1;">
+                       <input type="checkbox" id="ip-chk-options" ${ipState.includeOptions ? 'checked' : ''} />
+                       Include CALL / PUT options
+                   </label>
+
+                   <div>
+                       <div style="font-weight:700; color:#e2e8f0; margin-bottom:5px;">▾ Activity</div>
+                       ${actItems
+                           .map(
+                               it => `
+                           <label style="display:flex; justify-content:space-between; align-items:center; padding:2px 0; cursor:pointer;">
+                               <span style="display:inline-flex; align-items:center; gap:6px; color:#FFB300;">
+                                   <input type="checkbox" class="ip-flt-act" data-val="${it.key}" ${ipState.filterActivities.has(it.key) ? 'checked' : ''} />
+                                   ${it.label}
+                               </span>
+                               <span class="wei-dim">${it.val}</span>
+                           </label>`
+                           )
+                           .join('')}
+                   </div>
+
+                   <div>
+                       <div style="font-weight:700; color:#e2e8f0; margin-bottom:5px;">▾ Sector</div>
+                       ${(d.sectorBreakdown || [])
+                           .slice(0, 12)
+                           .map(
+                               (s: any) => `
+                           <label style="display:flex; justify-content:space-between; align-items:center; padding:2px 0; cursor:pointer; gap:6px;">
+                               <span style="display:inline-flex; align-items:center; gap:6px; color:#FFB300; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">
+                                   <input type="checkbox" class="ip-flt-sec" data-val="${escapeWeiHtml(s.name)}" ${ipState.filterSectors.has(s.name) ? 'checked' : ''} />
+                                   ${escapeWeiHtml(s.name)}
+                               </span>
+                               <span class="wei-dim">${s.pctPort.toFixed(1)}%</span>
+                           </label>`
+                           )
+                           .join('')}
+                   </div>
+
+                   <div>
+                       <div style="font-weight:700; color:#e2e8f0; margin-bottom:5px;">▾ Top Industries</div>
+                       ${(d.industryBreakdown || [])
+                           .slice(0, 8)
+                           .map(
+                               (ind: any) => `
+                           <label style="display:flex; justify-content:space-between; align-items:center; padding:2px 0; cursor:pointer; gap:6px;">
+                               <span style="display:inline-flex; align-items:center; gap:6px; color:#FFB300; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;" title="${escapeWeiHtml(ind.name)}">
+                                   <input type="checkbox" class="ip-flt-ind" data-val="${escapeWeiHtml(ind.name)}" ${ipState.filterIndustries.has(ind.name) ? 'checked' : ''} />
+                                   ${escapeWeiHtml(ind.name)}
+                               </span>
+                               <span class="wei-dim">${ind.pctPort.toFixed(1)}%</span>
+                           </label>`
+                           )
+                           .join('')}
+                   </div>
+               </div>`
+            : '';
+
+        const visibleRows = filtered.slice(0, ipState.displayLimit);
+
+        mainBodyHtml = `
+            <div style="display:grid; grid-template-columns: ${ipState.showFilters ? '235px minmax(0,1fr)' : '1fr'}; align-items:start;">
+                ${leftFiltersHtml}
+                <div style="display:flex; flex-direction:column;">
+                    <!-- Pasek KPI nad tabelą Holdings -->
+                    <div class="wei-toolbar" style="justify-content:space-between; font-size:12px;">
+                        <div style="display:flex; gap:14px; align-items:center; flex-wrap:wrap;">
+                            <button id="ip-toggle-filters" class="toggle-btn" style="font-size:11px; padding:3px 8px;">
+                                ${ipState.showFilters ? '« Hide Filters' : '» Show Filters'}
+                            </button>
+                            <span>MV <strong style="color:#FFB300;">${formatIpUsd(filteredMv)}</strong></span>
+                            <span>MV Δ vs Prev <strong class="${filteredMvDelta >= 0 ? 'wei-pos' : 'wei-neg'}">${formatIpUsd(filteredMvDelta, true)}</strong></span>
+                            <span># Sec <strong>${filtered.length.toLocaleString('en-US')}</strong></span>
+                            <span>%Port <strong>${filteredPctPort.toFixed(1)}%</strong></span>
+                        </div>
+                        <input id="ip-holdings-search" type="text" value="${escapeWeiHtml(ipState.holdingSearch)}"
+                            placeholder="Filtruj ticker / spółkę..."
+                            style="padding:4px 8px; border-radius:4px; border:1px solid var(--border-color); background:#141824; color:#e2e8f0; font-size:11.5px; width:190px; outline:none;" />
+                    </div>
+
+                    <div style="overflow-x:auto; max-height:70vh; overflow-y:auto;">
+                        <table class="wei-table">
+                            <thead style="position:sticky; top:0; z-index:2;">
+                                <tr>
+                                    <th class="left" style="width:42px;">#</th>
+                                    <th class="left ip-sort-th" data-sort="ticker" style="cursor:pointer;">Ticker${arrow('ticker')}</th>
+                                    <th class="left ip-sort-th" data-sort="issuer" style="cursor:pointer;">Security${arrow('issuer')}</th>
+                                    <th class="left">Activity</th>
+                                    <th class="ip-sort-th" data-sort="mv" style="cursor:pointer;">MV${arrow('mv')}</th>
+                                    <th class="ip-sort-th" data-sort="pctPort" style="cursor:pointer;">%Port${arrow('pctPort')}</th>
+                                    <th class="ip-sort-th" data-sort="mvDelta" style="cursor:pointer;">MV Δ vs Prev${arrow('mvDelta')}</th>
+                                    <th class="ip-sort-th" data-sort="shares" style="cursor:pointer;">Shares${arrow('shares')}</th>
+                                    <th class="ip-sort-th" data-sort="sharesDeltaPct" style="cursor:pointer;">Shrs Δ%${arrow('sharesDeltaPct')}</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                ${visibleRows.length === 0
+                                    ? `<tr><td colspan="9" style="text-align:center; padding:36px;" class="wei-dim">Brak pozycji spełniających wybrane filtry.</td></tr>`
+                                    : visibleRows
+                                          .map((h, i) => {
+                                              const mvCls = h.mvDelta == null ? 'wei-dim' : h.mvDelta >= 0 ? 'wei-pos' : 'wei-neg';
+                                              const shCls = h.sharesDeltaPct == null ? 'wei-dim' : h.sharesDeltaPct >= 0 ? 'wei-pos' : 'wei-neg';
+                                              const optTag = h.putCall !== 'SH'
+                                                  ? `<span style="background:rgba(168,85,247,0.22); color:#c084fc; font-size:9.5px; font-weight:700; padding:1px 4px; border-radius:3px; margin-left:4px;">${h.putCall}</span>`
+                                                  : '';
+
+                                              return `
+                                                <tr class="wei-row ${h.ticker ? 'ip-holding-row' : ''}" data-ticker="${escapeWeiHtml(h.ticker || '')}"
+                                                    style="${h.ticker ? 'cursor:pointer;' : 'cursor:default;'}">
+                                                    <td class="left wei-dim">${i + 1})</td>
+                                                    <td class="left">
+                                                        ${h.ticker
+                                                            ? `<span style="color:#FFB300; font-weight:700;">${escapeWeiHtml(h.ticker)}</span>`
+                                                            : `<span class="wei-dim" style="font-size:10.5px;">${escapeWeiHtml(h.cusip)}</span>`}
+                                                        ${optTag}
+                                                    </td>
+                                                    <td class="left" style="color:#e2e8f0; max-width:250px; overflow:hidden; text-overflow:ellipsis;" title="${escapeWeiHtml(h.issuer)} · ${escapeWeiHtml(h.sector)}">
+                                                        ${escapeWeiHtml(h.issuer)}
+                                                    </td>
+                                                    <td class="left">${actBadge(h.activity)}</td>
+                                                    <td style="color:#FFB300; font-weight:700;">${formatIpUsd(h.mv)}</td>
+                                                    <td style="color:#e2e8f0;">${h.pctPort.toFixed(2)}%</td>
+                                                    <td class="${mvCls}">${formatIpUsd(h.mvDelta, true)}</td>
+                                                    <td style="color:#cbd5e1;">${formatCompactQty(h.shares)}</td>
+                                                    <td class="${shCls}">${h.sharesDeltaPct != null ? `${h.sharesDeltaPct >= 0 ? '+' : ''}${h.sharesDeltaPct.toFixed(1)}%` : '—'}</td>
+                                                </tr>`;
+                                          })
+                                          .join('')}
+                            </tbody>
+                        </table>
+                        ${filtered.length > ipState.displayLimit ? `
+                        <div style="text-align:center; padding:10px;">
+                            <button id="ip-load-more" class="toggle-btn" style="font-size:11.5px; padding:5px 14px;">
+                                Pokaż więcej (${visibleRows.length} z ${filtered.length})
+                            </button>
+                        </div>` : ''}
+                    </div>
+                </div>
+            </div>
+        `;
+    }
+
+    container.innerHTML = `
+        ${getWeiCSS()}
+        <div class="wei-shell">
+            <!-- Górny pasek w stylu Bloomberga -->
+            <div class="wei-banner">
+                <div style="display:flex; align-items:center; gap:10px; position:relative;">
+                    <div style="position:relative;">
+                        <input id="ip-investor-search" type="text" value="${escapeWeiHtml(ipState.investorQuery)}"
+                            placeholder="<Search 13F Fund / CIK>"
+                            style="background:#d97706; color:#111; font-weight:700; border:none; border-radius:3px; padding:4px 9px; font-size:12px; width:215px; outline:none;" />
+                        ${searchDropdownHtml}
+                    </div>
+                    <span>IP · Investor Profile</span>
+                </div>
+                <button id="ip-refresh-btn" style="background:rgba(0,0,0,0.28); color:#fff; border:1px solid rgba(255,255,255,0.25); border-radius:4px; padding:3px 10px; font-size:11.5px; cursor:pointer;">
+                    <i class="fa-solid fa-rotate-right" style="margin-right:5px;"></i>Odśwież
+                </button>
+            </div>
+
+            <!-- Szybki wybór topowych funduszy -->
+            <div class="wei-toolbar" style="gap:5px;">
+                <span class="wei-dim" style="font-size:11px; margin-right:4px;">Popularne 13F:</span>
+                ${quickChipsHtml}
+            </div>
+
+            <!-- Nazwa aktualnego funduszu + zakładki Summary / Holdings -->
+            <div style="padding:8px 14px 0 14px; border-bottom:1px solid var(--border-color); background:rgba(150,150,150,0.04);">
+                <div style="display:flex; align-items:baseline; gap:14px; margin-bottom:8px; flex-wrap:wrap;">
+                    <span style="color:#38bdf8; font-size:15px; font-weight:700;">${escapeWeiHtml(d?.name || 'Investor Profile')}</span>
+                    <span style="color:#FFB300; font-size:12px;">Currency <strong style="color:#e2e8f0;">USD</strong></span>
+                    ${d?.prevQuarterLabel ? `<span class="wei-dim" style="font-size:11.5px;">Porównanie: ${escapeWeiHtml(d.quarterLabel)} vs ${escapeWeiHtml(d.prevQuarterLabel)}</span>` : ''}
+                </div>
+                <div style="display:flex; gap:4px;">
+                    <button class="toggle-btn ip-subtab-btn ${ipState.subTab === 'summary' ? 'active' : ''}" data-sub="summary"
+                        style="border-bottom-left-radius:0; border-bottom-right-radius:0; font-size:12px; padding:5px 16px;">
+                        Summary
+                    </button>
+                    <button class="toggle-btn ip-subtab-btn ${ipState.subTab === 'holdings' ? 'active' : ''}" data-sub="holdings"
+                        style="border-bottom-left-radius:0; border-bottom-right-radius:0; font-size:12px; padding:5px 16px;">
+                        Holdings ${d?.holdingsCount ? `(${d.holdingsCount.toLocaleString('en-US')})` : ''}
+                    </button>
+                </div>
+            </div>
+
+            ${mainBodyHtml}
+        </div>
+    `;
+
+    // Wykres Historical Breakdown w zakładce Summary
+    if (!ipState.loading && d && !d.error && ipState.subTab === 'summary') {
+        renderIpHistoryChart(d);
+    }
+
+    // --- EVENT LISTENERY ---
+    document.getElementById('ip-refresh-btn')?.addEventListener('click', () => loadAndRenderIpTab(true));
+
+    container.querySelectorAll('.ip-quick-btn').forEach(btn => {
+        btn.addEventListener('click', (e) => {
+            const cik = (e.currentTarget as HTMLElement).dataset.cik;
+            if (cik) {
+                ipState.searchOpen = false;
+                loadAndRenderIpTab(false, cik);
+            }
+        });
+    });
+
+    container.querySelectorAll('.ip-subtab-btn').forEach(btn => {
+        btn.addEventListener('click', (e) => {
+            ipState.subTab = (e.currentTarget as HTMLElement).dataset.sub as 'summary' | 'holdings';
+            renderIpTab();
+        });
+    });
+
+    // Wyszukiwarka funduszy 13F
+    const invInput = document.getElementById('ip-investor-search') as HTMLInputElement | null;
+    invInput?.addEventListener('focus', async () => {
+        if (ipState.searchResults.length === 0) {
+            const api = (window as any).electronAPI;
+            ipState.searchResults = api?.searchInvestors ? await api.searchInvestors(ipState.investorQuery) : [];
+        }
+        ipState.searchOpen = true;
+        renderIpTab();
+        const fresh = document.getElementById('ip-investor-search') as HTMLInputElement | null;
+        fresh?.focus();
+    });
+
+    invInput?.addEventListener('input', (e) => {
+        ipState.investorQuery = (e.currentTarget as HTMLInputElement).value;
+        ipState.searchOpen = true;
+        if (ipSearchDebounce) clearTimeout(ipSearchDebounce);
+        ipSearchDebounce = setTimeout(async () => {
+            const api = (window as any).electronAPI;
+            ipState.searchResults = api?.searchInvestors ? await api.searchInvestors(ipState.investorQuery) : [];
+            if (currentMainTab === 'ip') {
+                renderIpTab();
+                const fresh = document.getElementById('ip-investor-search') as HTMLInputElement | null;
+                if (fresh) {
+                    fresh.focus();
+                    fresh.setSelectionRange(fresh.value.length, fresh.value.length);
+                }
+            }
+        }, 280);
+    });
+
+    container.querySelectorAll('.ip-search-opt').forEach(opt => {
+        opt.addEventListener('click', (e) => {
+            const cik = (e.currentTarget as HTMLElement).dataset.cik;
+            ipState.searchOpen = false;
+            ipState.investorQuery = '';
+            if (cik) loadAndRenderIpTab(false, cik);
+        });
+    });
+
+    // Summary listenery
+    document.getElementById('ip-open-sec-btn')?.addEventListener('click', () => {
+        if (d?.filingUrl) openInAppDoc(d.filingUrl, `${d.name} · 13F-HR (${d.reportDate})`);
+    });
+
+    container.querySelectorAll('.ip-bd-btn').forEach(btn => {
+        btn.addEventListener('click', (e) => {
+            ipState.breakdownMode = (e.currentTarget as HTMLElement).dataset.bd as 'sector' | 'cap';
+            renderIpTab();
+        });
+    });
+
+    container.querySelectorAll('.ip-summary-bd-row').forEach(row => {
+        row.addEventListener('click', (e) => {
+            const name = (e.currentTarget as HTMLElement).dataset.bdName;
+            if (!name || ipState.breakdownMode !== 'sector') return;
+            ipState.filterSectors = new Set([name]);
+            ipState.subTab = 'holdings';
+            renderIpTab();
+        });
+    });
+
+    // Holdings listenery
+    document.getElementById('ip-toggle-filters')?.addEventListener('click', () => {
+        ipState.showFilters = !ipState.showFilters;
+        renderIpTab();
+    });
+
+    document.getElementById('ip-clear-filters')?.addEventListener('click', () => {
+        ipState.filterActivities.clear();
+        ipState.filterSectors.clear();
+        ipState.filterIndustries.clear();
+        ipState.includeOptions = true;
+        renderIpTab();
+    });
+
+    document.getElementById('ip-chk-options')?.addEventListener('change', (e) => {
+        ipState.includeOptions = (e.currentTarget as HTMLInputElement).checked;
+        renderIpTab();
+    });
+
+    const bindSetFilter = (selector: string, targetSet: Set<string>) => {
+        container.querySelectorAll(selector).forEach(chk => {
+            chk.addEventListener('change', (e) => {
+                const el = e.currentTarget as HTMLInputElement;
+                const val = el.dataset.val!;
+                if (el.checked) targetSet.add(val);
+                else targetSet.delete(val);
+                ipState.displayLimit = 100;
+                renderIpTab();
+            });
+        });
+    };
+    bindSetFilter('.ip-flt-act', ipState.filterActivities);
+    bindSetFilter('.ip-flt-sec', ipState.filterSectors);
+    bindSetFilter('.ip-flt-ind', ipState.filterIndustries);
+
+    const hSearch = document.getElementById('ip-holdings-search') as HTMLInputElement | null;
+    hSearch?.addEventListener('input', (e) => {
+        ipState.holdingSearch = (e.currentTarget as HTMLInputElement).value;
+        ipState.displayLimit = 100;
+        renderIpTab();
+        const fresh = document.getElementById('ip-holdings-search') as HTMLInputElement | null;
+        if (fresh) {
+            fresh.focus();
+            fresh.setSelectionRange(fresh.value.length, fresh.value.length);
+        }
+    });
+
+    container.querySelectorAll('.ip-sort-th').forEach(th => {
+        th.addEventListener('click', (e) => {
+            const k = (e.currentTarget as HTMLElement).dataset.sort as typeof ipState.sortBy;
+            if (ipState.sortBy === k) ipState.sortDir = ipState.sortDir === 'desc' ? 'asc' : 'desc';
+            else {
+                ipState.sortBy = k;
+                ipState.sortDir = k === 'ticker' || k === 'issuer' ? 'asc' : 'desc';
+            }
+            renderIpTab();
+        });
+    });
+
+    document.getElementById('ip-load-more')?.addEventListener('click', () => {
+        ipState.displayLimit += 100;
+        renderIpTab();
+    });
+
+    container.querySelectorAll('.ip-holding-row').forEach(row => {
+        row.addEventListener('click', (e) => {
+            const tk = (e.currentTarget as HTMLElement).dataset.ticker;
+            if (tk) openScreenerTicker(tk, 'overview');
+        });
+    });
+}
+
+
+
+// ==========================================
+// --- MODUŁ OMON (OPTION MONITOR) ---
+// ==========================================
+
+const omonState = {
+    loading: false,
+    loadedTicker: null as string | null,
+    selectedExp: null as string | null,
+    data: null as any,
+    viewMode: 'straddle' as 'straddle' | 'calls' | 'puts',
+    strikesRange: '20' as '10' | '20' | '40' | 'all',
+    moneyness: 'all' as 'all' | 'itm' | 'otm',
+    showGreeks: true
+};
+
+async function loadAndRenderOmonTab(forceRefresh = false, expOverride?: string | null) {
+    if (!currentLoadedTicker) {
+        renderOmonTab();
+        return;
+    }
+
+    const tk = currentLoadedTicker.toUpperCase();
+    if (expOverride !== undefined) {
+        omonState.selectedExp = expOverride;
+    }
+
+    const expMatches = !omonState.selectedExp || omonState.data?.activeExpiration === omonState.selectedExp;
+    if (!forceRefresh && omonState.loadedTicker === tk && omonState.data && !omonState.data.error && expMatches) {
+        renderOmonTab();
+        return;
+    }
+
+    omonState.loading = true;
+    renderOmonTab();
+
+    try {
+        const api = (window as any).electronAPI;
+        const res = api?.getOptionChain
+            ? await api.getOptionChain({
+                  ticker: tk,
+                  expirationIso: omonState.selectedExp || undefined,
+                  forceRefresh
+              })
+            : { error: 'Brak metody getOptionChain w preload.ts.' };
+
+        if (currentLoadedTicker?.toUpperCase() === tk) {
+            omonState.data = res;
+            omonState.loadedTicker = tk;
+            if (res?.activeExpiration) {
+                omonState.selectedExp = res.activeExpiration;
+            }
+        }
+    } catch (err: any) {
+        if (currentLoadedTicker?.toUpperCase() === tk) {
+            omonState.data = { error: err?.message || 'Błąd ładowania Option Monitor.' };
+        }
+    } finally {
+        omonState.loading = false;
+        if (currentMainTab === 'omon') renderOmonTab();
+    }
+}
+
+function fmtOptNum(v: number | null | undefined, dec = 2): string {
+    return v != null && Number.isFinite(v) ? v.toFixed(dec) : '—';
+}
+
+function fmtOptInt(v: number | null | undefined): string {
+    return v != null && Number.isFinite(v) && v > 0 ? Math.round(v).toLocaleString('en-US') : '—';
+}
+
+function calcDteLabel(iso: string): string {
+    const ms = Date.parse(`${iso}T21:00:00Z`) - Date.now();
+    const days = Math.max(0, Math.ceil(ms / 86400000));
+    return `${iso} (${days}d)`;
+}
+
+function filterStrikesAroundAtm<T extends { strike: number }>(rows: T[], atmStrike: number | null): T[] {
+    if (omonState.strikesRange === 'all' || atmStrike == null || rows.length === 0) return rows;
+    const half = Number(omonState.strikesRange) / 2;
+    let atmIdx = 0;
+    let bestDiff = Infinity;
+    rows.forEach((r, idx) => {
+        const diff = Math.abs(r.strike - atmStrike);
+        if (diff < bestDiff) {
+            bestDiff = diff;
+            atmIdx = idx;
+        }
+    });
+    const start = Math.max(0, atmIdx - half);
+    const end = Math.min(rows.length, atmIdx + half + 1);
+    return rows.slice(start, end);
+}
+
+function renderOmonTab() {
+    const container = document.getElementById('omon-container');
+    if (!container) return;
+
+    if (!currentLoadedTicker) {
+        container.innerHTML = `<div style="text-align:center; padding:60px 20px; color:var(--text-secondary);">Wybierz spółkę, aby otworzyć Option Monitor (OMON).</div>`;
+        return;
+    }
+
+    if (omonState.loading) {
+        container.innerHTML = `
+            ${getWeiCSS()}
+            <div class="wei-shell" style="padding:60px 20px; text-align:center; color:var(--text-secondary);">
+                <i class="fa-solid fa-circle-notch fa-spin" style="margin-right:8px; color:#FFB300;"></i>
+                Pobieranie łańcucha opcji (OMON) i obliczanie Greeks dla <strong>${escapeWeiHtml(currentLoadedTicker)}</strong>...
+            </div>`;
+        return;
+    }
+
+    const d = omonState.data;
+    if (!d || d.error) {
+        container.innerHTML = `
+            ${getWeiCSS()}
+            <div class="wei-shell" style="padding:48px 20px; text-align:center; color:#FF5252;">
+                ${escapeWeiHtml(d?.error || `Brak danych opcyjnych dla ${currentLoadedTicker}.`)}
+                <div style="margin-top:12px;">
+                    <button id="omon-retry-btn" class="toggle-btn" style="font-size:12px; padding:5px 12px;">Spróbuj ponownie</button>
+                </div>
+            </div>`;
+        document.getElementById('omon-retry-btn')?.addEventListener('click', () => loadAndRenderOmonTab(true));
+        return;
+    }
+
+    const chgCls = (d.changePct ?? 0) >= 0 ? 'wei-pos' : 'wei-neg';
+    const exps: string[] = d.expirations || [];
+    const quickExps = exps.slice(0, 7);
+
+    // --- BUDOWA TABELI (STRADDLE vs SINGLE SIDE) ---
+    let tableHtml = '';
+
+    if (omonState.viewMode === 'straddle') {
+        const rows = filterStrikesAroundAtm<any>(d.straddleRows || [], d.atmStrike);
+        const showG = omonState.showGreeks;
+
+        tableHtml = `
+            <table class="wei-table" style="font-size: 11.5px;">
+                <thead style="position:sticky; top:0; z-index:2;">
+                    <tr>
+                        <th colspan="${showG ? 8 : 6}" style="text-align:center; background:rgba(56,189,248,0.14); color:#38bdf8; border-right:1px solid var(--border-color);">CALLS</th>
+                        <th style="text-align:center; background:#1e293b; color:#FFB300;">STRIKE</th>
+                        <th colspan="${showG ? 8 : 6}" style="text-align:center; background:rgba(255,179,0,0.14); color:#FFB300; border-left:1px solid var(--border-color);">PUTS</th>
+                    </tr>
+                    <tr>
+                        <th>OI</th>
+                        <th>Vol</th>
+                        <th>IV%</th>
+                        ${showG ? '<th>Δ</th><th>Θ</th>' : ''}
+                        <th>Bid</th>
+                        <th>Ask</th>
+                        <th style="border-right:1px solid var(--border-color);">Last</th>
+                        <th style="text-align:center; background:#1e293b; color:#FFB300;">Strike</th>
+                        <th style="border-left:1px solid var(--border-color);">Last</th>
+                        <th>Bid</th>
+                        <th>Ask</th>
+                        ${showG ? '<th>Δ</th><th>Θ</th>' : ''}
+                        <th>IV%</th>
+                        <th>Vol</th>
+                        <th>OI</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    ${rows
+                        .map((r: any) => {
+                            const c = r.call;
+                            const p = r.put;
+                            const isAtm = d.atmStrike != null && r.strike === d.atmStrike;
+                            const callBg = c?.inTheMoney ? 'background:rgba(56,189,248,0.08);' : '';
+                            const putBg = p?.inTheMoney ? 'background:rgba(255,179,0,0.08);' : '';
+                            const atmBorder = isAtm ? 'border-top:2px solid #38bdf8; border-bottom:2px solid #38bdf8;' : '';
+
+                            return `
+                                <tr class="wei-row" style="${atmBorder}">
+                                    <td style="${callBg}" class="wei-dim">${fmtOptInt(c?.openInterest)}</td>
+                                    <td style="${callBg}">${fmtOptInt(c?.volume)}</td>
+                                    <td style="${callBg} color:#cbd5e1;">${c?.ivPct != null ? c.ivPct.toFixed(1) + '%' : '—'}</td>
+                                    ${showG ? `<td style="${callBg} color:#38bdf8;">${fmtOptNum(c?.delta, 2)}</td><td style="${callBg} color:#94a3b8;">${fmtOptNum(c?.theta, 2)}</td>` : ''}
+                                    <td style="${callBg} color:#4ade80;">${fmtOptNum(c?.bid)}</td>
+                                    <td style="${callBg} color:#f87171;">${fmtOptNum(c?.ask)}</td>
+                                    <td style="${callBg} font-weight:700; color:#e2e8f0; border-right:1px solid var(--border-color);">${fmtOptNum(c?.last)}</td>
+
+                                    <td style="text-align:center; font-weight:800; background:${isAtm ? '#1d4ed8' : '#141a26'}; color:${isAtm ? '#fff' : '#FFB300'};">
+                                        ${r.strike.toFixed(2)}
+                                    </td>
+
+                                    <td style="${putBg} font-weight:700; color:#e2e8f0; border-left:1px solid var(--border-color);">${fmtOptNum(p?.last)}</td>
+                                    <td style="${putBg} color:#4ade80;">${fmtOptNum(p?.bid)}</td>
+                                    <td style="${putBg} color:#f87171;">${fmtOptNum(p?.ask)}</td>
+                                    ${showG ? `<td style="${putBg} color:#FFB300;">${fmtOptNum(p?.delta, 2)}</td><td style="${putBg} color:#94a3b8;">${fmtOptNum(p?.theta, 2)}</td>` : ''}
+                                    <td style="${putBg} color:#cbd5e1;">${p?.ivPct != null ? p.ivPct.toFixed(1) + '%' : '—'}</td>
+                                    <td style="${putBg}">${fmtOptInt(p?.volume)}</td>
+                                    <td style="${putBg}" class="wei-dim">${fmtOptInt(p?.openInterest)}</td>
+                                </tr>`;
+                        })
+                        .join('')}
+                </tbody>
+            </table>`;
+    } else {
+        const isCall = omonState.viewMode === 'calls';
+        let list: any[] = isCall ? (d.calls || []) : (d.puts || []);
+        if (omonState.moneyness === 'itm') list = list.filter(x => x.inTheMoney);
+        else if (omonState.moneyness === 'otm') list = list.filter(x => !x.inTheMoney);
+        list = filterStrikesAroundAtm(list, d.atmStrike);
+
+        tableHtml = `
+            <table class="wei-table" style="font-size: 11.5px;">
+                <thead style="position:sticky; top:0; z-index:2;">
+                    <tr>
+                        <th class="left">Contract</th>
+                        <th>Strike</th>
+                        <th>Last</th>
+                        <th>Chg %</th>
+                        <th>Bid</th>
+                        <th>Ask</th>
+                        <th>Mid</th>
+                        <th>Vol</th>
+                        <th>OI</th>
+                        <th>IV %</th>
+                        <th>Delta (Δ)</th>
+                        <th>Gamma (Γ)</th>
+                        <th>Theta (Θ)</th>
+                        <th>Vega (ν)</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    ${list
+                        .map((o: any) => {
+                            const isAtm = d.atmStrike != null && o.strike === d.atmStrike;
+                            const rowBg = o.inTheMoney
+                                ? (isCall ? 'background:rgba(56,189,248,0.08);' : 'background:rgba(255,179,0,0.08);')
+                                : '';
+                            const cCls = o.changePct == null ? 'wei-dim' : o.changePct >= 0 ? 'wei-pos' : 'wei-neg';
+
+                            return `
+                                <tr class="wei-row" style="${rowBg} ${isAtm ? 'border-top:2px solid #38bdf8; border-bottom:2px solid #38bdf8;' : ''}">
+                                    <td class="left" style="color:#94a3b8; font-size:10.5px;">${escapeWeiHtml(o.contractSymbol)}</td>
+                                    <td style="font-weight:800; color:#FFB300;">${o.strike.toFixed(2)}</td>
+                                    <td style="font-weight:700; color:#e2e8f0;">${fmtOptNum(o.last)}</td>
+                                    <td class="${cCls}">${o.changePct != null ? `${o.changePct >= 0 ? '+' : ''}${o.changePct.toFixed(1)}%` : '—'}</td>
+                                    <td style="color:#4ade80;">${fmtOptNum(o.bid)}</td>
+                                    <td style="color:#f87171;">${fmtOptNum(o.ask)}</td>
+                                    <td style="color:#cbd5e1;">${fmtOptNum(o.mid)}</td>
+                                    <td>${fmtOptInt(o.volume)}</td>
+                                    <td class="wei-dim">${fmtOptInt(o.openInterest)}</td>
+                                    <td style="color:#FFB300;">${o.ivPct != null ? o.ivPct.toFixed(1) + '%' : '—'}</td>
+                                    <td style="color:#38bdf8; font-weight:600;">${fmtOptNum(o.delta, 3)}</td>
+                                    <td class="wei-dim">${fmtOptNum(o.gamma, 4)}</td>
+                                    <td style="color:#f87171;">${fmtOptNum(o.theta, 3)}</td>
+                                    <td style="color:#c084fc;">${fmtOptNum(o.vega, 3)}</td>
+                                </tr>`;
+                        })
+                        .join('')}
+                </tbody>
+            </table>`;
+    }
+
+    container.innerHTML = `
+        ${getWeiCSS()}
+        <div class="wei-shell">
+            <div class="wei-banner">
+                <span>${escapeWeiHtml(d.ticker)} · OMON · Option Monitor (${escapeWeiHtml(d.companyName)})</span>
+                <button id="omon-refresh-btn" style="background:rgba(0,0,0,0.28); color:#fff; border:1px solid rgba(255,255,255,0.25); border-radius:4px; padding:3px 10px; font-size:11.5px; cursor:pointer;">
+                    <i class="fa-solid fa-rotate-right" style="margin-right:5px;"></i>Odśwież
+                </button>
+            </div>
+
+            <!-- Górny pasek wyceny instrumentu bazowego i metryk łańcucha -->
+            <div style="display:flex; gap:18px; flex-wrap:wrap; align-items:center; padding:9px 14px; border-bottom:1px solid var(--border-color); background:rgba(150,150,150,0.04); font-size:12px;">
+                <div>
+                    <span class="wei-dim">Spot:</span>
+                    <strong style="font-size:14px; color:#e2e8f0; margin-left:4px;">${fmtOptNum(d.spot)} ${escapeWeiHtml(d.currency)}</strong>
+                    <span class="${chgCls}" style="margin-left:6px;">
+                        ${d.change != null ? `${d.change >= 0 ? '+' : ''}${d.change.toFixed(2)}` : ''}
+                        ${d.changePct != null ? `(${d.changePct >= 0 ? '+' : ''}${d.changePct.toFixed(2)}%)` : ''}
+                    </span>
+                </div>
+                <div><span class="wei-dim">ATM IV:</span> <strong style="color:#FFB300;">${d.atmIvPct != null ? d.atmIvPct.toFixed(1) + '%' : '—'}</strong></div>
+                <div>
+                    <span class="wei-dim">Expected Move:</span>
+                    <strong style="color:#38bdf8;">
+                        ${d.expectedMoveUsd != null ? `±$${d.expectedMoveUsd.toFixed(2)} (±${d.expectedMovePct.toFixed(1)}%)` : '—'}
+                    </strong>
+                </div>
+                <div><span class="wei-dim">Max Pain:</span> <strong style="color:#c084fc;">${d.maxPainStrike != null ? '$' + d.maxPainStrike.toFixed(2) : '—'}</strong></div>
+                <div>
+                    <span class="wei-dim">P/C Ratio (Vol / OI):</span>
+                    <strong style="color:#e2e8f0;">
+                        ${d.summary.pcrVol != null ? d.summary.pcrVol.toFixed(2) : '—'} / ${d.summary.pcrOi != null ? d.summary.pcrOi.toFixed(2) : '—'}
+                    </strong>
+                </div>
+                <div style="margin-left:auto;" class="wei-dim">
+                    r = ${d.riskFreeRatePct.toFixed(2)}% · DTE = <strong style="color:#FFB300;">${d.dte}d</strong>
+                </div>
+            </div>
+
+            <!-- Pasek wyboru daty wygaśnięcia i widoku -->
+            <div class="wei-toolbar" style="justify-content:space-between;">
+                <div style="display:flex; gap:6px; align-items:center; flex-wrap:wrap;">
+                    <span class="wei-dim">Expiry:</span>
+                    <select id="omon-exp-sel" class="wei-select">
+                        ${exps.map(e => `<option value="${e}" ${e === d.activeExpiration ? 'selected' : ''}>${calcDteLabel(e)}</option>`).join('')}
+                    </select>
+                    <div style="display:flex; gap:4px; flex-wrap:wrap; margin-left:4px;">
+                        ${quickExps
+                            .map(
+                                e => `
+                            <button class="toggle-btn omon-exp-pill ${e === d.activeExpiration ? 'active' : ''}" data-exp="${e}" style="font-size:10.5px; padding:3px 7px;">
+                                ${e.slice(5)}
+                            </button>`
+                            )
+                            .join('')}
+                    </div>
+                </div>
+
+                <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
+                    <div style="display:flex; gap:3px;">
+                        <button class="toggle-btn omon-view-btn ${omonState.viewMode === 'straddle' ? 'active' : ''}" data-view="straddle" style="font-size:11px; padding:3px 9px;">Calls &amp; Puts</button>
+                        <button class="toggle-btn omon-view-btn ${omonState.viewMode === 'calls' ? 'active' : ''}" data-view="calls" style="font-size:11px; padding:3px 9px;">Calls</button>
+                        <button class="toggle-btn omon-view-btn ${omonState.viewMode === 'puts' ? 'active' : ''}" data-view="puts" style="font-size:11px; padding:3px 9px;">Puts</button>
+                    </div>
+
+                    ${omonState.viewMode !== 'straddle' ? `
+                    <select id="omon-money-sel" class="wei-select">
+                        <option value="all" ${omonState.moneyness === 'all' ? 'selected' : ''}>All (ITM+OTM)</option>
+                        <option value="itm" ${omonState.moneyness === 'itm' ? 'selected' : ''}>ITM Only</option>
+                        <option value="otm" ${omonState.moneyness === 'otm' ? 'selected' : ''}>OTM Only</option>
+                    </select>` : `
+                    <label style="font-size:11.5px;">
+                        <input type="checkbox" id="omon-greeks-chk" ${omonState.showGreeks ? 'checked' : ''} />
+                        Greeks (Δ / Θ)
+                    </label>`}
+
+                    <select id="omon-range-sel" class="wei-select">
+                        <option value="10" ${omonState.strikesRange === '10' ? 'selected' : ''}>10 Strikes</option>
+                        <option value="20" ${omonState.strikesRange === '20' ? 'selected' : ''}>20 Strikes</option>
+                        <option value="40" ${omonState.strikesRange === '40' ? 'selected' : ''}>40 Strikes</option>
+                        <option value="all" ${omonState.strikesRange === 'all' ? 'selected' : ''}>All Strikes</option>
+                    </select>
+                </div>
+            </div>
+
+            <!-- Tabela łańcucha opcji -->
+            <div style="overflow-x:auto; max-height:72vh; overflow-y:auto;">
+                ${tableHtml}
+            </div>
+        </div>
+    `;
+
+    // --- LISTENERY ---
+    document.getElementById('omon-refresh-btn')?.addEventListener('click', () => loadAndRenderOmonTab(true));
+
+    document.getElementById('omon-exp-sel')?.addEventListener('change', (e) => {
+        const exp = (e.currentTarget as HTMLSelectElement).value;
+        loadAndRenderOmonTab(false, exp);
+    });
+
+    container.querySelectorAll('.omon-exp-pill').forEach(btn => {
+        btn.addEventListener('click', (e) => {
+            const exp = (e.currentTarget as HTMLElement).dataset.exp;
+            if (exp) loadAndRenderOmonTab(false, exp);
+        });
+    });
+
+    container.querySelectorAll('.omon-view-btn').forEach(btn => {
+        btn.addEventListener('click', (e) => {
+            omonState.viewMode = (e.currentTarget as HTMLElement).dataset.view as any;
+            renderOmonTab();
+        });
+    });
+
+    document.getElementById('omon-range-sel')?.addEventListener('change', (e) => {
+        omonState.strikesRange = (e.currentTarget as HTMLSelectElement).value as any;
+        renderOmonTab();
+    });
+
+    document.getElementById('omon-money-sel')?.addEventListener('change', (e) => {
+        omonState.moneyness = (e.currentTarget as HTMLSelectElement).value as any;
+        renderOmonTab();
+    });
+
+    document.getElementById('omon-greeks-chk')?.addEventListener('change', (e) => {
+        omonState.showGreeks = (e.currentTarget as HTMLInputElement).checked;
+        renderOmonTab();
+    });
+}
+
+
+// ==========================================
+// --- MODUŁ GF (GRAPH FUNDAMENTALS) ---
+// ==========================================
+
+type GfCategory =
+    | 'Income Statement'
+    | 'Balance Sheet'
+    | 'Cash Flow'
+    | 'Profitability & Margins'
+    | 'Leverage & Liquidity'
+    | 'Efficiency & Growth'
+    | 'Valuation & Dividends';
+
+interface GfFieldCatalogItem {
+    id: string;
+    label: string;
+    category: GfCategory;
+    format: ValueFormat;
+}
+
+interface GfDatasetBundle {
+    ticker: string;
+    name: string;
+    annualCols: string[];
+    quarterlyCols: string[];
+    annualMap: Record<string, { label: string; format: ValueFormat; values: Record<string, number | null> }>;
+    quarterlyMap: Record<string, { label: string; format: ValueFormat; values: Record<string, number | null> }>;
+}
+
+const GF_COLORS = [
+    '#e2e8f0', '#3CD859', '#f59e0b', '#38bdf8', '#c084fc',
+    '#f472b6', '#2dd4bf', '#fb7185', '#a3e635', '#60a5fa'
+];
+
+const gfTickerCache = new Map<string, GfDatasetBundle>();
+let gfChartInstances: any[] = [];
+
+const gfState = {
+    primaryTicker: null as string | null,
+    securities: [] as { ticker: string; enabled: boolean; loading?: boolean; error?: string | null }[],
+    fields: [
+        { id: 'income::Revenue', label: 'Revenue', format: 'currency' as ValueFormat, enabled: true },
+        { id: 'income::Diluted', label: 'Diluted', format: 'decimal' as ValueFormat, enabled: true }
+    ],
+    period: 'quarterly' as 'annual' | 'quarterly',
+    range: '5Y' as '3Y' | '5Y' | '7Y' | '10Y' | 'MAX',
+    layout: 'panel_per_security' as 'single' | 'panel_per_field' | 'panel_per_security',
+    chartStyle: 'line' as 'line' | 'bar',
+    normalize: false,
+    showSidePanel: true,
+    showFieldsModal: false,
+    showBrowseModal: false,
+    fieldSearch: '',
+    addTickerInput: '',
+    addFieldInput: ''
+};
+
+function destroyGfCharts() {
+    for (const ch of gfChartInstances) {
+        try { ch?.destroy?.(); } catch {}
+    }
+    gfChartInstances = [];
+}
+
+function buildGfBundleFromCurrentGlobals(ticker: string): GfDatasetBundle {
+    const prevPeriod = currentPeriod;
+    const prevMainTab = currentMainTab;
+
+    const buildForPeriod = (mode: 'annual' | 'quarterly') => {
+        currentPeriod = mode;
+        const isQ = mode === 'quarterly';
+        const rawCols = isQ ? getQuarterlyColumns() : getAnnualColumns();
+
+        const inc = processSecData(METRICS_MAP.income, rawCols, isQ);
+        const bal = processSecData(METRICS_MAP.balance, rawCols, isQ);
+        const cf = processSecData(METRICS_MAP.cashflow, rawCols, isQ);
+        const indBase = processSecData(METRICS_MAP.indicators, rawCols, isQ);
+        const divs = processSecData(METRICS_MAP.dividends, rawCols, isQ);
+        const calc = calculateIndicators(rawCols);
+
+        const displayCols = rawCols
+            .filter(c => parseInt(c.substring(0, 4), 10) >= 2009)
+            .reverse();
+
+        const map: Record<string, { label: string; format: ValueFormat; values: Record<string, number | null> }> = {};
+
+        const addRows = (prefix: string, rows: any[]) => {
+            for (const r of rows || []) {
+                if (!r?.label || r.style === 'empty' || r.style === 'header') continue;
+                const id = `${prefix}::${r.label}`;
+                if (!map[id]) {
+                    map[id] = {
+                        label: r.label,
+                        format: (r.format || 'currency') as ValueFormat,
+                        values: r.values || {}
+                    };
+                }
+            }
+        };
+
+        addRows('income', inc);
+        addRows('balance', bal);
+        addRows('cashflow', cf);
+        addRows('profit', calc.profitability);
+        addRows('asset', calc.assetUtilization);
+        addRows('leverage', calc.leverage);
+        addRows('liquidity', calc.liquidity);
+        addRows('growth', calc.growth);
+        addRows('other', calc.otherFinancialInfo);
+        addRows('val', indBase);
+        addRows('div', divs);
+
+        return { cols: displayCols, map };
+    };
+
+    try {
+        const ann = buildForPeriod('annual');
+        const qtr = buildForPeriod('quarterly');
+        return {
+            ticker,
+            name: currentQuoteInfo?.name || ticker,
+            annualCols: ann.cols,
+            quarterlyCols: qtr.cols,
+            annualMap: ann.map,
+            quarterlyMap: qtr.map
+        };
+    } finally {
+        currentPeriod = prevPeriod;
+        currentMainTab = prevMainTab;
+    }
+}
+
+async function ensureGfTickerBundle(rawTicker: string, forceRefresh = false) {
+    const tk = String(rawTicker || '').trim().toUpperCase();
+    if (!tk) return null;
+
+    if (!forceRefresh && gfTickerCache.has(tk)) {
+        return gfTickerCache.get(tk)!;
+    }
+
+    // Jeśli to aktualnie załadowana spółka w głównej aplikacji -> liczymy od ręki z pamięci
+    if (lastSecLoadedTicker === tk && rawSecData) {
+        const bundle = buildGfBundleFromCurrentGlobals(tk);
+        gfTickerCache.set(tk, bundle);
+        return bundle;
+    }
+
+    // W przeciwnym razie pobieramy dane porównawczej spółki w tle
+    const api = (window as any).electronAPI;
+    const [secRes, priceRes, quoteRes, splitsRes, fallbackRes, divsRes, normRes] = await Promise.all([
+        api.fetchSecData ? api.fetchSecData(tk).catch(() => null) : Promise.resolve(null),
+        api.getHistoricalPrices ? api.getHistoricalPrices(tk).catch(() => []) : Promise.resolve([]),
+        api.getYahooQuote ? api.getYahooQuote(tk).catch(() => null) : Promise.resolve(null),
+        api.getSplits ? api.getSplits(tk).catch(() => []) : Promise.resolve([]),
+        api.getFallbackEps ? api.getFallbackEps(tk).catch(() => null) : Promise.resolve(null),
+        api.getDividends ? api.getDividends(tk).catch(() => []) : Promise.resolve([]),
+        api.getNormalizedIncome ? api.getNormalizedIncome(tk).catch(() => ({ annualValues: [], quarterlyValues: [], ttm: null })) : Promise.resolve({ annualValues: [], quarterlyValues: [], ttm: null })
+    ]);
+
+    if (!secRes || Object.keys(secRes).length === 0) {
+        return null;
+    }
+
+    const prev = {
+        rawSecData,
+        rawPriceData,
+        rawSplitsData,
+        fallbackEpsData,
+        rawDividendsData,
+        rawNormalizedIncomeData,
+        currentQuoteInfo,
+        currentLoadedTicker,
+        periodEndDates
+    };
+
+    try {
+        rawSecData = secRes;
+        rawPriceData = priceRes || [];
+        rawSplitsData = splitsRes || [];
+        fallbackEpsData = fallbackRes || null;
+        rawDividendsData = divsRes || [];
+        rawNormalizedIncomeData = normRes || { annualValues: [], quarterlyValues: [], ttm: null };
+        currentQuoteInfo = quoteRes || null;
+        currentLoadedTicker = tk;
+        periodEndDates = {};
+
+        const bundle = buildGfBundleFromCurrentGlobals(tk);
+        gfTickerCache.set(tk, bundle);
+        return bundle;
+    } finally {
+        rawSecData = prev.rawSecData;
+        rawPriceData = prev.rawPriceData;
+        rawSplitsData = prev.rawSplitsData;
+        fallbackEpsData = prev.fallbackEpsData;
+        rawDividendsData = prev.rawDividendsData;
+        rawNormalizedIncomeData = prev.rawNormalizedIncomeData;
+        currentQuoteInfo = prev.currentQuoteInfo;
+        currentLoadedTicker = prev.currentLoadedTicker;
+        periodEndDates = prev.periodEndDates;
+    }
+}
+
+function getGfFieldCatalog(bundle: GfDatasetBundle | null): GfFieldCatalogItem[] {
+    if (!bundle) return [];
+    const src = gfState.period === 'annual' ? bundle.annualMap : bundle.quarterlyMap;
+    const prefixToCat: Record<string, GfCategory> = {
+        income: 'Income Statement',
+        balance: 'Balance Sheet',
+        cashflow: 'Cash Flow',
+        profit: 'Profitability & Margins',
+        leverage: 'Leverage & Liquidity',
+        liquidity: 'Leverage & Liquidity',
+        asset: 'Efficiency & Growth',
+        growth: 'Efficiency & Growth',
+        other: 'Balance Sheet',
+        val: 'Valuation & Dividends',
+        div: 'Valuation & Dividends'
+    };
+
+    return Object.entries(src).map(([id, item]) => {
+        const prefix = id.split('::')[0];
+        return {
+            id,
+            label: item.label,
+            category: prefixToCat[prefix] || 'Income Statement',
+            format: item.format
+        };
+    });
+}
+
+function formatGfAxisVal(v: number, fmt: ValueFormat, normalized: boolean): string {
+    if (normalized) return `${v.toFixed(0)}%`;
+    if (fmt === 'percent') return `${v.toFixed(1)}%`;
+    if (fmt === 'ratio' || fmt === 'decimal') return v.toFixed(2);
+    const abs = Math.abs(v);
+    if (abs >= 1e12) return `${(v / 1e12).toFixed(1)}T`;
+    if (abs >= 1e9) return `${(v / 1e9).toFixed(1)}B`;
+    if (abs >= 1e6) return `${(v / 1e6).toFixed(0)}M`;
+    if (abs >= 1e3) return `${(v / 1e3).toFixed(0)}K`;
+    return v.toFixed(1);
+}
+
+function formatGfTooltipVal(v: number, fmt: ValueFormat, normalized: boolean): string {
+    if (normalized) return `${v >= 0 ? '+' : ''}${v.toFixed(2)}%`;
+    if (fmt === 'percent') return `${v.toFixed(2)}%`;
+    if (fmt === 'ratio' || fmt === 'decimal') return v.toFixed(2);
+    if (fmt === 'shares') {
+        const abs = Math.abs(v);
+        if (abs >= 1e9) return `${(v / 1e9).toFixed(2)}B shs`;
+        if (abs >= 1e6) return `${(v / 1e6).toFixed(2)}M shs`;
+        return v.toLocaleString('en-US');
+    }
+    const sign = v < 0 ? '-' : '';
+    const abs = Math.abs(v);
+    if (abs >= 1e12) return `${sign}$${(abs / 1e12).toFixed(2)}T`;
+    if (abs >= 1e9) return `${sign}$${(abs / 1e9).toFixed(2)}B`;
+    if (abs >= 1e6) return `${sign}$${(abs / 1e6).toFixed(1)}M`;
+    return `${sign}$${abs.toLocaleString('en-US', { maximumFractionDigits: 0 })}`;
+}
+
+function sliceGfColsByRange(cols: string[]): string[] {
+    if (gfState.range === 'MAX') return cols;
+    const years = parseInt(gfState.range.replace('Y', ''), 10);
+    const count = gfState.period === 'quarterly' ? years * 4 : years;
+    return cols.slice(-count);
+}
+
+function isLargeScaleFormat(fmt: ValueFormat): boolean {
+    return fmt === 'currency' || fmt === 'shares';
+}
+
+function extractSeriesForCols(
+    bundle: GfDatasetBundle,
+    fieldId: string,
+    cols: string[],
+    normalize: boolean
+): (number | null)[] {
+    const map = gfState.period === 'annual' ? bundle.annualMap : bundle.quarterlyMap;
+    const raw = cols.map(c => {
+        const v = map[fieldId]?.values?.[c];
+        return v != null && Number.isFinite(Number(v)) ? Number(v) : null;
+    });
+
+    if (!normalize) return raw;
+    const base = raw.find(v => v != null && v !== 0);
+    if (base == null) return raw.map(() => null);
+    return raw.map(v => (v != null ? ((v - base) / Math.abs(base)) * 100 : null));
+}
+
+async function addSecurityToGf(rawTicker: string) {
+    const tk = String(rawTicker || '').trim().toUpperCase();
+    if (!tk) return;
+
+    const existing = gfState.securities.find(s => s.ticker === tk);
+    if (existing) {
+        existing.enabled = true;
+        renderGfTab();
+        return;
+    }
+
+    const entry: { ticker: string; enabled: boolean; loading?: boolean; error?: string | null } = {
+        ticker: tk,
+        enabled: true,
+        loading: true,
+        error: null
+    };
+    gfState.securities.push(entry);
+    renderGfTab();
+
+    const bundle = await ensureGfTickerBundle(tk);
+    entry.loading = false;
+    if (!bundle) {
+        entry.error = 'Brak danych SEC';
+    }
+    if (currentMainTab === 'gf') renderGfTab();
+}
+
+async function loadAndRenderGfTab(forceRefresh = false) {
+    if (!currentLoadedTicker) {
+        renderGfTab();
+        return;
+    }
+
+    const tk = currentLoadedTicker.toUpperCase();
+    if (gfState.primaryTicker !== tk) {
+        gfState.primaryTicker = tk;
+        gfState.securities = [{ ticker: tk, enabled: true, loading: false, error: null }];
+    } else if (!gfState.securities.some(s => s.ticker === tk)) {
+        gfState.securities.unshift({ ticker: tk, enabled: true, loading: false, error: null });
+    }
+
+    if (forceRefresh) {
+        gfState.securities.forEach(s => gfTickerCache.delete(s.ticker));
+    }
+
+    await Promise.all(gfState.securities.map(s => ensureGfTickerBundle(s.ticker, forceRefresh)));
+    if (currentMainTab === 'gf') renderGfTab();
+}
+
+function renderGfCharts(activeSecs: GfDatasetBundle[], activeFields: typeof gfState.fields, cols: string[]) {
+    destroyGfCharts();
+    if (activeSecs.length === 0 || activeFields.length === 0 || cols.length === 0) return;
+
+    const createPanelChart = (
+        canvasId: string,
+        seriesList: { label: string; data: (number | null)[]; color: string; format: ValueFormat }[]
+    ) => {
+        const ctx = document.getElementById(canvasId) as HTMLCanvasElement | null;
+        if (!ctx || seriesList.length === 0) return;
+
+        // Podział na lewą i prawą oś Y, jeśli mieszamy skale (np. Revenue w $B i EPS/ROE w $/%)
+        const hasLarge = seriesList.some(s => isLargeScaleFormat(s.format));
+        const hasSmall = seriesList.some(s => !isLargeScaleFormat(s.format));
+        const useDualAxis = !gfState.normalize && hasLarge && hasSmall;
+
+        const datasets = seriesList.map(s => {
+            const yAxisID = useDualAxis ? (isLargeScaleFormat(s.format) ? 'yRight' : 'yLeft') : 'yRight';
+            const isBar = gfState.chartStyle === 'bar';
+            return {
+                type: isBar ? 'bar' : 'line',
+                label: s.label,
+                data: s.data,
+                borderColor: s.color,
+                backgroundColor: isBar ? s.color + 'B3' : s.color,
+                borderWidth: isBar ? 1 : 2,
+                pointRadius: cols.length <= 20 ? 2.5 : 0,
+                pointHoverRadius: 4,
+                tension: 0.12,
+                spanGaps: true,
+                fill: false,
+                yAxisID,
+                _fmt: s.format
+            };
+        });
+
+        const rightFmt = seriesList.find(s => isLargeScaleFormat(s.format))?.format || seriesList[0].format;
+        const leftFmt = seriesList.find(s => !isLargeScaleFormat(s.format))?.format || seriesList[0].format;
+
+        const scales: any = {
+            x: {
+                grid: { color: 'rgba(150,150,150,0.08)' },
+                ticks: { color: '#94a3b8', font: { size: 10 }, maxTicksLimit: 12 }
+            },
+            yRight: {
+                position: 'right',
+                grid: { color: 'rgba(150,150,150,0.12)' },
+                ticks: {
+                    color: '#cbd5e1',
+                    font: { size: 10 },
+                    callback: (v: any) => formatGfAxisVal(Number(v), rightFmt, gfState.normalize)
+                }
+            }
+        };
+
+        if (useDualAxis) {
+            scales.yLeft = {
+                position: 'left',
+                grid: { drawOnChartArea: false },
+                ticks: {
+                    color: '#4ade80',
+                    font: { size: 10 },
+                    callback: (v: any) => formatGfAxisVal(Number(v), leftFmt, false)
+                }
+            };
+        }
+
+        const ch = new Chart(ctx, {
+            type: gfState.chartStyle === 'bar' ? 'bar' : 'line',
+            data: { labels: cols, datasets },
+            options: {
+                responsive: true,
+                maintainAspectRatio: false,
+                interaction: { mode: 'index', intersect: false },
+                plugins: {
+                    legend: {
+                        display: true,
+                        position: 'bottom',
+                        align: 'start',
+                        labels: { color: '#e2e8f0', boxWidth: 10, font: { size: 10.5 } }
+                    },
+                    tooltip: {
+                        callbacks: {
+                            label: (c: any) => {
+                                const v = c.parsed.y;
+                                if (v == null) return null;
+                                const fmt: ValueFormat = c.dataset._fmt || 'currency';
+                                return `${c.dataset.label}: ${formatGfTooltipVal(v, fmt, gfState.normalize)}`;
+                            }
+                        }
+                    }
+                },
+                scales
+            }
+        });
+        gfChartInstances.push(ch);
+    };
+
+    if (gfState.layout === 'single') {
+        const seriesList: { label: string; data: (number | null)[]; color: string; format: ValueFormat }[] = [];
+        let colorIdx = 0;
+        for (const sec of activeSecs) {
+            for (const f of activeFields) {
+                seriesList.push({
+                    label: activeSecs.length > 1 ? `${sec.ticker} · ${f.label}` : f.label,
+                    data: extractSeriesForCols(sec, f.id, cols, gfState.normalize),
+                    color: GF_COLORS[colorIdx++ % GF_COLORS.length],
+                    format: f.format
+                });
+            }
+        }
+        createPanelChart('gf-chart-0', seriesList);
+    } else if (gfState.layout === 'panel_per_security') {
+        activeSecs.forEach((sec, sIdx) => {
+            const seriesList = activeFields.map((f, fIdx) => ({
+                label: f.label,
+                data: extractSeriesForCols(sec, f.id, cols, gfState.normalize),
+                color: GF_COLORS[fIdx % GF_COLORS.length],
+                format: f.format
+            }));
+            createPanelChart(`gf-chart-${sIdx}`, seriesList);
+        });
+    } else {
+        activeFields.forEach((f, fIdx) => {
+            const seriesList = activeSecs.map((sec, sIdx) => ({
+                label: `${sec.ticker}`,
+                data: extractSeriesForCols(sec, f.id, cols, gfState.normalize),
+                color: GF_COLORS[sIdx % GF_COLORS.length],
+                format: f.format
+            }));
+            createPanelChart(`gf-chart-${fIdx}`, seriesList);
+        });
+    }
+}
+
+function renderGfTab() {
+    const container = document.getElementById('gf-container');
+    if (!container) return;
+
+    destroyGfCharts();
+
+    if (!currentLoadedTicker) {
+        container.innerHTML = `<div style="text-align:center; padding:60px 20px; color:var(--text-secondary);">Wybierz spółkę z watchlisty lub wyszukiwarki, aby uruchomić Graph Fundamentals (GF).</div>`;
+        return;
+    }
+
+    const primaryBundle = gfTickerCache.get(currentLoadedTicker.toUpperCase()) || null;
+    if (!primaryBundle) {
+        container.innerHTML = `
+            ${getWeiCSS()}
+            <div class="wei-shell" style="padding:54px 20px; text-align:center; color:var(--text-secondary);">
+                Brak danych SEC dla <strong>${escapeWeiHtml(currentLoadedTicker)}</strong> (GF wymaga danych sprawozdawczych SEC).
+            </div>`;
+        return;
+    }
+
+    const activeSecs = gfState.securities
+        .filter(s => s.enabled)
+        .map(s => gfTickerCache.get(s.ticker))
+        .filter((b): b is GfDatasetBundle => Boolean(b));
+
+    const activeFields = gfState.fields.filter(f => f.enabled);
+
+    // Wspólna oś czasu (odfiltrowana do kolumn z co najmniej 1 wartością)
+    const rawCols = gfState.period === 'annual' ? primaryBundle.annualCols : primaryBundle.quarterlyCols;
+    const nonEmptyCols = rawCols.filter(col =>
+        activeSecs.some(sec => {
+            const map = gfState.period === 'annual' ? sec.annualMap : sec.quarterlyMap;
+            return activeFields.some(f => map[f.id]?.values?.[col] != null);
+        })
+    );
+    const cols = sliceGfColsByRange(nonEmptyCols);
+
+    const catalog = getGfFieldCatalog(primaryBundle);
+
+    // --- KONTENERY WYKRESÓW (Single / Per Field / Per Security) ---
+    let panelsMeta: { id: string; title: string; subtitle: string }[] = [];
+    if (activeSecs.length === 0 || activeFields.length === 0) {
+        panelsMeta = [];
+    } else if (gfState.layout === 'single') {
+        panelsMeta = [{
+            id: 'gf-chart-0',
+            title: activeSecs.map(s => s.ticker).join(' vs '),
+            subtitle: activeFields.map(f => f.label).join(' · ')
+        }];
+    } else if (gfState.layout === 'panel_per_security') {
+        panelsMeta = activeSecs.map((sec, idx) => ({
+            id: `gf-chart-${idx}`,
+            title: `${sec.ticker} Equity`,
+            subtitle: sec.name
+        }));
+    } else {
+        panelsMeta = activeFields.map((f, idx) => ({
+            id: `gf-chart-${idx}`,
+            title: f.label,
+            subtitle: activeSecs.map(s => s.ticker).join(' · ')
+        }));
+    }
+
+    const panelHeight = panelsMeta.length <= 1 ? 470 : panelsMeta.length === 2 ? 250 : 210;
+
+    const chartsHtml = panelsMeta.length === 0
+        ? `<div style="padding:60px 20px; text-align:center; color:var(--text-secondary);">Zaznacz przynajmniej jedną spółkę i jedną metrykę w panelu po prawej stronie.</div>`
+        : panelsMeta
+              .map(
+                  p => `
+              <div style="border-bottom:1px solid var(--border-color); padding:8px 10px 6px 10px; background:rgba(0,0,0,0.22);">
+                  <div style="display:flex; justify-content:space-between; align-items:baseline; margin-bottom:4px;">
+                      <strong style="font-size:12px; color:#FFB300;">${escapeWeiHtml(p.title)}</strong>
+                      <span class="wei-dim" style="font-size:11px;">${escapeWeiHtml(p.subtitle)}</span>
+                  </div>
+                  <div style="height:${panelHeight}px; position:relative;">
+                      <canvas id="${p.id}"></canvas>
+                  </div>
+              </div>`
+              )
+              .join('');
+
+    // --- PRAWY PANEL (Securities / Fields / Layout) ---
+    const sidePanelHtml = gfState.showSidePanel
+        ? `<div style="border-left:1px solid var(--border-color); background:#0f131c; display:flex; flex-direction:column; font-size:12px;">
+               <!-- 1. Select Securities -->
+               <div style="padding:7px 10px; font-weight:700; background:rgba(150,150,150,0.1); border-bottom:1px solid var(--border-color);">Select Securities</div>
+               <div style="padding:8px 10px; display:flex; flex-direction:column; gap:7px; border-bottom:1px solid var(--border-color);">
+                   <div style="display:flex; gap:5px;">
+                       <input id="gf-add-sec-inp" type="text" value="${escapeWeiHtml(gfState.addTickerInput)}" placeholder="<Add a Security>"
+                           style="flex:1; min-width:0; background:#d97706; color:#111; font-weight:700; border:none; border-radius:3px; padding:4px 7px; font-size:11.5px; outline:none;" />
+                       <button id="gf-browse-sec-btn" class="toggle-btn" style="font-size:11px; padding:4px 8px;">Browse</button>
+                   </div>
+                   <div style="display:flex; flex-direction:column; gap:4px;">
+                       ${gfState.securities
+                           .map(
+                               s => `
+                           <div style="display:flex; align-items:center; justify-content:space-between; gap:6px;">
+                               <label style="display:flex; align-items:center; gap:6px; cursor:pointer; color:#FFB300; font-weight:600;">
+                                   <input type="checkbox" class="gf-sec-chk" data-tk="${escapeWeiHtml(s.ticker)}" ${s.enabled ? 'checked' : ''} />
+                                   <span>${escapeWeiHtml(s.ticker)} Equity</span>
+                                   ${s.loading ? '<i class="fa-solid fa-circle-notch fa-spin" style="font-size:10px; color:#38bdf8;"></i>' : ''}
+                                   ${s.error ? `<span style="color:#FF5252; font-size:10px;">(${escapeWeiHtml(s.error)})</span>` : ''}
+                               </label>
+                               ${s.ticker !== gfState.primaryTicker ? `
+                               <button class="gf-rem-sec" data-tk="${escapeWeiHtml(s.ticker)}" style="background:none; border:none; color:#ef4444; cursor:pointer; font-size:12px; padding:0 3px;">✕</button>` : ''}
+                           </div>`
+                           )
+                           .join('')}
+                   </div>
+               </div>
+
+               <!-- 2. Select Fields -->
+               <div style="padding:7px 10px; font-weight:700; background:rgba(150,150,150,0.1); border-bottom:1px solid var(--border-color);">Select Fields</div>
+               <div style="padding:8px 10px; display:flex; flex-direction:column; gap:7px; border-bottom:1px solid var(--border-color);">
+                   <div style="display:flex; gap:5px;">
+                       <input id="gf-add-field-inp" list="gf-fields-datalist" type="text" value="${escapeWeiHtml(gfState.addFieldInput)}" placeholder="<Add a Field>"
+                           style="flex:1; min-width:0; background:#d97706; color:#111; font-weight:700; border:none; border-radius:3px; padding:4px 7px; font-size:11.5px; outline:none;" />
+                       <datalist id="gf-fields-datalist">
+                           ${catalog.map(c => `<option value="${escapeWeiHtml(c.label)}">${escapeWeiHtml(c.category)}</option>`).join('')}
+                       </datalist>
+                       <button id="gf-open-fields-btn" class="toggle-btn" style="font-size:11px; padding:4px 8px;">Fields</button>
+                   </div>
+                   <div style="display:flex; flex-direction:column; gap:4px; max-height:220px; overflow-y:auto;">
+                       ${gfState.fields
+                           .map(
+                               (f, idx) => `
+                           <div style="display:flex; align-items:center; justify-content:space-between; gap:6px;">
+                               <label style="display:flex; align-items:center; gap:6px; cursor:pointer; color:#e2e8f0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">
+                                   <input type="checkbox" class="gf-fld-chk" data-id="${escapeWeiHtml(f.id)}" ${f.enabled ? 'checked' : ''} />
+                                   <span style="width:8px; height:8px; border-radius:2px; background:${GF_COLORS[idx % GF_COLORS.length]}; flex-shrink:0;"></span>
+                                   <span style="color:#FFB300; overflow:hidden; text-overflow:ellipsis;" title="${escapeWeiHtml(f.label)}">${escapeWeiHtml(f.label)}</span>
+                               </label>
+                               <button class="gf-rem-fld" data-id="${escapeWeiHtml(f.id)}" style="background:none; border:none; color:#ef4444; cursor:pointer; font-size:12px; padding:0 3px;">✕</button>
+                           </div>`
+                           )
+                           .join('')}
+                   </div>
+               </div>
+
+               <!-- 3. Select Chart Layout -->
+               <div style="padding:7px 10px; font-weight:700; background:rgba(150,150,150,0.1); border-bottom:1px solid var(--border-color);">Select Chart Layout</div>
+               <div style="padding:9px 10px; display:flex; flex-direction:column; gap:6px;">
+                   <label style="display:flex; align-items:center; gap:7px; cursor:pointer; color:#FFB300;">
+                       <input type="radio" name="gf-layout" class="gf-layout-rad" value="single" ${gfState.layout === 'single' ? 'checked' : ''} />
+                       Single Panel
+                   </label>
+                   <label style="display:flex; align-items:center; gap:7px; cursor:pointer; color:#FFB300;">
+                       <input type="radio" name="gf-layout" class="gf-layout-rad" value="panel_per_field" ${gfState.layout === 'panel_per_field' ? 'checked' : ''} />
+                       Panel Per Field
+                   </label>
+                   <label style="display:flex; align-items:center; gap:7px; cursor:pointer; color:#FFB300;">
+                       <input type="radio" name="gf-layout" class="gf-layout-rad" value="panel_per_security" ${gfState.layout === 'panel_per_security' ? 'checked' : ''} />
+                       Panel Per Security
+                   </label>
+               </div>
+           </div>`
+        : '';
+
+    // --- MODAL 1: POPULAR / ALL FIELDS (jak na 3. screenie) ---
+    let fieldsModalHtml = '';
+    if (gfState.showFieldsModal) {
+        const categories: GfCategory[] = [
+            'Income Statement',
+            'Balance Sheet',
+            'Cash Flow',
+            'Profitability & Margins',
+            'Leverage & Liquidity',
+            'Efficiency & Growth',
+            'Valuation & Dividends'
+        ];
+        const fq = gfState.fieldSearch.trim().toLowerCase();
+        const activeIds = new Set(gfState.fields.map(f => f.id));
+
+        const catBoxesHtml = categories
+            .map(cat => {
+                const items = catalog.filter(c => c.category === cat && (!fq || c.label.toLowerCase().includes(fq)));
+                if (items.length === 0) return '';
+                return `
+                    <div style="background:#0b0e14; border:1px solid #2a2e39; border-radius:4px; overflow:hidden;">
+                        <div style="padding:5px 8px; background:#1e293b; color:#e2e8f0; font-weight:700; font-size:11.5px;">${cat}</div>
+                        <div style="padding:4px 6px; max-height:175px; overflow-y:auto; display:flex; flex-direction:column; gap:2px;">
+                            ${items
+                                .map((it, idx) => {
+                                    const added = activeIds.has(it.id);
+                                    return `
+                                    <button class="gf-modal-pick-field" data-id="${escapeWeiHtml(it.id)}" data-label="${escapeWeiHtml(it.label)}" data-fmt="${it.format}"
+                                        style="text-align:left; background:${added ? 'rgba(37,99,235,0.28)' : 'transparent'}; border:none; color:${added ? '#38bdf8' : '#FFB300'}; padding:3px 6px; border-radius:3px; cursor:pointer; font-size:11.5px; display:flex; justify-content:space-between;">
+                                        <span>${idx + 1}) ${escapeWeiHtml(it.label)}</span>
+                                        ${added ? '<span>✓</span>' : ''}
+                                    </button>`;
+                                })
+                                .join('')}
+                        </div>
+                    </div>`;
+            })
+            .filter(Boolean)
+            .join('');
+
+        fieldsModalHtml = `
+            <div id="gf-fields-modal-bg" style="position:fixed; inset:0; background:rgba(0,0,0,0.68); z-index:9999; display:flex; align-items:center; justify-content:center; padding:20px;">
+                <div style="background:#111622; border:1px solid #475569; border-radius:6px; width:900px; max-width:95vw; max-height:85vh; display:flex; flex-direction:column; overflow:hidden;">
+                    <div style="padding:8px 14px; background:#1e293b; display:flex; justify-content:space-between; align-items:center; gap:12px;">
+                        <strong style="color:#fff; font-size:13px;">Popular &amp; All Fundamental Fields (SEC + Ratios)</strong>
+                        <input id="gf-modal-field-search" type="text" value="${escapeWeiHtml(gfState.fieldSearch)}" placeholder="Filtruj metryki (np. ROE, Free Cash Flow, Margin)..."
+                            style="flex:1; max-width:300px; padding:4px 8px; border-radius:4px; border:1px solid #475569; background:#0b0e14; color:#fff; font-size:12px; outline:none;" />
+                        <button id="gf-close-fields-modal" class="toggle-btn" style="font-size:11.5px; padding:4px 10px;">Close</button>
+                    </div>
+                    <div style="padding:12px; overflow-y:auto; display:grid; grid-template-columns:repeat(auto-fit, minmax(250px, 1fr)); gap:10px;">
+                        ${catBoxesHtml || '<div class="wei-dim">Brak pasujących metryk.</div>'}
+                    </div>
+                </div>
+            </div>`;
+    }
+
+    // --- MODAL 2: COMPARE MORE SECURITIES (Browse — jak na 2. screenie) ---
+    let browseModalHtml = '';
+    if (gfState.showBrowseModal) {
+        const peerTickers = (similarCompaniesData || []).map((c: any) => ({ ticker: String(c.ticker).toUpperCase(), name: c.name || c.ticker }));
+        const wlTickers = getActiveWatchlist().map(t => ({ ticker: t.toUpperCase(), name: currentWatchlistName }));
+        const addedSet = new Set(gfState.securities.map(s => s.ticker));
+
+        browseModalHtml = `
+            <div id="gf-browse-modal-bg" style="position:fixed; inset:0; background:rgba(0,0,0,0.68); z-index:9999; display:flex; align-items:center; justify-content:center; padding:20px;">
+                <div style="background:#111622; border:1px solid #475569; border-radius:6px; width:560px; max-width:94vw; overflow:hidden; display:flex; flex-direction:column;">
+                    <div style="padding:9px 14px; background:#1e293b; display:flex; justify-content:space-between; align-items:center;">
+                        <strong style="color:#fff; font-size:13px;">Compare More Securities (Peers &amp; Watchlist)</strong>
+                        <button id="gf-close-browse-modal" class="toggle-btn" style="font-size:11.5px; padding:3px 10px;">Close</button>
+                    </div>
+                    <div style="padding:12px; display:grid; grid-template-columns:1fr 1fr; gap:12px; max-height:60vh; overflow-y:auto;">
+                        <div>
+                            <div style="font-size:11.5px; font-weight:700; color:#e2e8f0; margin-bottom:6px; border-bottom:1px solid #2a2e39; padding-bottom:4px;">RV Comps / Similar Companies</div>
+                            ${peerTickers.length === 0
+                                ? '<div class="wei-dim" style="font-size:11.5px;">Brak podobnych spółek.</div>'
+                                : peerTickers
+                                      .map(
+                                          p => `
+                                      <button class="gf-modal-pick-sec" data-tk="${escapeWeiHtml(p.ticker)}"
+                                          style="width:100%; text-align:left; background:${addedSet.has(p.ticker) ? 'rgba(37,99,235,0.28)' : 'transparent'}; border:none; padding:5px 7px; border-radius:3px; cursor:pointer; color:#FFB300; font-size:12px; display:flex; justify-content:space-between;">
+                                          <span><strong>${escapeWeiHtml(p.ticker)}</strong> <span class="wei-dim" style="font-size:11px;">${escapeWeiHtml(p.name.slice(0, 18))}</span></span>
+                                          ${addedSet.has(p.ticker) ? '<span style="color:#38bdf8;">✓</span>' : '+'}
+                                      </button>`
+                                      )
+                                      .join('')}
+                        </div>
+                        <div>
+                            <div style="font-size:11.5px; font-weight:700; color:#e2e8f0; margin-bottom:6px; border-bottom:1px solid #2a2e39; padding-bottom:4px;">Watchlist: ${escapeWeiHtml(currentWatchlistName)}</div>
+                            ${wlTickers
+                                .map(
+                                    w => `
+                                <button class="gf-modal-pick-sec" data-tk="${escapeWeiHtml(w.ticker)}"
+                                    style="width:100%; text-align:left; background:${addedSet.has(w.ticker) ? 'rgba(37,99,235,0.28)' : 'transparent'}; border:none; padding:5px 7px; border-radius:3px; cursor:pointer; color:#FFB300; font-size:12px; display:flex; justify-content:space-between;">
+                                    <span><strong>${escapeWeiHtml(w.ticker)}</strong> US Equity</span>
+                                    ${addedSet.has(w.ticker) ? '<span style="color:#38bdf8;">✓</span>' : '+'}
+                                </button>`
+                                )
+                                .join('')}
+                        </div>
+                    </div>
+                </div>
+            </div>`;
+    }
+
+    const ranges: (typeof gfState.range)[] = ['3Y', '5Y', '7Y', '10Y', 'MAX'];
+
+    container.innerHTML = `
+        ${getWeiCSS()}
+        <div class="wei-shell">
+            <div class="wei-banner">
+                <span>${escapeWeiHtml(primaryBundle.ticker)} US Equity · GF · Graph Fundamentals</span>
+                <div style="display:flex; gap:6px; align-items:center;">
+                    <button id="gf-toggle-panel-btn" style="background:rgba(0,0,0,0.28); color:#fff; border:1px solid rgba(255,255,255,0.25); border-radius:4px; padding:3px 9px; font-size:11px; cursor:pointer;">
+                        ${gfState.showSidePanel ? 'Hide Side Panel »' : '« Fields/Securities'}
+                    </button>
+                    <button id="gf-refresh-btn" style="background:rgba(0,0,0,0.28); color:#fff; border:1px solid rgba(255,255,255,0.25); border-radius:4px; padding:3px 9px; font-size:11px; cursor:pointer;">
+                        <i class="fa-solid fa-rotate-right"></i>
+                    </button>
+                </div>
+            </div>
+
+            <!-- Górny pasek: zakresy czasu, okres (Annual/Quarterly), typ wykresu, normalizacja -->
+            <div class="wei-toolbar" style="justify-content:space-between;">
+                <div style="display:flex; gap:4px; align-items:center; flex-wrap:wrap;">
+                    ${ranges
+                        .map(
+                            r => `
+                        <button class="toggle-btn gf-range-btn ${gfState.range === r ? 'active' : ''}" data-range="${r}" style="font-size:11px; padding:3px 9px;">${r}</button>`
+                        )
+                        .join('')}
+                    <select id="gf-period-sel" class="wei-select" style="margin-left:6px;">
+                        <option value="quarterly" ${gfState.period === 'quarterly' ? 'selected' : ''}>Quarterly</option>
+                        <option value="annual" ${gfState.period === 'annual' ? 'selected' : ''}>Annual</option>
+                    </select>
+                </div>
+
+                <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
+                    <div style="display:flex; gap:3px;">
+                        <button class="toggle-btn gf-style-btn ${gfState.chartStyle === 'line' ? 'active' : ''}" data-style="line" style="font-size:11px; padding:3px 9px;">Line</button>
+                        <button class="toggle-btn gf-style-btn ${gfState.chartStyle === 'bar' ? 'active' : ''}" data-style="bar" style="font-size:11px; padding:3px 9px;">Bar</button>
+                    </div>
+                    <label style="font-size:11.5px;">
+                        <input type="checkbox" id="gf-norm-chk" ${gfState.normalize ? 'checked' : ''} />
+                        Normalize (% Chg)
+                    </label>
+                </div>
+            </div>
+
+            <!-- Główny obszar: Wykresy (lewo) + Prawy panel sterowania -->
+            <div style="display:grid; grid-template-columns: ${gfState.showSidePanel ? 'minmax(0, 1fr) 265px' : '1fr'}; align-items:stretch;">
+                <div style="display:flex; flex-direction:column;">
+                    ${chartsHtml}
+                </div>
+                ${sidePanelHtml}
+            </div>
+        </div>
+        ${fieldsModalHtml}
+        ${browseModalHtml}
+    `;
+
+    // Rysowanie wykresów Chart.js
+    renderGfCharts(activeSecs, activeFields, cols);
+
+    // --- LISTENERY ---
+    document.getElementById('gf-refresh-btn')?.addEventListener('click', () => loadAndRenderGfTab(true));
+    document.getElementById('gf-toggle-panel-btn')?.addEventListener('click', () => {
+        gfState.showSidePanel = !gfState.showSidePanel;
+        renderGfTab();
+    });
+
+    container.querySelectorAll('.gf-range-btn').forEach(btn => {
+        btn.addEventListener('click', (e) => {
+            gfState.range = (e.currentTarget as HTMLElement).dataset.range as any;
+            renderGfTab();
+        });
+    });
+
+    document.getElementById('gf-period-sel')?.addEventListener('change', (e) => {
+        gfState.period = (e.currentTarget as HTMLSelectElement).value as 'annual' | 'quarterly';
+        renderGfTab();
+    });
+
+    container.querySelectorAll('.gf-style-btn').forEach(btn => {
+        btn.addEventListener('click', (e) => {
+            gfState.chartStyle = (e.currentTarget as HTMLElement).dataset.style as 'line' | 'bar';
+            renderGfTab();
+        });
+    });
+
+    document.getElementById('gf-norm-chk')?.addEventListener('change', (e) => {
+        gfState.normalize = (e.currentTarget as HTMLInputElement).checked;
+        renderGfTab();
+    });
+
+    // Dodawanie spółki z pola <Add a Security>
+    const secInp = document.getElementById('gf-add-sec-inp') as HTMLInputElement | null;
+    secInp?.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter') {
+            const val = secInp.value.trim().toUpperCase();
+            gfState.addTickerInput = '';
+            if (val) addSecurityToGf(val);
+        }
+    });
+
+    document.getElementById('gf-browse-sec-btn')?.addEventListener('click', () => {
+        gfState.showBrowseModal = true;
+        renderGfTab();
+    });
+
+    container.querySelectorAll('.gf-sec-chk').forEach(chk => {
+        chk.addEventListener('change', (e) => {
+            const el = e.currentTarget as HTMLInputElement;
+            const item = gfState.securities.find(s => s.ticker === el.dataset.tk);
+            if (item) item.enabled = el.checked;
+            renderGfTab();
+        });
+    });
+
+    container.querySelectorAll('.gf-rem-sec').forEach(btn => {
+        btn.addEventListener('click', (e) => {
+            const tk = (e.currentTarget as HTMLElement).dataset.tk;
+            gfState.securities = gfState.securities.filter(s => s.ticker !== tk);
+            renderGfTab();
+        });
+    });
+
+    // Dodawanie pola z pola <Add a Field> (datalist + Enter)
+    const addFieldByLabel = (rawLbl: string) => {
+        const clean = rawLbl.trim().toLowerCase();
+        if (!clean) return;
+        const match = catalog.find(c => c.label.toLowerCase() === clean) || catalog.find(c => c.label.toLowerCase().includes(clean));
+        if (!match) return;
+        const existing = gfState.fields.find(f => f.id === match.id);
+        if (existing) existing.enabled = true;
+        else gfState.fields.push({ id: match.id, label: match.label, format: match.format, enabled: true });
+        gfState.addFieldInput = '';
+        renderGfTab();
+    };
+
+    const fldInp = document.getElementById('gf-add-field-inp') as HTMLInputElement | null;
+    fldInp?.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter') addFieldByLabel(fldInp.value);
+    });
+    fldInp?.addEventListener('change', () => {
+        if (catalog.some(c => c.label.toLowerCase() === fldInp.value.trim().toLowerCase())) {
+            addFieldByLabel(fldInp.value);
+        }
+    });
+
+    document.getElementById('gf-open-fields-btn')?.addEventListener('click', () => {
+        gfState.showFieldsModal = true;
+        renderGfTab();
+    });
+
+    container.querySelectorAll('.gf-fld-chk').forEach(chk => {
+        chk.addEventListener('change', (e) => {
+            const el = e.currentTarget as HTMLInputElement;
+            const f = gfState.fields.find(x => x.id === el.dataset.id);
+            if (f) f.enabled = el.checked;
+            renderGfTab();
+        });
+    });
+
+    container.querySelectorAll('.gf-rem-fld').forEach(btn => {
+        btn.addEventListener('click', (e) => {
+            const id = (e.currentTarget as HTMLElement).dataset.id;
+            gfState.fields = gfState.fields.filter(x => x.id !== id);
+            renderGfTab();
+        });
+    });
+
+    container.querySelectorAll('.gf-layout-rad').forEach(rad => {
+        rad.addEventListener('change', (e) => {
+            gfState.layout = (e.currentTarget as HTMLInputElement).value as any;
+            renderGfTab();
+        });
+    });
+
+    // Modale
+    document.getElementById('gf-close-fields-modal')?.addEventListener('click', () => {
+        gfState.showFieldsModal = false;
+        renderGfTab();
+    });
+    document.getElementById('gf-fields-modal-bg')?.addEventListener('click', (e) => {
+        if ((e.target as HTMLElement).id === 'gf-fields-modal-bg') {
+            gfState.showFieldsModal = false;
+            renderGfTab();
+        }
+    });
+
+    const modalSearch = document.getElementById('gf-modal-field-search') as HTMLInputElement | null;
+    modalSearch?.addEventListener('input', (e) => {
+        gfState.fieldSearch = (e.currentTarget as HTMLInputElement).value;
+        renderGfTab();
+        const fresh = document.getElementById('gf-modal-field-search') as HTMLInputElement | null;
+        if (fresh) { fresh.focus(); fresh.setSelectionRange(fresh.value.length, fresh.value.length); }
+    });
+
+    container.querySelectorAll('.gf-modal-pick-field').forEach(btn => {
+        btn.addEventListener('click', (e) => {
+            const el = e.currentTarget as HTMLElement;
+            const id = el.dataset.id!;
+            const label = el.dataset.label!;
+            const format = (el.dataset.fmt || 'currency') as ValueFormat;
+            const idx = gfState.fields.findIndex(f => f.id === id);
+            if (idx >= 0) gfState.fields.splice(idx, 1);
+            else gfState.fields.push({ id, label, format, enabled: true });
+            renderGfTab();
+        });
+    });
+
+    document.getElementById('gf-close-browse-modal')?.addEventListener('click', () => {
+        gfState.showBrowseModal = false;
+        renderGfTab();
+    });
+    document.getElementById('gf-browse-modal-bg')?.addEventListener('click', (e) => {
+        if ((e.target as HTMLElement).id === 'gf-browse-modal-bg') {
+            gfState.showBrowseModal = false;
+            renderGfTab();
+        }
+    });
+
+    container.querySelectorAll('.gf-modal-pick-sec').forEach(btn => {
+        btn.addEventListener('click', (e) => {
+            const tk = (e.currentTarget as HTMLElement).dataset.tk;
+            if (!tk) return;
+            const exists = gfState.securities.some(s => s.ticker === tk);
+            if (exists && tk !== gfState.primaryTicker) {
+                gfState.securities = gfState.securities.filter(s => s.ticker !== tk);
+                renderGfTab();
+            } else {
+                addSecurityToGf(tk);
+            }
+        });
+    });
+}

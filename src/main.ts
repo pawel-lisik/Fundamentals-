@@ -7,6 +7,8 @@ import { registerEsgHandlers } from './esgAnalyzer';
 import { registerKpicHandlers } from './kpicAnalyzer';
 import { registerWeiHandlers } from './weiAnalyzer';
 import { registerPortfolioHandlers } from './portfolioHandlers';
+import { registerRelativeValBetaHandlers } from './relativeValBetaAnalyzer';
+
 
 import { registerCorporateActionsHandlers } from './corporateActions';
 
@@ -60,11 +62,25 @@ registerCorporateActionsHandlers({
     yahooFinance,
     resolveSecCik: (tk: string) => resolveSecCik(tk)
 });
+registerRelativeValBetaHandlers({ yahooFinance });
+
 registerKpicHandlers({
     yahooFinance,
     resolveSecCik: (tk: string) => resolveSecCik(tk)
 });
 registerEconForecastHandlers({ yahooFinance });
+
+import { registerIpHandlers } from './ipAnalyzer';
+
+// w sekcji rejestracji handlerów:
+registerIpHandlers({ yahooFinance });
+
+
+import { registerOmonHandlers } from './omonAnalyzer';
+
+// obok pozostałych register*Handlers:
+registerOmonHandlers({ yahooFinance });
+
 
 function createWindow() {
     const mainWindow = new BrowserWindow({
