@@ -97,6 +97,8 @@ contextBridge.exposeInMainWorld('electronAPI', {
 
     getOptionChain: (params: { ticker: string; expirationIso?: string; forceRefresh?: boolean }) =>
     ipcRenderer.invoke('omon-get-chain', params),
+    getSegmentsData: (params: { ticker: string; period?: 'annual' | 'quarterly'; forceRefresh?: boolean }) =>
+        ipcRenderer.invoke('get-segments-data', params),
 
 
 });

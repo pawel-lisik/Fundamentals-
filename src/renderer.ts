@@ -358,7 +358,11 @@ const METRICS_MAP: Record<string, MetricDef[]> = {
 
 // Zmienne stanu (State)
 let currentMainTab: 'overview' | 'statements' | 'indicators' | 'dividends' | 'macro' | 'earnings' | 'ta' | 'calendar' | 'screener' | 'anr' | 'ownership' | 'filings' | 'supplychain' | 'transcript' | 'esg' | 'news' | 'topnews' | 'corpactions' | 'tickeractions' | 'finder' | 'companyCalendar' | 'watchlists' | 'kpic' | 'neco' | 'wei' | 'rskc' | 'ecfc' | 'wirp' | 'ifmo' | 'cris' | 'ecsu' | 'fxca' | 'pdf' | 'portfolio'| 'rv'| 'eqrv' | 'beta' | 'ip' | 'omon' | 'gf' = 'overview';
-let currentTab: 'income' | 'balance' | 'cashflow' = 'income'; // Podzakładka aktywna tylko w statements
+
+type StatementSubTab = 'income' | 'balance' | 'cashflow' | 'ratios' | 'segments';
+let currentTab: StatementSubTab = 'income';
+
+
 let currentPeriod: 'annual' | 'quarterly' = 'annual';
 
 let lastSecLoadedTicker: string | null = null;
@@ -1229,10 +1233,18 @@ function syncMainTabLayout(tab: MainTab) {
     const cfg = TAB_LAYOUT[tab];
     (cfg.show || []).forEach(id => setDisplay(id, 'block'));
 
+
+
+
+    const isStatementsRatios = tab === 'statements' && currentTab === 'ratios';
+    const isStatementsSegments = tab === 'statements' && currentTab === 'segments';
+
     setDisplay('sub-tabs-container', cfg.subTabs ? 'flex' : 'none');
     setDisplay('period-toggle-btn', cfg.periodToggle ? 'flex' : 'none');
-    setDisplay('statements-info-label', cfg.statementsInfo ? 'block' : 'none');
-    setDisplay('show-dupont-piramid', cfg.dupontBtn ? 'flex' : 'none');
+    setDisplay('statements-info-label', (cfg.statementsInfo && !isStatementsRatios && !isStatementsSegments) ? 'block' : 'none');
+    setDisplay('show-dupont-piramid', (cfg.dupontBtn || isStatementsRatios) ? 'flex' : 'none');
+
+
 }
 
 
@@ -1292,6 +1304,9 @@ document.addEventListener('DOMContentLoaded', () => {
 
     const toggleWatchlistBtn = document.getElementById('hide-watchlist-btn') ?? document.getElementById('toggle-watchlist-btn');
 
+    document.getElementById('open-gp-btn')?.addEventListener('click', () => {
+        navigateToBbgAction(BBG_ACTIONS.GF, currentLoadedTicker);
+    });
 
     // --- NOWE: Obsługa przycisku Piramidy DuPont ---
     const dupontBtn = document.getElementById('show-dupont-piramid');
@@ -1347,32 +1362,39 @@ document.addEventListener('DOMContentLoaded', () => {
 
 
 
-    // 2. Podzakładki (Income, Balance, Cashflow)
-    document.querySelectorAll('.tab-btn').forEach(btn => {
-        btn.addEventListener('click', (e) => {
-            document.querySelectorAll('.tab-btn').forEach(b => b.classList.remove('active'));
-            const target = e.currentTarget as HTMLButtonElement;
-            target.classList.add('active');
-            currentTab = target.dataset.tab as 'income' | 'balance' | 'cashflow';
-            updateActiveFunctionHeader();
-            if (rawSecData) renderData();
-        });
-    });
 
-    // 3. Okresy (Annual, Quarterly)
-    const periodToggleBtn = document.getElementById('period-toggle-btn');
-    if (periodToggleBtn) {
-        periodToggleBtn.addEventListener('click', () => {
-            if (currentPeriod === 'annual') {
-                currentPeriod = 'quarterly';
-                periodToggleBtn.innerHTML = '<i class="fa-solid fa-calendar-day" style="color: var(--text-secondary);"></i>';
-            } else {
-                currentPeriod = 'annual';
-                periodToggleBtn.innerHTML = '<i class="fa-solid fa-calendar" style="color: var(--text-secondary);"></i>';
-            }
-            if (rawSecData) renderData();
-        });
-    }
+
+// 2. Podzakładki (Income, Balance, Cashflow, Ratios, Segments)
+document.querySelectorAll('.tab-btn').forEach(btn => {
+    btn.addEventListener('click', (e) => {
+        document.querySelectorAll('.tab-btn').forEach(b => b.classList.remove('active'));
+        const target = e.currentTarget as HTMLButtonElement;
+        target.classList.add('active');
+        currentTab = target.dataset.tab as StatementSubTab;
+
+        if (currentTab !== 'ratios' && isDupontViewActive) {
+            syncDupontButtonVisual(false);
+        }
+        syncMainTabLayout(currentMainTab);
+        if (rawSecData) renderData();
+    });
+});
+
+// 3. Okresy (Annual, Quarterly)
+const periodToggleBtn = document.getElementById('period-toggle-btn');
+if (periodToggleBtn) {
+    periodToggleBtn.addEventListener('click', () => {
+        if (currentPeriod === 'annual') {
+            currentPeriod = 'quarterly';
+            periodToggleBtn.innerHTML = '<i class="fa-solid fa-calendar-day" style="color: var(--text-secondary);"></i>';
+        } else {
+            currentPeriod = 'annual';
+            periodToggleBtn.innerHTML = '<i class="fa-solid fa-calendar" style="color: var(--text-secondary);"></i>';
+        }
+        if (rawSecData) renderData();
+    });
+}
+
 
 // 4. Wyszukiwarka i przycisk obserwowanych
     // 4. Wyszukiwarka z podpowiedziami i przycisk obserwowanych
@@ -1920,6 +1942,11 @@ async function loadSecData(rawTicker: string) {
     betaState.data = null;
     betaState.loadedTicker = null;
 
+    segmentsState.data = null;
+    segmentsState.loadedKey = null;
+    segmentsState.selectedGroupId = null;
+
+
 
     try {
         // SZYBKA ŚCIEŻKA: Indeksy, Commodities, Currencies (bez SEC i Finviz)
@@ -2311,9 +2338,14 @@ function renderData() {
 
     // --- NOWE: Sterowanie widocznością przycisku piramidy ---
     const dupontBtn = document.getElementById('show-dupont-piramid');
+
+    const isRatiosView = currentMainTab === 'indicators' || (currentMainTab === 'statements' && currentTab === 'ratios');
+    const isSegmentsView = currentMainTab === 'statements' && currentTab === 'segments';
+
     if (dupontBtn) {
-        dupontBtn.style.display = currentMainTab === 'indicators' ? 'flex' : 'none';
+        dupontBtn.style.display = isRatiosView ? 'flex' : 'none';
     }
+
 
     if (currentMainTab === 'dividends') {
         dividendTableContainer.style.display = 'block';
@@ -2704,66 +2736,47 @@ function renderData() {
         renderChart(incomeData, columns);
         return;
     }
-    
     if (currentMainTab === 'indicators' || currentMainTab === 'statements' || currentMainTab === 'dividends') {
         periodToggle.style.display = 'block';
     } else {
         periodToggle.style.display = 'none';
     }
-    // Dla pozostałych tabów (Statements, Indicators, itp.)
+
+    // Dla pozostałych tabów (Statements, Indicators, Dividends)
     overviewContainer.style.display = 'none';
     tableContainer.style.display = 'block';
     subTabs.style.display = currentMainTab === 'statements' ? 'flex' : 'none';
 
-    const columns = currentPeriod === 'annual' ? getAnnualColumns() : getQuarterlyColumns();
-    const metricsToUse = currentMainTab === 'statements' ? METRICS_MAP[currentTab] : METRICS_MAP[currentMainTab];
-    
-    // Zabezpieczenie przed brakiem definicji dla nowych pustych zakładek (macro)
-    if (!metricsToUse) return; 
+    // --- 1. PODZAKŁADKA SEGMENTS ---
+    if (isSegmentsView) {
+        const chartWrapper = document.getElementById('chart-wrapper');
+        if (chartWrapper) chartWrapper.style.display = 'none';
+        loadAndRenderSegmentsTab();
+        return;
+    }
 
-    // Wewnętrzne wyliczenia zachowujemy na oryginalnych kolumnach (dla bezpieczeństwa wskaźników)
-    const tableData = processSecData(metricsToUse, columns);
-    
-    // =========================================================================
-    // NOWE: Filtrujemy lata przed 2009 i odwracamy oś czasu (od lewej do prawej)
-    // =========================================================================
+    const columns = currentPeriod === 'annual' ? getAnnualColumns() : getQuarterlyColumns();
     const displayColumns = columns
         .filter(col => parseInt(col.substring(0, 4)) >= 2009)
         .reverse();
 
-
-    // =========================================================================
-    // --- NOWA LOGIKA GENEROWANIA WIDOKU INDICATORS (ZASTĘPUJE STANDARDOWE RENDERY)
-    // =========================================================================
-    if (currentMainTab === 'indicators') {
+    // --- 2. PODZAKŁADKA RATIOS (dawne Indicators) + PIRAMIDA DUPONT ---
+    if (isRatiosView) {
         const chartWrapper = document.getElementById('chart-wrapper');
-        if (chartWrapper) chartWrapper.style.display = 'none'; 
+        if (chartWrapper) chartWrapper.style.display = 'none';
 
-
-
-        
-        // 2. Wszystkie pozostałe wskaźniki z wyodrębnionej funkcji calculateIndicators
         const calcInd = calculateIndicators(columns);
 
-        // --- DODANY BLOK PIRAMIDY DUPONT ---
-// =====================================================================
-        // WIDOK 5-STEP DUPONT PYRAMID (DOKŁADNE ODWZOROWANIE Z EXCELA I DOPASOWANIE DO EKRANU)
-        // =====================================================================
         if (isDupontViewActive) {
-            // Wymuszamy 8 ostatnich okresów dla czytelności piramidy
             const dupontColumns = displayColumns.slice(-7);
-
             const getRows = (source: any[], labels: string[]) => labels.map(l => source.find(r => r.label === l)).filter(Boolean);
 
-            // Główne wskaźniki na górze
             const roe = getRows(calcInd.profitability, ['Return on Equity']);
-            
-            // Poziom 2
+
             const netMargin = getRows(calcInd.profitability, ['Net Profit Margin']);
             const levEquity = getRows(calcInd.leverage, ['Total Asset to Equity']);
             const assetTurn = getRows(calcInd.assetUtilization, ['Asset Turnover']);
 
-            // Kolumna A: Net Profit Margin (Rozbita na podkolumny 1 i 2)
             const ebtMargin = getRows(calcInd.profitability, ['EBT Margin']);
             const taxRev = getRows(calcInd.profitability, ['Tax % of Revenue']);
             const ebitMargin = getRows(calcInd.profitability, ['EBIT Margin']);
@@ -2774,22 +2787,18 @@ function renderData() {
             const otherOpex = getRows(calcInd.profitability, ['Other Operating Expenses % of Revenue']);
             const sgaRev = getRows(calcInd.profitability, ['SG&A % of Revenue']);
 
-            // Kolumna C: Asset Turnover (Prawa)
             const cashTurn = getRows(calcInd.assetUtilization, ['Cash Turnover']);
             const arTurn = getRows(calcInd.assetUtilization, ['A/R Turnover']);
             const invTurn = getRows(calcInd.assetUtilization, ['Inventory Turnover']);
             const ppeTurn = getRows(calcInd.assetUtilization, ['PPE Turnover (Capital Asset Turnover)']);
 
-            // Dolne bloki analityczne
             const grow = getRows(calcInd.growth, ['Revenue Growth', 'EBITDA Growth', 'EBIT Growth', 'Net Income Growth', 'Total Asset Growth', 'Degree of Total Leverage', 'Degree of Operating Leverage', 'Degree of Financial Leverage']);
             const wc = getRows(calcInd.assetUtilization, ['Cash Days', 'A/R Days', 'Inventory Days', 'A/P Days', 'Cash Conversion Cycle / WC Funding Gap']);
             const levBottom = getRows(calcInd.leverage, ['Debt to Equity', 'Debt to EBITDA']).concat(getRows(calcInd.liquidity, ['Current', 'Quick', 'Interest Coverage']));
 
-            // Funkcja pomocnicza do tworzenia pojedynczego boxa z tabelą
             const makeBox = (title: string, content: string, titleColor: string = 'var(--text-primary)', hideTitle: boolean = false) => {
                 const header = hideTitle ? '' : `<div style="padding: 3px 6px; font-weight: 600; text-align: center; color: ${titleColor}; font-size: 10px; border-bottom: 1px dashed var(--border-color); text-transform: uppercase;">${title}</div>`;
-                
-                // Agresywne usuwanie przewijania z pojedynczych tabelek
+
                 const cleanContent = content
                     .replace(/overflow-x:\s*auto;?/g, 'overflow-x: hidden;')
                     .replace(/margin-bottom:\s*8px;?/g, 'margin-bottom: 0;');
@@ -2805,20 +2814,18 @@ function renderData() {
 
             tableContainer.innerHTML = `
                 <style>
-                    /* Ekstremalna kompresja CSS wymuszająca zmieszczenie piramidy w oknie aplikacji */
                     .dupont-wrapper {
                         width: 100%;
                         display: flex;
                         flex-direction: column;
                         gap: 6px;
                         box-sizing: border-box;
-                        /* Electron korzysta z Chromium, więc zoom zadziała idealnie redukując wymiary całego węzła */
-                        zoom: 0.85; 
+                        zoom: 0.85;
                     }
                     .dupont-wrapper .tv-table {
                         width: 100%;
                         margin: 0 !important;
-                        table-layout: fixed; /* Zmusza 8 kolumn do równego podziału reszty miejsca */
+                        table-layout: fixed;
                     }
                     .dupont-wrapper .tv-table th,
                     .dupont-wrapper .tv-table td {
@@ -2828,32 +2835,27 @@ function renderData() {
                         letter-spacing: -0.3px;
                         white-space: nowrap;
                     }
-                    /* Pierwsza kolumna z nazwami wskaźników */
                     .dupont-wrapper .tv-table td.sticky-col,
                     .dupont-wrapper .tv-table th.sticky-col {
                         width: 90px !important;
                         min-width: 90px !important;
                         max-width: 90px !important;
-                        white-space: normal !important; /* Łamanie wierszy, żeby oszczędzić szerokość */
+                        white-space: normal !important;
                         text-align: left !important;
                         line-height: 1.1 !important;
                         padding-left: 4px !important;
                         word-wrap: break-word;
                     }
-                    /* Ukrywamy formatowanie tekstu "Wymaga ceny", aby oszczędzić miejsce */
                     .dupont-wrapper .tv-table span {
                         font-size: 8px !important;
                     }
                 </style>
 
                 <div class="dupont-wrapper">
-                    
-                    <!-- SZCZYT: ROE -->
                     <div style="align-self: center; width: 100%; max-width: 400px; margin-bottom: 2px;">
                         ${makeBox('Return on Equity', generateTableHTML(roe, dupontColumns), '#FFB300', true)}
                     </div>
-                    
-                    <!-- KRESKI ŁĄCZĄCE (Wizualizacja zależności) -->
+
                     <div style="display: flex; justify-content: center; width: 100%; margin-bottom: 4px;">
                         <div style="width: 58%; display: flex; justify-content: space-between; border-top: 1px dashed var(--border-color); height: 12px;">
                             <div style="border-left: 1px dashed var(--border-color); height: 100%;"></div>
@@ -2862,18 +2864,13 @@ function renderData() {
                         </div>
                     </div>
 
-                    <!-- POZIOM 1: Trzy główne filary ROE -->
-                    <!-- flex: 2 dla lewej strony odpowiada za to, że mieszczą się tam idealnie 2 tabele -->
                     <div style="display: flex; width: 100%; gap: 6px; align-items: stretch;">
-                        
-                        <!-- A) LEWA KOLUMNA: Net Profit Margin -->
                         <div style="flex: 2; display: flex; flex-direction: column; align-items: center; gap: 4px;">
                             <div style="width: 100%; max-width: calc(50% - 2px);">
                                 ${makeBox('Net Profit Margin', generateTableHTML(netMargin, dupontColumns), 'var(--text-primary)', true)}
                             </div>
                             <div style="height: 8px; border-left: 1px dashed var(--border-color);"></div>
-                            
-                            <!-- Rozbicie Net Profit Margin na EBT / Podatki itd. -->
+
                             <div style="display: flex; width: 100%; gap: 4px;">
                                 <div style="flex: 1; display: flex; flex-direction: column; gap: 2px;">
                                     ${makeBox('EBT Margin', generateTableHTML(ebtMargin, dupontColumns), 'var(--text-primary)', true)}
@@ -2891,17 +2888,14 @@ function renderData() {
                             </div>
                         </div>
 
-                        <!-- B) ŚRODKOWA KOLUMNA: Total Asset to Equity -->
                         <div style="flex: 1; display: flex; flex-direction: column; align-items: center;">
                             ${makeBox('Total Asset to Equity', generateTableHTML(levEquity, dupontColumns), 'var(--text-primary)', true)}
                         </div>
 
-                        <!-- C) PRAWA KOLUMNA: Asset Turnover -->
                         <div style="flex: 1; display: flex; flex-direction: column; align-items: center; gap: 4px;">
                             ${makeBox('Asset Turnover', generateTableHTML(assetTurn, dupontColumns), 'var(--text-primary)', true)}
                             <div style="height: 8px; border-left: 1px dashed var(--border-color);"></div>
-                            
-                            <!-- Rozbicie Asset Turnover -->
+
                             <div style="display: flex; flex-direction: column; width: 100%; gap: 2px;">
                                 ${makeBox('Cash Turnover', generateTableHTML(cashTurn, dupontColumns), 'var(--text-primary)', true)}
                                 ${makeBox('A/R Turnover', generateTableHTML(arTurn, dupontColumns), 'var(--text-primary)', true)}
@@ -2911,10 +2905,8 @@ function renderData() {
                         </div>
                     </div>
 
-                    <!-- Liniowe odcięcie sekcji dolnej -->
                     <div style="width: 100%; border-top: 1px solid var(--border-color); margin: 8px 0;"></div>
 
-                    <!-- DOLNY RZĄD: Growth, WC, Leverage -->
                     <div style="display: flex; width: 100%; gap: 6px; align-items: stretch; padding-bottom: 12px;">
                         <div style="flex: 1; display: flex; flex-direction: column;">
                             ${makeBox('Growth Analysis', generateTableHTML(grow, dupontColumns))}
@@ -2926,10 +2918,9 @@ function renderData() {
                             ${makeBox('Leverage Analysis', generateTableHTML(levBottom, dupontColumns))}
                         </div>
                     </div>
-
                 </div>
             `;
-            return; // Przerwanie funkcji, aby nie renderować wykresów liniowych na dole dla tego widoku
+            return;
         }
 
         const renderChartButtons = (sectionKey: string, activeLabel: string, rows: any[]) => {
@@ -2944,9 +2935,6 @@ function renderData() {
         tableContainer.style.display = 'block';
         tableContainer.innerHTML = `
             <div style="display: flex; flex-direction: column; gap: 32px; margin-top: 10px;">
-
-
-                <!-- Sekcja 1: Profitability and Return Ratios -->
                 <h3>Profitability and Return Ratios</h3>
                 <div style="padding: 16px;">
                     <div style="display: flex; gap: 8px; margin-bottom: 12px; justify-content: center; flex-wrap: wrap;">
@@ -2958,7 +2946,6 @@ function renderData() {
                     ${generateTableHTML(calcInd.profitability, displayColumns)}
                 </div>
 
-                <!-- Sekcja 2: Asset Utilization Ratios -->
                 <h3>Asset Utilization Ratios</h3>
                 <div style="padding: 16px;">
                     <div style="display: flex; gap: 8px; margin-bottom: 12px; justify-content: center; flex-wrap: wrap;">
@@ -2970,7 +2957,6 @@ function renderData() {
                     ${generateTableHTML(calcInd.assetUtilization, displayColumns)}
                 </div>
 
-                <!-- Sekcja 3: Leverage Ratios -->
                 <h3>Leverage Ratios</h3>
                 <div style="padding: 16px;">
                     <div style="display: flex; gap: 8px; margin-bottom: 12px; justify-content: center; flex-wrap: wrap;">
@@ -2982,7 +2968,6 @@ function renderData() {
                     ${generateTableHTML(calcInd.leverage, displayColumns)}
                 </div>
 
-                <!-- Sekcja 4: Liquidity Ratios -->
                 <h3>Liquidity Ratios</h3>
                 <div style="padding: 16px;">
                     <div style="display: flex; gap: 8px; margin-bottom: 12px; justify-content: center; flex-wrap: wrap;">
@@ -2994,7 +2979,6 @@ function renderData() {
                     ${generateTableHTML(calcInd.liquidity, displayColumns)}
                 </div>
 
-                <!-- Sekcja 5: Growth Trends -->
                 <h3>Growth Trends</h3>
                 <div style="padding: 16px;">
                     <div style="display: flex; gap: 8px; margin-bottom: 12px; justify-content: center; flex-wrap: wrap;">
@@ -3006,7 +2990,6 @@ function renderData() {
                     ${generateTableHTML(calcInd.growth, displayColumns)}
                 </div>
 
-                <!-- Sekcja pomocnicza: Other Financial Information (NOPAT, Invested Capital, Net Assets) -->
                 <h3 style="margin-bottom: 0px;">Other Financial Information</h3>
                 <div style="padding: 0 16px 16px 16px; margin-top: 0px;">
                     ${generateTableHTML(calcInd.otherFinancialInfo, displayColumns)}
@@ -3014,8 +2997,6 @@ function renderData() {
             </div>
         `;
 
-
-        // --- WYKRESY DLA WSZYSTKICH 5 SEKCJI WSKAŹNIKÓW ---
         indChartProfit = drawIndicatorChart('ind-chart-profit', indChartProfit, activeProfitChart, calcInd.profitability, displayColumns, '#00E676');
         indChartAssetUtil = drawIndicatorChart('ind-chart-asset-util', indChartAssetUtil, activeAssetUtilChart, calcInd.assetUtilization, displayColumns, '#00B0FF');
         indChartLeverage = drawIndicatorChart('ind-chart-leverage', indChartLeverage, activeLeverageChart, calcInd.leverage, displayColumns, '#B388FF');
@@ -3031,30 +3012,30 @@ function renderData() {
         return;
     }
 
-    // --- ZABEZPIECZENIE: SPÓŁKI BEZ DYWIDEND ---
+    // --- 3. STANDARDOWE SPRAWOZDANIA (Income, Balance, Cash Flow) I DIVIDENDS ---
+    const metricsToUse = currentMainTab === 'statements' ? METRICS_MAP[currentTab] : METRICS_MAP[currentMainTab];
+    if (!metricsToUse) return;
+
+    const tableData = processSecData(metricsToUse, columns);
+
     if (currentMainTab === 'dividends' && (!rawDividendsData || rawDividendsData.length === 0)) {
         tableContainer.style.display = 'none';
         const chartWrapper = document.getElementById('chart-wrapper');
         if (chartWrapper) chartWrapper.style.display = 'none';
-        
-        // Renderuje komunikat o braku danych
         renderDividendHistoryTable();
-        return; // Przerywa rysowanie górnego wykresu i głównej tabeli
+        return;
     }
 
-    // Do wyrysowania tabeli używamy danych zgodnie z wybranym okresem (Annual / Quarterly)
     renderCleanTable(tableData, displayColumns);
 
-    let chartDataToRender = (currentMainTab === 'statements' || currentMainTab === 'dividends') 
-        ? tableData 
+    let chartDataToRender = (currentMainTab === 'statements' || currentMainTab === 'dividends')
+        ? tableData
         : processSecData(METRICS_MAP.income, columns);
     let chartColsToRender = displayColumns;
 
-    // --- NOWE: Zawsze kwartalny wykres dla dywidend, nawet jeśli tabela jest w trybie Annual ---
     if (currentMainTab === 'dividends' && currentPeriod === 'annual') {
         const qColsAll = getQuarterlyColumns();
         chartColsToRender = qColsAll.filter(col => parseInt(col.substring(0, 4)) >= 2009).reverse();
-        // Wymuszamy flagę forceQuarterlyLogic = true, aby TTM na wykresie nadal działał kwartalnie
         chartDataToRender = processSecData(METRICS_MAP.dividends, qColsAll, true);
     }
 
@@ -3064,9 +3045,6 @@ function renderData() {
         renderDividendHistoryTable();
     }
 
-    // =========================================================================
-    // NOWE: Automatyczne przewinięcie paska tabeli na sam koniec (do najnowszych lat)
-    // =========================================================================
     setTimeout(() => {
         const tableContainerEl = document.getElementById('table-container');
         if (tableContainerEl) {
@@ -3078,6 +3056,7 @@ function renderData() {
         }
     }, 50);
 }
+
 
 function calcAssetReturn(dataArray: any[], monthsAgo: number | 'ytd'): number | null {
     if (!dataArray || dataArray.length < 2) return null;
@@ -11832,7 +11811,7 @@ interface BbgActionDef {
     aliases?: string[];
     label: string;
     tab: MainTab;
-    subTab?: 'income' | 'balance' | 'cashflow';
+    subTab?: StatementSubTab;
     weiView?: 'wei' | 'imap' | 'memb' | 'mov' | 'ics';
     portfolioView?: 'dashboard' | 'history' | 'taxes' | 'portfolio-bonds' | 'portfolio-stocks' | 'journal' | 'calculator';
     dupont?: boolean;
@@ -11888,12 +11867,13 @@ const BBG_ACTIONS: Record<string, BbgActionDef> = {
     IS:     { code: 'IS',     aliases: ['INCOME'],                      label: 'Income Statement',              tab: 'statements',    subTab: 'income',   scope: 'company' },
     BS:     { code: 'BS',     aliases: ['BALANCE'],                     label: 'Balance Sheet',                 tab: 'statements',    subTab: 'balance',  scope: 'company' },
     CF:     { code: 'CF',     aliases: ['CASHFLOW'],                    label: 'Cash Flow Statement',           tab: 'statements',    subTab: 'cashflow', scope: 'company' },
+    RATIOS: { code: 'RATIOS', aliases: ['RATIO', 'IND', 'FINANCIALS', 'MARGINS'], label: 'Ratios', tab: 'statements', subTab: 'ratios', dupont: false, scope: 'company' },
+    DUPONT: { code: 'DUPONT', aliases: ['ROE'], label: '5-Step DuPont Pyramid', tab: 'statements', subTab: 'ratios', dupont: true, scope: 'company' },
+    SEG:    { code: 'SEG',    aliases: ['SEGMENTS', 'REVSEG'], label: 'Revenue Segments', tab: 'statements', subTab: 'segments', scope: 'company' },
 
-    RATIOS: { code: 'RATIOS', aliases: ['RATIO', 'IND', 'Finantials', 'Margins'], label: 'Ratios', tab: 'indicators', dupont: false, scope: 'company' },
     GF:     { code: 'GF',     aliases: ['GRAPH', 'GRAPHFUND'], label: 'Graph Fundamentals', tab: 'gf', scope: 'company' },
 
 
-    DUPONT: { code: 'DUPONT', aliases: ['ROE'],                         label: '5-Step DuPont Pyramid',         tab: 'indicators',    dupont: true,       scope: 'company' },
     DVD:    { code: 'DVD',    aliases: ['DIV', 'DIVIDENDS'],            label: 'Dividends & Payout History',    tab: 'dividends',     scope: 'company' },
 
     GP:     { code: 'GP',     aliases: ['TA', 'CHART', 'TECH'],         label: 'Technical Chart',       tab: 'ta',            scope: 'company' },
@@ -12064,6 +12044,7 @@ const BBG_LEVELS: Record<BbgLevelId, BbgLevelDef> = {
             { kind: 'action', category: 'Financial Analysis', col: 1, actionCode: 'BS' },
             { kind: 'action', category: 'Financial Analysis', col: 1, actionCode: 'CF' },
             { kind: 'action', category: 'Financial Analysis', col: 1, actionCode: 'RATIOS' },
+            { kind: 'action', category: 'Financial Analysis', col: 1, actionCode: 'SEG' },
             { kind: 'action', category: 'Financial Analysis', col: 1, actionCode: 'DVD' },
             
             // comps, dcf i opcje 
@@ -12530,9 +12511,12 @@ function navigateToBbgAction(action: BbgActionDef | null, explicitTicker: string
         });
     }
 
-    if (targetTab === 'indicators' && action?.dupont !== undefined) {
+    if ((targetTab === 'indicators' || (targetTab === 'statements' && currentTab === 'ratios')) && action?.dupont !== undefined) {
         syncDupontButtonVisual(action.dupont);
+    } else if (targetTab === 'statements' && currentTab !== 'ratios' && isDupontViewActive) {
+        syncDupontButtonVisual(false);
     }
+
     if (targetTab === 'wei') {
         if (action?.weiView && action.weiView !== 'wei') {
             weiState.view = action.weiView;
@@ -12945,8 +12929,11 @@ function getCurrentActiveActionCode(): string | null {
     if (currentMainTab === 'statements') {
         if (currentTab === 'balance') return 'BS';
         if (currentTab === 'cashflow') return 'CF';
+        if (currentTab === 'ratios') return isDupontViewActive ? 'DUPONT' : 'RATIOS';
+        if (currentTab === 'segments') return 'SEG';
         return 'IS';
     }
+
     if (currentMainTab === 'portfolio') {
     const pfAct = BBG_ALL_ACTIONS.find(
         a => a.tab === 'portfolio' && a.portfolioView === currentPortfolioView
@@ -13736,6 +13723,24 @@ function getWeiCSS(): string {
             background: #2563eb;
             color: #ffffff;
             border-color: #2563eb;
+        }
+
+        .tab-btn {
+            background: var(--panel-bg);
+            color: var(--toggle-btn-text);
+            border-radius: 10px;
+            align-items: center;      /* Centruje idealnie góra-dół */
+            justify-content: center;  /* Centruje idealnie lewo-prawo */
+            border: none;
+        }
+
+        .tab-btn.active {
+            background: var(--toggle-btn-active-bg);
+            color: var(--toggle-btn-active-text);
+            border-radius: 10px;
+            align-items: center;      /* Centruje idealnie góra-dół */
+            justify-content: center;  /* Centruje idealnie lewo-prawo */
+            border: none;
         }
 
     </style>
@@ -17861,9 +17866,9 @@ function renderEqrvTab() {
 
             <div class="wei-toolbar" style="justify-content:space-between;">
                 <div style="display:flex; gap:5px;">
-                    <button class="toggle-btn eqrv-subtab ${eqrvState.subTab === 'vs_comps' ? 'active' : ''}" data-sub="vs_comps" style="font-size:11.5px; padding:4px 12px;">vs Comps</button>
-                    <button class="toggle-btn eqrv-subtab ${eqrvState.subTab === 'group_dynamics' ? 'active' : ''}" data-sub="group_dynamics" style="font-size:11.5px; padding:4px 12px;">Group Dynamics</button>
-                    <button class="toggle-btn eqrv-subtab ${eqrvState.subTab === 'vs_self' ? 'active' : ''}" data-sub="vs_self" style="font-size:11.5px; padding:4px 12px;">vs Self</button>
+                    <button class="tab-btn eqrv-subtab ${eqrvState.subTab === 'vs_comps' ? 'active' : ''}" data-sub="vs_comps" style="font-size:11.5px; padding:4px 12px;">vs Comps</button>
+                    <button class="tab-btn eqrv-subtab ${eqrvState.subTab === 'group_dynamics' ? 'active' : ''}" data-sub="group_dynamics" style="font-size:11.5px; padding:4px 12px;">Group Dynamics</button>
+                    <button class="tab-btn eqrv-subtab ${eqrvState.subTab === 'vs_self' ? 'active' : ''}" data-sub="vs_self" style="font-size:11.5px; padding:4px 12px;">vs Self</button>
                 </div>
 
                 <div style="display:flex; gap:4px; align-items:center;">
@@ -20430,5 +20435,301 @@ function renderGfTab() {
                 addSecurityToGf(tk);
             }
         });
+    });
+}
+
+
+
+
+// ==========================================
+// --- SUB-TAB: SEGMENTS (SEC XBRL R*.htm) ---
+// ==========================================
+
+const SEGMENTS_PALETTE = [
+    '#448AFF', '#3CD859', '#FFB300', '#B388FF', '#00B0FF',
+    '#FF7043', '#26A69A', '#EC407A', '#9CCC65', '#78909C'
+];
+
+const segmentsState = {
+    loading: false,
+    loadedKey: null as string | null,
+    data: null as any,
+    selectedGroupId: null as string | null
+};
+
+let segBarChartInstance: any = null;
+let segPieChartInstance: any = null;
+
+function destroySegmentCharts() {
+    if (segBarChartInstance) { segBarChartInstance.destroy(); segBarChartInstance = null; }
+    if (segPieChartInstance) { segPieChartInstance.destroy(); segPieChartInstance = null; }
+}
+
+async function loadAndRenderSegmentsTab(forceRefresh = false) {
+    if (!currentLoadedTicker) {
+        renderSegmentsTab();
+        return;
+    }
+
+    const tk = currentLoadedTicker.toUpperCase();
+    const key = `${tk}::${currentPeriod}`;
+    if (!forceRefresh && segmentsState.loadedKey === key && segmentsState.data) {
+        renderSegmentsTab();
+        return;
+    }
+
+    segmentsState.loading = true;
+    renderSegmentsTab();
+
+    try {
+        const api = (window as any).electronAPI;
+        const res = api?.getSegmentsData
+            ? await api.getSegmentsData({
+                  ticker: tk,
+                  period: currentPeriod,
+                  forceRefresh
+              })
+            : { groups: [], error: 'Brak metody getSegmentsData w preload.ts.' };
+
+        if (currentLoadedTicker?.toUpperCase() === tk) {
+            segmentsState.data = res;
+            segmentsState.loadedKey = key;
+            segmentsState.selectedGroupId = res?.groups?.[0]?.id || null;
+        }
+    } catch (err: any) {
+        if (currentLoadedTicker?.toUpperCase() === tk) {
+            segmentsState.data = { groups: [], error: err?.message || 'Błąd ładowania segmentów.' };
+        }
+    } finally {
+        segmentsState.loading = false;
+        if (currentMainTab === 'statements' && currentTab === 'segments') {
+            renderSegmentsTab();
+        }
+    }
+}
+
+function renderSegmentsTab() {
+    const container = document.getElementById('table-container');
+    if (!container) return;
+
+    destroySegmentCharts();
+
+    if (!currentLoadedTicker) {
+        container.innerHTML = `<div style="text-align:center; padding:60px 20px; color:var(--text-secondary);">Wybierz spółkę, aby zobaczyć podział na segmenty.</div>`;
+        return;
+    }
+
+    if (segmentsState.loading) {
+        container.innerHTML = `
+            <div style="text-align:center; padding:64px 20px; color:var(--text-secondary);">
+                <i class="fa-solid fa-circle-notch fa-spin" style="font-size:20px; margin-bottom:10px; display:block; color:var(--accent-color, #2962FF);"></i>
+                Pobieranie segmentów z SEC EDGAR (${currentPeriod === 'annual' ? '10-K' : '10-Q'}) dla <strong>${escapeWeiHtml(currentLoadedTicker)}</strong>...
+            </div>`;
+        return;
+    }
+
+    const d = segmentsState.data;
+    const groups: any[] = d?.groups || [];
+
+    if (!d || groups.length === 0) {
+        container.innerHTML = `
+            <div style="text-align:center; padding:54px 20px; color:var(--text-secondary); background:var(--bg-secondary); border:1px dashed var(--border-color); border-radius:8px;">
+                <div style="margin-bottom:10px;">${escapeWeiHtml(d?.error || 'Brak danych segmentowych dla tej spółki.')}</div>
+                <button id="seg-refresh-btn" class="toggle-btn" style="font-size:12px; padding:5px 12px;">Spróbuj ponownie</button>
+            </div>`;
+        document.getElementById('seg-refresh-btn')?.addEventListener('click', () => loadAndRenderSegmentsTab(true));
+        return;
+    }
+
+    const activeGroup = groups.find(g => g.id === segmentsState.selectedGroupId) || groups[0];
+    segmentsState.selectedGroupId = activeGroup.id;
+
+    const periods: string[] = activeGroup.periods || [];
+    const latestP = periods[periods.length - 1];
+    const prevP = periods.length >= 2 ? periods[periods.length - 2] : null;
+    const rows: any[] = activeGroup.rows || [];
+    const dataRows = rows.filter(r => !r.isTotal);
+    const totalRow = rows.find(r => r.isTotal) || null;
+
+    const latestTotal = totalRow?.values?.[latestP]
+        ?? dataRows.reduce((s, r) => s + Math.max(0, Number(r.values?.[latestP] ?? 0)), 0);
+
+    const kindLabels: Record<string, string> = {
+        business: 'Business Segments',
+        disaggregation: 'Products / Disaggregated',
+        geography: 'Geography'
+    };
+
+    const groupButtonsHtml = groups
+        .map(g => `
+            <button class="toggle-btn seg-grp-btn ${g.id === activeGroup.id ? 'active' : ''}" data-gid="${escapeWeiHtml(g.id)}" style="font-size:12px; padding:5px 12px;">
+                ${kindLabels[g.kind] || escapeWeiHtml(g.title)}
+            </button>
+        `)
+        .join('');
+
+    const tbodyHtml = rows
+        .map((r, idx) => {
+            const curVal = r.values?.[latestP];
+            const prevVal = prevP ? r.values?.[prevP] : null;
+            const sharePct = !r.isTotal && latestTotal > 0 && curVal != null ? (curVal / latestTotal) * 100 : (r.isTotal ? 100 : null);
+            const yoyPct = curVal != null && prevVal != null && prevVal !== 0 ? ((curVal - prevVal) / Math.abs(prevVal)) * 100 : null;
+            const yoyColor = yoyPct == null ? 'var(--text-secondary)' : yoyPct >= 0 ? 'var(--green, #3CD859)' : 'var(--red, #FF5252)';
+            const colorDot = !r.isTotal
+                ? `<span style="display:inline-block; width:9px; height:9px; border-radius:2px; background:${SEGMENTS_PALETTE[idx % SEGMENTS_PALETTE.length]}; margin-right:7px;"></span>`
+                : '';
+
+            return `
+                <tr class="${r.isTotal ? 'row-total' : 'row-normal'}">
+                    <td class="sticky-col" style="text-align:left; font-weight:${r.isTotal ? '700' : '500'};">
+                        ${colorDot}${escapeWeiHtml(r.label)}
+                    </td>
+                    ${periods
+                        .map(p => {
+                            const v = r.values?.[p];
+                            return `<td>${v != null ? formatTypedValue(v, 'currency') : '—'}</td>`;
+                        })
+                        .join('')}
+                    <td style="font-weight:600; color:var(--text-primary);">${sharePct != null ? sharePct.toFixed(1) + '%' : '—'}</td>
+                    <td style="font-weight:600; color:${yoyColor};">${yoyPct != null ? `${yoyPct >= 0 ? '+' : ''}${yoyPct.toFixed(1)}%` : '—'}</td>
+                </tr>`;
+        })
+        .join('');
+
+    container.innerHTML = `
+        <div style="display:flex; flex-direction:column; gap:18px; margin-top:6px;">
+            <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px;">
+                <div style="display:flex; gap:6px; flex-wrap:wrap; align-items:center;">
+                    ${groupButtonsHtml}
+                </div>
+                <div style="display:flex; gap:8px; align-items:center;">
+                    <span style="font-size:11.5px; color:var(--text-secondary);">Values in $M · ${escapeWeiHtml(activeGroup.title)}</span>
+                    <button id="seg-open-sec" class="toggle-btn" style="font-size:11.5px; padding:4px 10px; color:#448AFF;">SEC Table ↗</button>
+                    <button id="seg-refresh-btn" class="toggle-btn" style="font-size:11.5px; padding:4px 10px;">
+                        <i class="fa-solid fa-rotate-right"></i>
+                    </button>
+                </div>
+            </div>
+
+            <!-- Wykresy: Stacked Bar (historia) + Doughnut (udział w ostatnim okresie) -->
+            <div style="display:grid; grid-template-columns: minmax(340px, 1.55fr) minmax(240px, 0.85fr); gap:16px;">
+                <div style="background:var(--bg-secondary); border:1px solid var(--border-color); border-radius:8px; padding:14px;">
+                    <div style="font-size:12.5px; font-weight:700; color:var(--text-primary); margin-bottom:8px;">Segment Breakdown History</div>
+                    <div style="height:260px; position:relative;">
+                        <canvas id="seg-bar-chart"></canvas>
+                    </div>
+                </div>
+                <div style="background:var(--bg-secondary); border:1px solid var(--border-color); border-radius:8px; padding:14px;">
+                    <div style="font-size:12.5px; font-weight:700; color:var(--text-primary); margin-bottom:8px;">Share in ${escapeWeiHtml(latestP || '')}</div>
+                    <div style="height:260px; position:relative;">
+                        <canvas id="seg-pie-chart"></canvas>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Tabela segmentów -->
+            <div style="overflow-x:auto; border-radius:8px; border:1px solid var(--border-color);">
+                <table class="tv-table" style="width:100%; margin-bottom:0;">
+                    <thead>
+                        <tr>
+                            <th class="sticky-col" style="text-align:left; min-width:220px;">Segment</th>
+                            ${periods.map(p => `<th>${escapeWeiHtml(p)}</th>`).join('')}
+                            <th>% Share (${escapeWeiHtml(latestP || '')})</th>
+                            <th>Change</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        ${tbodyHtml}
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    `;
+
+    // 1. Wykres słupkowy skumulowany
+    const barCtx = document.getElementById('seg-bar-chart') as HTMLCanvasElement | null;
+    if (barCtx && dataRows.length > 0) {
+        segBarChartInstance = new Chart(barCtx, {
+            type: 'bar',
+            data: {
+                labels: periods,
+                datasets: dataRows.slice(0, 10).map((r, idx) => ({
+                    label: r.label,
+                    data: periods.map(p => r.values?.[p] ?? 0),
+                    backgroundColor: SEGMENTS_PALETTE[idx % SEGMENTS_PALETTE.length],
+                    borderRadius: 2
+                }))
+            },
+            options: {
+                responsive: true,
+                maintainAspectRatio: false,
+                interaction: { mode: 'index', intersect: false },
+                plugins: {
+                    legend: { position: 'bottom', labels: { color: 'var(--text-primary)', boxWidth: 10, font: { size: 11 } } },
+                    tooltip: {
+                        callbacks: {
+                            label: (c: any) => `${c.dataset.label}: ${formatTypedValue(c.parsed.y, 'currency')}M`
+                        }
+                    }
+                },
+                scales: {
+                    x: { stacked: true, grid: { display: false }, ticks: { color: 'var(--text-secondary)' } },
+                    y: {
+                        stacked: true,
+                        grid: { color: 'rgba(150,150,150,0.1)' },
+                        ticks: {
+                            color: 'var(--text-secondary)',
+                            callback: (v: any) => Math.abs(v) >= 1e9 ? (v / 1e9).toFixed(1) + 'B' : (v / 1e6).toFixed(0) + 'M'
+                        }
+                    }
+                }
+            }
+        });
+    }
+
+    // 2. Wykres kołowy (Doughnut) dla najnowszego okresu
+    const pieCtx = document.getElementById('seg-pie-chart') as HTMLCanvasElement | null;
+    const pieRows = dataRows.filter(r => (r.values?.[latestP] ?? 0) > 0).slice(0, 10);
+    if (pieCtx && pieRows.length > 0) {
+        segPieChartInstance = new Chart(pieCtx, {
+            type: 'doughnut',
+            data: {
+                labels: pieRows.map(r => r.label),
+                datasets: [{
+                    data: pieRows.map(r => r.values?.[latestP] ?? 0),
+                    backgroundColor: pieRows.map((_, i) => SEGMENTS_PALETTE[i % SEGMENTS_PALETTE.length]),
+                    borderWidth: 1,
+                    borderColor: 'rgba(0,0,0,0.35)'
+                }]
+            },
+            options: {
+                responsive: true,
+                maintainAspectRatio: false,
+                plugins: {
+                    legend: { position: 'right', labels: { color: 'var(--text-primary)', boxWidth: 10, font: { size: 11 } } },
+                    tooltip: {
+                        callbacks: {
+                            label: (c: any) => {
+                                const val = Number(c.parsed || 0);
+                                const pct = latestTotal > 0 ? ((val / latestTotal) * 100).toFixed(1) : '0.0';
+                                return `${c.label}: ${formatTypedValue(val, 'currency')}M (${pct}%)`;
+                            }
+                        }
+                    }
+                }
+            }
+        });
+    }
+
+    container.querySelectorAll('.seg-grp-btn').forEach(btn => {
+        btn.addEventListener('click', (e) => {
+            segmentsState.selectedGroupId = (e.currentTarget as HTMLElement).dataset.gid || null;
+            renderSegmentsTab();
+        });
+    });
+
+    document.getElementById('seg-refresh-btn')?.addEventListener('click', () => loadAndRenderSegmentsTab(true));
+    document.getElementById('seg-open-sec')?.addEventListener('click', () => {
+        if (activeGroup?.filingUrl) openInAppDoc(activeGroup.filingUrl, `${currentLoadedTicker} · ${activeGroup.title}`);
     });
 }

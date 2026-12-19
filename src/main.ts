@@ -81,6 +81,12 @@ import { registerOmonHandlers } from './omonAnalyzer';
 // obok pozostałych register*Handlers:
 registerOmonHandlers({ yahooFinance });
 
+import { registerSegmentsHandlers } from './segmentsAnalyzer';
+
+// w sekcji rejestracji handlerów:
+registerSegmentsHandlers({
+    resolveSecCik: (tk: string) => resolveSecCik(tk)
+});
 
 function createWindow() {
     const mainWindow = new BrowserWindow({

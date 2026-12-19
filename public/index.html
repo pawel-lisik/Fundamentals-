@@ -104,15 +104,19 @@
                         </div> 
                     </div>
 
-                    <div class="toolbar">                        
-                        <div class="toolbar-bottom" id="sub-tabs-container">
-                            <div class="tabs" id="statement-tabs">
+                    <div class="toolbar">
+                        <div class="toolbar-bottom" id="sub-tabs-container" style="display: none;">
+                            <div class="tabs">
                                 <button class="tab-btn active" data-tab="income">Income Statement</button>
                                 <button class="tab-btn" data-tab="balance">Balance Sheet</button>
                                 <button class="tab-btn" data-tab="cashflow">Cash Flow</button>
+                                <button class="tab-btn" data-tab="ratios">Ratios</button>
+                                <button class="tab-btn" data-tab="segments">Segments</button>
                             </div>
                         </div>
                     </div>
+
+
                 </div>
                 
                 <div id="loading" style="display: none;">Pobieranie i analizowanie danych XBRL z SEC EDGAR...</div>
@@ -267,10 +271,14 @@
                 <div id="esg-container" style="display: none;"></div>
 
 
-                <div class="chart-wrapper" id="chart-wrapper" style="display: none;">
-                    <canvas id="financial-chart"></canvas>
-                </div>
 
+                <div class="chart-wrapper" id="chart-wrapper" style="display: none; overflow-y: hidden;">
+
+                <canvas id="financial-chart"></canvas>
+                </div>
+                <button id="open-gp-btn" style="color: var(--text-secondary); background: none; border: none; font-size: 20px; transition: 0.2s; padding: 0; align-items: center; cursor: pointer;" title="Otwórz wykres (GF)">
+                    > open GF
+                </button>
                 <!-- NOWY PANEL OVERVIEW INFO -->
                 <div id="overview-info-container" style="display: none;">
                     <div id="equity-des-view">
