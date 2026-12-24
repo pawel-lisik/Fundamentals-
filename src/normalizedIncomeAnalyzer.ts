@@ -22,10 +22,30 @@ const SEC_HEADERS = {
 
 const CACHE_TTL_MS = 24 * 60 * 60 * 1000; // 24h
 const secNormCache = new Map<string, { ts: number; data: NormalizedIncomePayload }>();
+const inFlightRequests = new Map<string, Promise<NormalizedIncomePayload>>();
 let diskCacheLoaded = false;
 
+// Globalny rate-limiter dla SEC EDGAR (limit SEC to 10 req/s -> trzymamy bezpieczne ~5-6 req/s)
+let secQueueTail: Promise<void> = Promise.resolve();
+let lastSecReqAt = 0;
+const MIN_SEC_GAP_MS = 175;
+
+async function waitSecSlot(): Promise<void> {
+    const prev = secQueueTail;
+    let release!: () => void;
+    secQueueTail = new Promise<void>(r => {
+        release = r;
+    });
+    await prev;
+    const now = Date.now();
+    const wait = Math.max(0, MIN_SEC_GAP_MS - (now - lastSecReqAt));
+    if (wait > 0) await new Promise(r => setTimeout(r, wait));
+    lastSecReqAt = Date.now();
+    release();
+}
+
 function getDiskCachePath(): string {
-    return path.join(app.getPath('userData'), 'normalized-income-sec-cache-v10.json');
+    return path.join(app.getPath('userData'), 'normalized-income-sec-cache-v13.json');
 }
 
 function loadDiskCacheOnce() {
@@ -59,24 +79,38 @@ function persistDiskCache() {
     }
 }
 
-async function fetchSecText(url: string, timeoutMs = 10000): Promise<string | null> {
-    const ctrl = new AbortController();
-    const timer = setTimeout(() => ctrl.abort(), timeoutMs);
-    try {
-        const resp = await fetch(url, { headers: SEC_HEADERS, signal: ctrl.signal });
-        if (!resp.ok) return null;
-        return await resp.text();
-    } catch {
-        return null;
-    } finally {
-        clearTimeout(timer);
+async function fetchSecText(url: string, timeoutMs = 10000, retries = 1): Promise<string | null> {
+    for (let attempt = 0; attempt <= retries; attempt++) {
+        await waitSecSlot();
+        const ctrl = new AbortController();
+        const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+        try {
+            const resp = await fetch(url, { headers: SEC_HEADERS, signal: ctrl.signal });
+            if (resp.status === 429 || resp.status === 503) {
+                if (attempt < retries) {
+                    await new Promise(r => setTimeout(r, 1200 * (attempt + 1)));
+                    continue;
+                }
+                return null;
+            }
+            if (!resp.ok) return null;
+            return await resp.text();
+        } catch {
+            if (attempt < retries) {
+                await new Promise(r => setTimeout(r, 600));
+                continue;
+            }
+            return null;
+        } finally {
+            clearTimeout(timer);
+        }
     }
+    return null;
 }
 
 async function mapWithConcurrency<T, R>(
     items: T[],
     limit: number,
-    delayMs: number,
     fn: (item: T) => Promise<R>
 ): Promise<R[]> {
     const results: R[] = new Array(items.length);
@@ -86,9 +120,6 @@ async function mapWithConcurrency<T, R>(
         while (nextIdx < items.length) {
             const idx = nextIdx++;
             results[idx] = await fn(items[idx]);
-            if (delayMs > 0 && nextIdx < items.length) {
-                await new Promise(r => setTimeout(r, delayMs));
-            }
         }
     };
 
@@ -125,18 +156,38 @@ function normalizeGluedText(s: string): string {
 }
 
 function detectScaleMultiplier(text: string): number {
-    // Usuwamy wyłącznie jawne "share amounts in thousands" (Alphabet),
-    // NIE usuwamy "(in thousands, except share and per share data)" (SoFi, Booking)
     const t = text
         .toLowerCase()
         .replace(/\bshare(?:s|\s+amounts?)\s+(?:which\s+are\s+(?:reflected|presented|reported)\s+|are\s+)?in\s+thousands\b/g, '')
         .replace(/\bweighted[- ]average\s+shares?\s+in\s+thousands\b/g, '');
 
-    if (/\bin billions\b|\$ in billions|\(\s*\$?\s*billions?\s*\)|\(\$b\)/.test(t)) return 1e9;
-    if (/\bin millions\b|\$ in millions|\(\s*\$?\s*millions?\s*\)|\(\$m\)/.test(t)) return 1e6;
-    if (/\bin thousands\b|\$ in thousands|\(\s*\$?\s*thousands?\s*\)|\(\$k\)/.test(t)) return 1e3;
+    // Najpierw jawne nagłówki skali w nawiasach (najwyższy priorytet)
+    const paren = t.match(/\(\s*(?:[^()\n]{0,40}\s)?(?:in\s+)?(billions|millions|thousands)\b/);
+    if (paren) {
+        if (paren[1] === 'billions') return 1e9;
+        if (paren[1] === 'millions') return 1e6;
+        if (paren[1] === 'thousands') return 1e3;
+    }
+
+    if (/\bin billions\b|\$ in billions|\(\$b\)/.test(t)) return 1e9;
+    if (/\bin millions\b|\$ in millions|\(\$m\)/.test(t)) return 1e6;
+    if (/\bin thousands\b|\$ in thousands|\(\$k\)/.test(t)) return 1e3;
     return 1;
 }
+
+
+function detectDocumentScaleFallback(fullBodyText: string): number {
+    const topScale = detectScaleMultiplier(fullBodyText.slice(0, 6000));
+    if (topScale !== 1) return topScale;
+
+    const parenMatches = fullBodyText.match(/\([^()\n]{0,90}\b(?:billions|millions|thousands)\b[^()\n]{0,60}\)/gi) || [];
+    for (const pm of parenMatches) {
+        const s = detectScaleMultiplier(pm);
+        if (s !== 1) return s;
+    }
+    return 1;
+}
+
 
 function parseNumberCell(raw: string): number | null {
     const s = String(raw || '').replace(/\u00A0/g, ' ').trim();
@@ -219,7 +270,6 @@ function parseHeaderStackToPeriod(
         return String(y);
     };
 
-    // 1. Jawny kwartał z rokiem: "2026 Q1", "Q1 2026", "1Q26", "2025 Q4"
     let m = full.match(/\b((?:19|20)\d{2})\s+Q([1-4])\b/i);
     if (m) {
         const y = checkYear(m[1]);
@@ -236,7 +286,6 @@ function parseHeaderStackToPeriod(
         return y ? { kind: 'quarter', key: `${y} Q${m[1]}` } : null;
     }
 
-    // 2. Osobny rok i osobne "Q1" / "First Quarter"
     const qToken = full.match(/\bQ([1-4])\b/i) || full.match(/\b([1-4])Q\b/i);
     const wordQ = full.match(/\b(first|second|third|fourth)\s+quarter\b/i);
     const yearMatch = full.match(/\b((?:19|20)\d{2})\b/);
@@ -252,7 +301,6 @@ function parseHeaderStackToPeriod(
 
     const dur = parseDurationType(full);
 
-    // 3. Pełna data: "September 30, 2026" lub "9/30/2026"
     m = full.match(/\b(jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]*\.?\s+\d{1,2},?\s*((?:19|20)\d{2})\b/i);
     if (m) {
         const y = checkYear(m[2]);
@@ -273,14 +321,12 @@ function parseHeaderStackToPeriod(
         }
     }
 
-    // 4. Dwuwierszowe "Three Months Ended September 30," + "2026"
     const monOnly = extractMonthFromText(full);
     if (dur === 'quarter' && monOnly && yearMatch) {
         const y = checkYear(yearMatch[1]);
         return y ? { kind: 'quarter', key: `${y} ${monthToQuarter(monOnly)}` } : null;
     }
 
-    // 5. Jawny pełny rok: "Full Year 2025", "Year Ended December 31, 2025", "FY25"
     if (dur === 'annual' && yearMatch) {
         const y = checkYear(yearMatch[1]);
         return y ? { kind: 'annual', key: y } : null;
@@ -291,7 +337,6 @@ function parseHeaderStackToPeriod(
         return y ? { kind: 'annual', key: y } : null;
     }
 
-    // 6. Sam rok "2025" bez etykiety -> tylko jeśli podpis tabeli jawnie mówi "Full Year / Year Ended"
     if (allowBareYearAsAnnual && yearMatch && /^(?:(?:19|20)\d{2})$/.test(cleanParts[cleanParts.length - 1])) {
         const y = checkYear(yearMatch[1]);
         return y ? { kind: 'annual', key: y } : null;
@@ -407,11 +452,10 @@ function extractNonGaapNetIncomeFromExhibit(
 
     const $ = cheerio.load(html);
     $('script, style, noscript, sup').remove();
-    // Zamiana <br> na spację zapobiega sklejaniu "Ended<br>September" -> "EndedSeptember"
     $('br').replaceWith(' ');
 
-    const docTopText = $('body').text().slice(0, 6000);
-    const docScaleFallback = detectScaleMultiplier(docTopText);
+    const fullBodyText = $('body').text();
+    const docScaleFallback = detectDocumentScaleFallback(fullBodyText);
 
     const recordValue = (kind: 'quarter' | 'annual', key: string, val: number) => {
         if (kind === 'annual') {
@@ -440,13 +484,16 @@ function extractNonGaapNetIncomeFromExhibit(
         }
 
         const scale =
-            detectScaleMultiplier(tableText.slice(0, 2000)) !== 1
-                ? detectScaleMultiplier(tableText.slice(0, 2000))
-                : detectScaleMultiplier(prevHeading) !== 1
-                ? detectScaleMultiplier(prevHeading)
+            detectScaleMultiplier(tableText.slice(0, 500)) !== 1
+                ? detectScaleMultiplier(tableText.slice(0, 500))
+                : detectScaleMultiplier(prevHeading.slice(-400)) !== 1
+                ? detectScaleMultiplier(prevHeading.slice(-400))
                 : detectScaleMultiplier(parentPrevHeading) !== 1
                 ? detectScaleMultiplier(parentPrevHeading)
+                : detectScaleMultiplier(tableText.slice(0, 2500)) !== 1
+                ? detectScaleMultiplier(tableText.slice(0, 2500))
                 : docScaleFallback;
+
 
         const gridRows = buildRowGrid($, rows);
         const firstDataRow = findFirstDataRowIdx(gridRows);
@@ -541,7 +588,8 @@ function extractNonGaapNetIncomeFromExhibit(
                 }
 
                 const scaledVal = item.val * scale;
-                if (scale === 1 && Math.abs(scaledVal) < 1000) continue;
+                // Odrzucamy ewidentnie nieskalowane pojedyncze liczby przy scale=1 (np. 4463 bez "in millions")
+                if (scale === 1 && Math.abs(scaledVal) < 500) continue;
 
                 if (matchLayoutB && !matchLayoutA) {
                     const isNg = isNonGaapColAt[col] || isNonGaapColAt[col - 1];
@@ -680,6 +728,35 @@ function collect8KItem202FromBlock(
     }
 }
 
+function harmonizePeriodScales(map: Record<string, number>) {
+    const scaledRef = Object.values(map)
+        .map(v => Math.abs(v))
+        .filter(v => v >= 1e7)
+        .sort((a, b) => a - b);
+
+    if (scaledRef.length === 0) return;
+    const median = scaledRef[Math.floor(scaledRef.length / 2)];
+
+    for (const [k, v] of Object.entries(map)) {
+        const abs = Math.abs(v);
+        if (abs === 0) continue;
+
+        // Zaniżone (np. scale=1 dla 1,893 przy medianie 4,400,000,000)
+        if (abs < 1e6 && median >= 1e7) {
+            const ratio = median / abs;
+            if (ratio > 2e5 && ratio < 5e6) map[k] = v * 1e6;
+            else if (ratio > 300 && ratio < 3500) map[k] = v * 1e3;
+        }
+        // Zawyżone (np. 2016 BKNG w tysiącach pomnożone przez 1e6 -> 3.28T przy medianie 4.4B)
+        else if (abs > median * 300) {
+            const ratio = abs / median;
+            if (ratio > 2e5 && ratio < 5e6) map[k] = v / 1e6;
+            else if (ratio > 300 && ratio < 3500) map[k] = v / 1e3;
+        }
+    }
+}
+
+
 function fillMissingAnnualsFromQuarters(
     annualByPeriod: Record<string, number>,
     quarterlyByPeriod: Record<string, number>
@@ -703,12 +780,16 @@ function fillMissingAnnualsFromQuarters(
 }
 
 function computeTtmFromQuarterlyMap(quarterlyByPeriod: Record<string, number>): number | null {
+    const minRecentYear = new Date().getFullYear() - 2;
     const keys = Object.keys(quarterlyByPeriod).sort((a, b) => {
         const [ya, qa] = a.split(' Q').map(Number);
         const [yb, qb] = b.split(' Q').map(Number);
         return (yb * 4 + qb) - (ya * 4 + qa);
     });
     if (keys.length < 4) return null;
+
+    const latestYear = parseInt(keys[0].slice(0, 4), 10);
+    if (!Number.isFinite(latestYear) || latestYear < minRecentYear) return null;
 
     const top4 = keys.slice(0, 4);
     const toIdx = (k: string) => {
@@ -749,135 +830,154 @@ export async function fetchSec8KNormalizedIncome(
         return cached.data;
     }
 
-    const cikPadded = await resolveSecCik(tk);
-    if (!cikPadded) return empty;
-
-    const cikInt = cikPadded.replace(/^0+/, '');
-    const subText = await fetchSecText(`https://data.sec.gov/submissions/CIK${cikPadded}.json`);
-    if (!subText) return empty;
-
-    let subJson: any;
-    try {
-        subJson = JSON.parse(subText);
-    } catch {
-        return empty;
+    if (!forceRefresh && inFlightRequests.has(cacheKey)) {
+        return inFlightRequests.get(cacheKey)!;
     }
 
-    const minYear = new Date().getFullYear() - maxYears;
-    const minDateIso = `${minYear}-01-01`;
-    const maxFilings = maxYears * 4 + 4;
+    const runPromise = (async (): Promise<NormalizedIncomePayload> => {
+        const cikPadded = await resolveSecCik(tk);
+        if (!cikPadded) return empty;
 
-    const targets: { accn: string; filingDate: string; primaryDoc: string }[] = [];
-    const seenAccn = new Set<string>();
+        const cikInt = cikPadded.replace(/^0+/, '');
+        const subText = await fetchSecText(`https://data.sec.gov/submissions/CIK${cikPadded}.json`);
+        if (!subText) return empty;
 
-    collect8KItem202FromBlock(subJson?.filings?.recent, minDateIso, targets, seenAccn, maxFilings);
-
-    const archiveFiles: any[] = Array.isArray(subJson?.filings?.files) ? subJson.filings.files : [];
-    for (const f of archiveFiles) {
-        if (targets.length >= maxFilings) break;
-        if (f?.filingTo && String(f.filingTo) < minDateIso) continue;
-        if (!f?.name) continue;
-
-        const archText = await fetchSecText(`https://data.sec.gov/submissions/${f.name}`);
-        if (!archText) continue;
+        let subJson: any;
         try {
-            const archJson = JSON.parse(archText);
-            collect8KItem202FromBlock(archJson, minDateIso, targets, seenAccn, maxFilings);
-        } catch {}
-    }
+            subJson = JSON.parse(subText);
+        } catch {
+            return empty;
+        }
 
-    targets.sort((a, b) => b.filingDate.localeCompare(a.filingDate));
+        const minYear = new Date().getFullYear() - maxYears;
+        const minDateIso = `${minYear}-01-01`;
+        const maxFilings = maxYears * 4 + 4;
 
-    const exhibitEntries = (
-        await mapWithConcurrency(targets, 4, 140, async t => {
-            const urls = await findExhibitUrls(cikInt, t.accn, t.primaryDoc);
-            return { ...t, ex991: urls.ex991, ex992: urls.ex992 };
-        })
-    ).filter(x => Boolean(x.ex991 || x.ex992));
+        const targets: { accn: string; filingDate: string; primaryDoc: string }[] = [];
+        const seenAccn = new Set<string>();
 
-    const annualByPeriod: Record<string, number> = {};
-    const quarterlyByPeriod: Record<string, number> = {};
-    let scannedCount = 0;
-    const newestDebugSamples: string[] = [];
+        collect8KItem202FromBlock(subJson?.filings?.recent, minDateIso, targets, seenAccn, maxFilings);
 
-    const parsedResults = await mapWithConcurrency(exhibitEntries, 4, 150, async entry => {
-        const isNewest = entry === exhibitEntries[0];
-        const merged = {
-            annual: {} as Record<string, number>,
-            quarterly: {} as Record<string, number>
+        const archiveFiles: any[] = Array.isArray(subJson?.filings?.files) ? subJson.filings.files : [];
+        for (const f of archiveFiles) {
+            if (targets.length >= maxFilings) break;
+            if (f?.filingTo && String(f.filingTo) < minDateIso) continue;
+            if (!f?.name) continue;
+
+            const archText = await fetchSecText(`https://data.sec.gov/submissions/${f.name}`);
+            if (!archText) continue;
+            try {
+                const archJson = JSON.parse(archText);
+                collect8KItem202FromBlock(archJson, minDateIso, targets, seenAccn, maxFilings);
+            } catch {}
+        }
+
+        targets.sort((a, b) => b.filingDate.localeCompare(a.filingDate));
+
+        const exhibitEntries = (
+            await mapWithConcurrency(targets, 2, async t => {
+                const urls = await findExhibitUrls(cikInt, t.accn, t.primaryDoc);
+                return { ...t, ex991: urls.ex991, ex992: urls.ex992 };
+            })
+        ).filter(x => Boolean(x.ex991 || x.ex992));
+
+        const annualByPeriod: Record<string, number> = {};
+        const quarterlyByPeriod: Record<string, number> = {};
+        let scannedCount = 0;
+        const newestDebugSamples: string[] = [];
+
+        const parsedResults = await mapWithConcurrency(exhibitEntries, 2, async entry => {
+            const isNewest = entry === exhibitEntries[0];
+            const merged = {
+                annual: {} as Record<string, number>,
+                quarterly: {} as Record<string, number>
+            };
+
+            if (entry.ex991) {
+                const html1 = await fetchSecText(entry.ex991, 10000);
+                if (html1) {
+                    scannedCount++;
+                    const p1 = extractNonGaapNetIncomeFromExhibit(html1, entry.filingDate, isNewest ? newestDebugSamples : undefined);
+                    Object.assign(merged.annual, p1.annual);
+                    Object.assign(merged.quarterly, p1.quarterly);
+                }
+            }
+
+            if (Object.keys(merged.quarterly).length === 0 && entry.ex992) {
+                const html2 = await fetchSecText(entry.ex992, 10000);
+                if (html2) {
+                    scannedCount++;
+                    const p2 = extractNonGaapNetIncomeFromExhibit(html2, entry.filingDate, isNewest ? newestDebugSamples : undefined);
+                    for (const [k, v] of Object.entries(p2.annual)) {
+                        if (merged.annual[k] == null) merged.annual[k] = v;
+                    }
+                    for (const [k, v] of Object.entries(p2.quarterly)) {
+                        if (merged.quarterly[k] == null) merged.quarterly[k] = v;
+                    }
+                }
+            }
+
+            return merged;
+        });
+
+        for (const parsed of parsedResults) {
+            for (const [k, v] of Object.entries(parsed.annual)) {
+                if (annualByPeriod[k] == null) annualByPeriod[k] = v;
+            }
+            for (const [k, v] of Object.entries(parsed.quarterly)) {
+                if (quarterlyByPeriod[k] == null) quarterlyByPeriod[k] = v;
+            }
+        }
+
+        harmonizePeriodScales(annualByPeriod);
+        harmonizePeriodScales(quarterlyByPeriod);
+        fillMissingAnnualsFromQuarters(annualByPeriod, quarterlyByPeriod);
+
+        const sortedAnnualKeys = Object.keys(annualByPeriod).sort((a, b) => a.localeCompare(b));
+        const sortedQuarterKeys = Object.keys(quarterlyByPeriod).sort((a, b) => a.localeCompare(b));
+
+        const annualValues = sortedAnnualKeys.map(k => annualByPeriod[k]);
+        const quarterlyValues = sortedQuarterKeys.map(k => quarterlyByPeriod[k]);
+
+        const latestAnnualKey = sortedAnnualKeys[sortedAnnualKeys.length - 1];
+        const latestAnnualYear = latestAnnualKey ? parseInt(latestAnnualKey, 10) : 0;
+        const recentAnnualFallback =
+            latestAnnualYear >= new Date().getFullYear() - 2 ? annualByPeriod[latestAnnualKey] : null;
+
+        const ttm = computeTtmFromQuarterlyMap(quarterlyByPeriod) ?? recentAnnualFallback;
+
+        const hasData = annualValues.length > 0 || quarterlyValues.length > 0;
+        const payload: NormalizedIncomePayload = {
+            source: hasData ? 'sec_8k' : 'none',
+            annualValues,
+            quarterlyValues,
+            annualByPeriod,
+            quarterlyByPeriod,
+            ttm,
+            filingsScanned: scannedCount
         };
 
-        if (entry.ex991) {
-            const html1 = await fetchSecText(entry.ex991, 10000);
-            if (html1) {
-                scannedCount++;
-                const p1 = extractNonGaapNetIncomeFromExhibit(html1, entry.filingDate, isNewest ? newestDebugSamples : undefined);
-                Object.assign(merged.annual, p1.annual);
-                Object.assign(merged.quarterly, p1.quarterly);
-            }
+        if (hasData) {
+            secNormCache.set(cacheKey, { ts: Date.now(), data: payload });
+            persistDiskCache();
         }
 
-        if (Object.keys(merged.quarterly).length === 0 && entry.ex992) {
-            const html2 = await fetchSecText(entry.ex992, 10000);
-            if (html2) {
-                scannedCount++;
-                const p2 = extractNonGaapNetIncomeFromExhibit(html2, entry.filingDate, isNewest ? newestDebugSamples : undefined);
-                for (const [k, v] of Object.entries(p2.annual)) {
-                    if (merged.annual[k] == null) merged.annual[k] = v;
-                }
-                for (const [k, v] of Object.entries(p2.quarterly)) {
-                    if (merged.quarterly[k] == null) merged.quarterly[k] = v;
-                }
-            }
+        const sampleA = sortedAnnualKeys.slice(-4).map(k => `${k}:${Math.round(annualByPeriod[k] / 1e6)}M`).join(', ');
+        const sampleQ = sortedQuarterKeys.slice(-4).map(k => `${k}:${Math.round(quarterlyByPeriod[k] / 1e6)}M`).join(', ');
+        console.log(
+            `[NormalizedIncome SEC 8-K] ${tk}: targets=${targets.length}, exhibits=${exhibitEntries.length}, scanned=${scannedCount}, annual=${sortedAnnualKeys.length} [${sampleA}], quarterly=${sortedQuarterKeys.length} [${sampleQ}], ttm=${ttm}`
+        );
+        if (sortedQuarterKeys.length < 6 && newestDebugSamples.length > 0) {
+            console.log(`[NormalizedIncome SEC DEBUG] ${tk}:`, newestDebugSamples);
         }
 
-        return merged;
-    });
+        return payload;
+    })();
 
-    for (const parsed of parsedResults) {
-        for (const [k, v] of Object.entries(parsed.annual)) {
-            if (annualByPeriod[k] == null) annualByPeriod[k] = v;
-        }
-        for (const [k, v] of Object.entries(parsed.quarterly)) {
-            if (quarterlyByPeriod[k] == null) quarterlyByPeriod[k] = v;
-        }
+    inFlightRequests.set(cacheKey, runPromise);
+    try {
+        return await runPromise;
+    } finally {
+        inFlightRequests.delete(cacheKey);
     }
-
-    fillMissingAnnualsFromQuarters(annualByPeriod, quarterlyByPeriod);
-
-    const sortedAnnualKeys = Object.keys(annualByPeriod).sort((a, b) => a.localeCompare(b));
-    const sortedQuarterKeys = Object.keys(quarterlyByPeriod).sort((a, b) => a.localeCompare(b));
-
-    const annualValues = sortedAnnualKeys.map(k => annualByPeriod[k]);
-    const quarterlyValues = sortedQuarterKeys.map(k => quarterlyByPeriod[k]);
-    const ttm =
-        computeTtmFromQuarterlyMap(quarterlyByPeriod) ??
-        (annualValues.length > 0 ? annualValues[annualValues.length - 1] : null);
-
-    const hasData = annualValues.length > 0 || quarterlyValues.length > 0;
-    const payload: NormalizedIncomePayload = {
-        source: hasData ? 'sec_8k' : 'none',
-        annualValues,
-        quarterlyValues,
-        annualByPeriod,
-        quarterlyByPeriod,
-        ttm,
-        filingsScanned: scannedCount
-    };
-
-    if (hasData) {
-        secNormCache.set(cacheKey, { ts: Date.now(), data: payload });
-        persistDiskCache();
-    }
-
-    const sampleA = sortedAnnualKeys.slice(-4).map(k => `${k}:${Math.round(annualByPeriod[k] / 1e6)}M`).join(', ');
-    const sampleQ = sortedQuarterKeys.slice(-4).map(k => `${k}:${Math.round(quarterlyByPeriod[k] / 1e6)}M`).join(', ');
-    console.log(
-        `[NormalizedIncome SEC 8-K] ${tk}: targets=${targets.length}, exhibits=${exhibitEntries.length}, scanned=${scannedCount}, annual=${sortedAnnualKeys.length} [${sampleA}], quarterly=${sortedQuarterKeys.length} [${sampleQ}], ttm=${ttm}`
-    );
-    if (sortedQuarterKeys.length < 6 && newestDebugSamples.length > 0) {
-        console.log(`[NormalizedIncome SEC DEBUG] ${tk}:`, newestDebugSamples);
-    }
-
-    return payload;
 }

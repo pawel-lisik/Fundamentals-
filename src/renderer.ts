@@ -940,6 +940,36 @@ async function reloadNormalizedIncomeSource(nextSource: NormalizedIncomeSourceMo
 }
 
 
+function normalizeSecIncomeScale(
+    normVal: number | null,
+    gaapNetIncome: number | null,
+    revenue: number | null = null
+): number | null {
+    if (normVal == null || !Number.isFinite(normVal) || normVal === 0) return normVal;
+
+    // 1. Zaniżone o 1000x lub 1 000 000x
+    if (gaapNetIncome != null && Math.abs(gaapNetIncome) > 1e7 && Math.abs(normVal) < 1e6) {
+        const ratio = Math.abs(gaapNetIncome / normVal);
+        if (ratio > 1e5 && ratio < 1e7) return normVal * 1e6;
+        if (ratio > 200 && ratio < 5000) return normVal * 1e3;
+    }
+
+    // 2. Zawyżone o 1000x lub 1 000 000x (np. tabela "in thousands" pomnożona przez 1e6)
+    const exceedsRevenue = revenue != null && Math.abs(revenue) > 1e7 && Math.abs(normVal) > Math.abs(revenue) * 2;
+    const absurdAbsolute = Math.abs(normVal) > 5e11;
+    if (exceedsRevenue || absurdAbsolute) {
+        const ref = (gaapNetIncome != null && Math.abs(gaapNetIncome) > 1e7) ? gaapNetIncome : revenue;
+        if (ref != null && Math.abs(ref) > 0) {
+            const ratio = Math.abs(normVal / ref);
+            if (ratio > 1e5 && ratio < 1e7) return normVal / 1e6;
+            if (ratio > 200 && ratio < 5000) return normVal / 1e3;
+        }
+    }
+
+    return normVal;
+}
+
+
 
 function normalizeSecShareCount(
     rawShares: number | null,
@@ -4005,15 +4035,19 @@ function processSecData(metricsDef: MetricDef[], columns: string[], forceQuarter
                 def.label === 'Normalized EPS' ||
                 def.label === 'Normalized EPS (TTM)'
             ) {
+                const revTags = METRICS_MAP.income.find(m => m.label === 'Revenue')?.tags || [];
+                const colRev = extractValue(revTags, col);
+
                 const getNormInc = (): number | null => {
                     if (!rawNormalizedIncomeData) return null;
 
+                    const gaapNi = extractValue(['NetIncomeLoss', 'ProfitLoss'], col);
                     const byPeriod = isQuarterlyMode
                         ? rawNormalizedIncomeData.quarterlyByPeriod
                         : rawNormalizedIncomeData.annualByPeriod;
 
                     if (byPeriod && Object.keys(byPeriod).length > 0) {
-                        return byPeriod[col] ?? null;
+                        return normalizeSecIncomeScale(byPeriod[col] ?? null, gaapNi, colRev);
                     }
 
                     const vals = isQuarterlyMode
@@ -4028,10 +4062,12 @@ function processSecData(metricsDef: MetricDef[], columns: string[], forceQuarter
                     if (latestActiveIdx !== -1 && vals.length > 0 && i >= latestActiveIdx) {
                         const offsetFromLatest = i - latestActiveIdx;
                         const yahooIdx = (vals.length - 1) - offsetFromLatest;
-                        return yahooIdx >= 0 ? vals[yahooIdx] : null;
+                        return yahooIdx >= 0 ? normalizeSecIncomeScale(vals[yahooIdx], gaapNi, colRev) : null;
                     }
+
                     return null;
                 };
+
 
                 const getSplitAdjustedShares = (): number | null => {
                     const dilTags = METRICS_MAP.income.find(m => m.label === 'Shares (Diluted)')?.tags || [];
@@ -4046,7 +4082,6 @@ function processSecData(metricsDef: MetricDef[], columns: string[], forceQuarter
                     return normalizeSecShareCount(scaledSh, ni, adjEps);
                 };
 
-
                 if (def.label === 'Normalized Income') {
                     values[col] = getNormInc();
                 } else if (def.label === 'Normalized EPS') {
@@ -4060,17 +4095,20 @@ function processSecData(metricsDef: MetricDef[], columns: string[], forceQuarter
                     });
 
                     if (col === latestActiveCol && rawNormalizedIncomeData?.ttm != null) {
+                        const gaapNi = extractValue(['NetIncomeLoss', 'ProfitLoss'], col);
+                        const scaledTtm = normalizeSecIncomeScale(rawNormalizedIncomeData.ttm, gaapNi, colRev);
                         if (def.label === 'Normalized Income (TTM)') {
-                            values[col] = rawNormalizedIncomeData.ttm;
+                            values[col] = scaledTtm;
                         } else {
                             const shares = getSplitAdjustedShares();
-                            values[col] = (shares != null && shares > 0) ? (rawNormalizedIncomeData.ttm / shares) : null;
+                            values[col] = (scaledTtm != null && shares != null && shares > 0) ? (scaledTtm / shares) : null;
                         }
                     } else {
                         values[col] = null;
                     }
                 }
             }
+
 
             // 7. Standardowe zyski i przychody bazowe
             else {
