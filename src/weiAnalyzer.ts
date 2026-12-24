@@ -1,4 +1,7 @@
-import { ipcMain } from 'electron';
+import { app, BrowserWindow, ipcMain } from 'electron';
+
+import * as fs from 'fs';
+import * as path from 'path';
 
 export interface WeiHandlerDeps {
     yahooFinance: any;
@@ -7,6 +10,9 @@ export interface WeiHandlerDeps {
 export type WeiRegion = 'Americas' | 'EMEA' | 'Asia/Pacific';
 export type WeiPeriod = '1M' | '3M' | 'YTD' | '1Y';
 export type WeiTargetCurrency = 'USD' | 'EUR' | 'PLN';
+
+const indexPeInFlight = new Map<string, Promise<IndexHistoricalPeResult>>();
+
 
 interface WeiIndexDef {
     id: string;
@@ -90,6 +96,37 @@ export interface ImapSectorNode {
     industries: ImapIndustryNode[];
 }
 
+
+const INDEX_HIST_PE_URLS: Record<string, { url: string; proxyLabel: string }> = {
+    // Americas
+    DJI:    { url: 'https://worldperatio.com/index/dow-jones/',      proxyLabel: 'DIA (Dow Jones)' },
+    SPX:    { url: 'https://worldperatio.com/index/sp-500/',         proxyLabel: 'SPY (S&P 500)' },
+    IXIC:   { url: 'https://worldperatio.com/index/nasdaq-100/',     proxyLabel: 'QQQ (Nasdaq 100)' },
+    RUT:    { url: 'https://worldperatio.com/index/russell-2000/',   proxyLabel: 'IWM (Russell 2000)' },
+    TSX:    { url: 'https://worldperatio.com/area/canada/',          proxyLabel: 'EWC (MSCI Canada)' },
+    IPC:    { url: 'https://worldperatio.com/area/mexico/',          proxyLabel: 'EWW (MSCI Mexico)' },
+    IBOV:   { url: 'https://worldperatio.com/area/brazil/',          proxyLabel: 'EWZ (MSCI Brazil)' },
+
+    // EMEA
+    SX5E:   { url: 'https://worldperatio.com/area/europe/',          proxyLabel: 'Europe ETF proxy' },
+    UKX:    { url: 'https://worldperatio.com/area/united-kingdom/',  proxyLabel: 'EWU (MSCI UK)' },
+    CAC:    { url: 'https://worldperatio.com/area/france/',          proxyLabel: 'EWQ (MSCI France)' },
+    DAX:    { url: 'https://worldperatio.com/area/germany/',         proxyLabel: 'EWG (MSCI Germany)' },
+    IBEX:   { url: 'https://worldperatio.com/area/spain/',           proxyLabel: 'EWP (MSCI Spain)' },
+    FTSEMIB:{ url: 'https://worldperatio.com/area/italy/',           proxyLabel: 'EWI (MSCI Italy)' },
+    OMX:    { url: 'https://worldperatio.com/area/sweden/',          proxyLabel: 'EWD (MSCI Sweden)' },
+    SMI:    { url: 'https://worldperatio.com/area/switzerland/',     proxyLabel: 'EWL (MSCI Switzerland)' },
+    WIG20:  { url: 'https://worldperatio.com/area/poland/',          proxyLabel: 'EPOL (MSCI Poland)' },
+    // MWIG40 i SWIG80 — brak odpowiednika ETF (zostaje bieżące P/E z TradingView)
+
+    // Asia/Pacific
+    NKY:    { url: 'https://worldperatio.com/area/japan/',           proxyLabel: 'EWJ (MSCI Japan)' },
+    HSI:    { url: 'https://worldperatio.com/area/hong-kong/',       proxyLabel: 'EWH (MSCI Hong Kong)' },
+    CSI300: { url: 'https://worldperatio.com/area/china/',           proxyLabel: 'MCHI (MSCI China)' },
+    AS51:   { url: 'https://worldperatio.com/area/australia/',       proxyLabel: 'EWA (MSCI Australia)' }
+};
+
+
 const WEI_INDICES: WeiIndexDef[] = [
     // 1) Americas
     { id: 'DJI',    num: 11, region: 'Americas',     name: 'DOW JONES',     yahooSymbol: '^DJI',       tvSymbolset: 'SYML:DJ;DJI',         currency: 'USD' },
@@ -166,6 +203,271 @@ const overviewCache = new Map<string, { ts: number; data: any }>();
 const dailyHistCache = new Map<string, { ts: number; points: { date: string; close: number }[] }>();
 const intradayCache = new Map<string, { ts: number; data: WeiSparklineData }>();
 const constituentsCache = new Map<string, { ts: number; stocks: ImapStockItem[] }>();
+
+
+
+export interface IndexPePoint {
+    date: string; // YYYY-MM-DD
+    pe: number;
+}
+
+export interface IndexHistoricalPeResult {
+    indexId: string;
+    yahooSymbol: string;
+    proxyLabel: string | null;
+    sourceUrl: string | null;
+    currentPe: number | null;
+    avgPe: number | null;
+    points: IndexPePoint[];
+}
+
+const INDEX_PE_CACHE_TTL = 24 * 60 * 60 * 1000; // 24h
+const indexPeCache = new Map<string, { ts: number; data: IndexHistoricalPeResult }>();
+let indexPeDiskLoaded = false;
+
+function getIndexPeCachePath(): string {
+    return path.join(app.getPath('userData'), 'index-pe-cache-v3.json');
+}
+
+function loadIndexPeDiskCacheOnce() {
+    if (indexPeDiskLoaded) return;
+    indexPeDiskLoaded = true;
+    try {
+        const p = getIndexPeCachePath();
+        if (!fs.existsSync(p)) return;
+        const raw = JSON.parse(fs.readFileSync(p, 'utf-8'));
+        for (const [k, v] of Object.entries(raw || {})) {
+            const entry = v as { ts: number; data: IndexHistoricalPeResult };
+            if (entry?.ts && entry?.data && Date.now() - entry.ts < INDEX_PE_CACHE_TTL) {
+                indexPeCache.set(k, entry);
+            }
+        }
+    } catch (err) {
+        console.warn('[WEI PE] Błąd odczytu cache dyskowego:', err);
+    }
+}
+
+function persistIndexPeDiskCache() {
+    try {
+        const obj: Record<string, any> = {};
+        indexPeCache.forEach((val, key) => { obj[key] = val; });
+        fs.writeFileSync(getIndexPeCachePath(), JSON.stringify(obj), 'utf-8');
+    } catch (err) {
+        console.warn('[WEI PE] Błąd zapisu cache dyskowego:', err);
+    }
+}
+
+function calcIndexWeightedPe(stocks: ImapStockItem[]): number | null {
+    let totalCap = 0;
+    let validCap = 0;
+    let impliedEarnings = 0;
+
+    for (const s of stocks || []) {
+        if (!Number.isFinite(s.marketCap) || s.marketCap <= 1) continue;
+        totalCap += s.marketCap;
+        if (s.pe != null && Number.isFinite(s.pe) && s.pe > 0) {
+            validCap += s.marketCap;
+            impliedEarnings += s.marketCap / s.pe;
+        }
+    }
+    if (totalCap <= 0 || validCap / totalCap < 0.5 || impliedEarnings <= 0) return null;
+    return validCap / impliedEarnings;
+}
+
+function normalizePeDate(raw: any): string | null {
+    if (raw == null) return null;
+    if (typeof raw === 'number' && Number.isFinite(raw)) {
+        const ms = raw > 1e11 ? raw : raw > 1e8 ? raw * 1000 : null;
+        if (!ms) return null;
+        const d = new Date(ms);
+        return isNaN(d.getTime()) ? null : d.toISOString().slice(0, 10);
+    }
+    const s = String(raw).trim();
+    if (/^\d{4}-\d{2}-\d{2}/.test(s)) return s.slice(0, 10);
+    if (/^\d{4}-\d{2}$/.test(s)) return `${s}-01`;
+    const d = new Date(s);
+    return isNaN(d.getTime()) ? null : d.toISOString().slice(0, 10);
+}
+
+function sanitizePePoints(rawPairs: Array<{ date: any; pe: any }>): IndexPePoint[] {
+    const byDate = new Map<string, number>();
+    for (const item of rawPairs) {
+        const date = normalizePeDate(item.date);
+        const pe = Number(item.pe);
+        if (!date || !Number.isFinite(pe) || pe <= 0 || pe > 200) continue;
+        byDate.set(date, Number(pe.toFixed(2)));
+    }
+    return Array.from(byDate.entries())
+        .map(([date, pe]) => ({ date, pe }))
+        .sort((a, b) => a.date.localeCompare(b.date));
+}
+
+function extractPePairsFromJson(node: any, depth = 0): Array<{ date: any; pe: any }> {
+    if (!node || depth > 6) return [];
+
+    if (Array.isArray(node)) {
+        if (node.length > 20) {
+            // 1. Tablica par [timestamp/date, pe]
+            if (Array.isArray(node[0]) && node[0].length >= 2) {
+                const pairs = node.map((item: any) => ({ date: item?.[0], pe: item?.[1] }));
+                if (sanitizePePoints(pairs).length > 20) return pairs;
+            }
+            // 2. Tablica obiektów { date/x/t, pe/y/value }
+            if (typeof node[0] === 'object' && node[0] !== null && !Array.isArray(node[0])) {
+                const pairs = node.map((item: any) => ({
+                    date: item.date ?? item.x ?? item.t ?? item.time ?? item.timestamp,
+                    pe: item.pe ?? item.pe_ratio ?? item.ratio ?? item.y ?? item.value
+                }));
+                if (sanitizePePoints(pairs).length > 20) return pairs;
+            }
+        }
+        for (const el of node) {
+            if (typeof el === 'object' && el !== null) {
+                const found = extractPePairsFromJson(el, depth + 1);
+                if (found.length > 20) return found;
+            }
+        }
+        return [];
+    }
+
+    if (typeof node === 'object') {
+        // 3. Obiekt z osobnymi tablicami dat i wartości (np. { dates: [...], pe: [...] })
+        const keys = Object.keys(node);
+        const dateKey = keys.find(k => /^(dates?|labels?|x|times?|timestamps?)$/i.test(k) && Array.isArray(node[k]) && node[k].length > 20);
+        const valKey = keys.find(k => /^(pe|pe_?ratio|values?|y|data|series)$/i.test(k) && Array.isArray(node[k]) && node[k].length > 20);
+        if (dateKey && valKey && node[dateKey].length === node[valKey].length) {
+            const pairs = node[dateKey].map((d: any, i: number) => ({ date: d, pe: node[valKey][i] }));
+            if (sanitizePePoints(pairs).length > 20) return pairs;
+        }
+
+        for (const k of keys) {
+            const v = node[k];
+            if (typeof v === 'object' && v !== null) {
+                const found = extractPePairsFromJson(v, depth + 1);
+                if (found.length > 20) return found;
+            }
+        }
+    }
+    return [];
+}
+
+
+
+function extractJsArrayLiteral(text: string, varPattern: RegExp): string | null {
+    const m = varPattern.exec(text);
+    if (!m) return null;
+    const startIdx = text.indexOf('[', m.index);
+    if (startIdx === -1) return null;
+
+    let depth = 0;
+    for (let i = startIdx; i < text.length; i++) {
+        const ch = text[i];
+        if (ch === '[') depth++;
+        else if (ch === ']') {
+            depth--;
+            if (depth === 0) return text.slice(startIdx, i + 1);
+        }
+    }
+    return null;
+}
+
+function extractPePairsFromText(text: string): Array<{ date: any; pe: any }> {
+    const out: Array<{ date: any; pe: any }> = [];
+    let m: RegExpExecArray | null;
+
+    // 0. WorldPERatio: wytnij WYŁĄCZNIE tablicę detailPE_data (bez kolejnych serii w skrypcie)
+    const peArrayLiteral =
+        extractJsArrayLiteral(text, /\b(?:detailPE_data|pe_data|peData)\s*=\s*\[/i) ||
+        extractJsArrayLiteral(text, /\b[a-z0-9_]*pe[a-z0-9_]*\s*=\s*\[\s*\[\s*Date\.UTC\(/i);
+
+    if (peArrayLiteral) {
+        const utcRe = /\[\s*Date\.UTC\(\s*(\d{4})\s*,\s*(\d{1,2})\s*,\s*(\d{1,2})[^)]*\)\s*,\s*(\d{1,3}(?:\.\d+)?)\s*(?:,|\])/g;
+        while ((m = utcRe.exec(peArrayLiteral)) !== null) {
+            const y = Number(m[1]);
+            const mo = String(Number(m[2]) + 1).padStart(2, '0');
+            const d = String(Number(m[3])).padStart(2, '0');
+            out.push({ date: `${y}-${mo}-${d}`, pe: Number(m[4]) });
+        }
+        if (out.length > 20) return out;
+    }
+
+    // 1. Google Charts: [new Date(2025, 11, 23), 22.42]
+    const gDateRe = /\[\s*new\s+Date\(\s*(\d{4})\s*,\s*(\d{1,2})\s*,\s*(\d{1,2})[^)]*\)\s*,\s*(\d{1,3}(?:\.\d+)?)/g;
+    while ((m = gDateRe.exec(text)) !== null) {
+        const y = Number(m[1]);
+        const mo = String(Number(m[2]) + 1).padStart(2, '0');
+        const d = String(Number(m[3])).padStart(2, '0');
+        out.push({ date: `${y}-${mo}-${d}`, pe: Number(m[4]) });
+    }
+    if (out.length > 20) return out;
+
+    // 2. Pary timestamp ms: [1704067200000, 22.42]
+    const msRe = /\[\s*(1\d{11,12})\s*,\s*(\d{1,3}(?:\.\d+)?)\s*(?:,|\])/g;
+    while ((m = msRe.exec(text)) !== null) {
+        out.push({ date: Number(m[1]), pe: Number(m[2]) });
+    }
+    if (out.length > 20) return out;
+
+    // 3. Pary z datą tekstową: ["2025-12-23", 22.42]
+    const pairDateRe = /\[\s*["'](\d{4}[-/]\d{2}[-/]\d{2}|\d{1,2}\s+[A-Za-z]{3,9}\s+\d{4}|[A-Za-z]{3,9}\s+\d{1,2},?\s+\d{4})["']\s*,\s*(\d{1,3}(?:\.\d+)?)/g;
+    while ((m = pairDateRe.exec(text)) !== null) {
+        out.push({ date: m[1].replace(/\//g, '-'), pe: Number(m[2]) });
+    }
+    return out;
+}
+
+
+
+async function scrapeWorldPeRatioViaHiddenWindow(url: string): Promise<IndexPePoint[]> {
+    try {
+        const ctrl = new AbortController();
+        const t = setTimeout(() => ctrl.abort(), 8000);
+        const resp = await fetch(url, {
+            signal: ctrl.signal,
+            headers: {
+                'User-Agent': 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36'
+            }
+        });
+        clearTimeout(t);
+        if (!resp.ok) {
+            console.log(`[WEI PE] fetch ${url} -> HTTP ${resp.status}`);
+            return [];
+        }
+
+        const html = await resp.text();
+        const pts = sanitizePePoints(extractPePairsFromText(html));
+
+        if (pts.length > 20) {
+            console.log(`[WEI PE] (fetch) ${url} -> ${pts.length} pkt (ostatnie: ${pts[pts.length - 1].date} = ${pts[pts.length - 1].pe})`);
+            return pts;
+        }
+
+        // Diagnostyka: pokaż największy blok <script> lub <svg>/<canvas>, żeby zobaczyć dokładny format danych
+        const scripts = Array.from(html.matchAll(/<script\b[^>]*>([\s\S]*?)<\/script>/gi))
+            .map(m => m[1] || '')
+            .sort((a, b) => b.length - a.length);
+        const topScript = scripts[0] || '';
+        const canvasCount = (html.match(/<canvas\b/gi) || []).length;
+        const svgCount = (html.match(/<svg\b/gi) || []).length;
+        const idxPe = html.search(/2025-|2026-|new Date\(|arrayToDataTable|Chart\(|plotly|apexcharts|echarts/i);
+        const sample = idxPe >= 0 ? html.slice(Math.max(0, idxPe - 120), idxPe + 350).replace(/\s+/g, ' ') : '';
+
+        console.log(
+            `[WEI PE] 0 pkt z ${url} (len=${html.length}, scripts=${scripts.length}, maxScript=${topScript.length}, canvas=${canvasCount}, svg=${svgCount})\n` +
+            `[WEI PE] TOP SCRIPT HEAD: ${topScript.slice(0, 350).replace(/\s+/g, ' ')}\n` +
+            `[WEI PE] SAMPLE: ${sample}`
+        );
+        return [];
+    } catch (e: any) {
+        console.warn(`[WEI PE] fetch error (${url}):`, e?.message || e);
+        return [];
+    }
+}
+
+
+
+
+
 
 function calcAnnualizedVol(closes: number[], windowDays: number): number | null {
     if (closes.length < windowDays + 1) return null;
@@ -632,4 +934,75 @@ export function registerWeiHandlers({ yahooFinance }: WeiHandlerDeps) {
             };
         }
     );
+
+
+        // 3. HISTORYCZNE P/E DLA INDEKSÓW (WorldPERatio + fallback bieżącego P/E z TradingView)
+        // 3. HISTORYCZNE P/E DLA INDEKSÓW (WorldPERatio + fallback bieżącego P/E z TradingView)
+    ipcMain.handle(
+        'get-index-historical-pe',
+        async (_event, params: { symbol: string; forceRefresh?: boolean }) => {
+            loadIndexPeDiskCacheOnce();
+
+            const raw = String(params?.symbol || '').trim().toUpperCase();
+            const def = WEI_INDICES.find(
+                i => i.id.toUpperCase() === raw || i.yahooSymbol.toUpperCase() === raw
+            );
+            console.log(`[WEI PE] REQUEST symbol="${raw}" -> matched=${def?.id ?? 'NULL'}`);
+            if (!def) return null;
+
+            const cached = indexPeCache.get(def.id);
+            if (!params?.forceRefresh && cached && Date.now() - cached.ts < INDEX_PE_CACHE_TTL) {
+                return cached.data;
+            }
+
+            if (!params?.forceRefresh && indexPeInFlight.has(def.id)) {
+                return indexPeInFlight.get(def.id)!;
+            }
+
+            const task = (async (): Promise<IndexHistoricalPeResult> => {
+                const meta = INDEX_HIST_PE_URLS[def.id] || null;
+                let points: IndexPePoint[] = [];
+
+                if (meta?.url) {
+                    points = await scrapeWorldPeRatioViaHiddenWindow(meta.url);
+                }
+
+                let currentPe: number | null = points.length > 0 ? points[points.length - 1].pe : null;
+                if (currentPe == null) {
+                    const constituents = await fetchIndexConstituents(def.tvSymbolset, false);
+                    currentPe = calcIndexWeightedPe(constituents);
+                }
+
+                const avgPe = points.length > 0
+                    ? Number((points.reduce((acc, p) => acc + p.pe, 0) / points.length).toFixed(2))
+                    : null;
+
+                const result: IndexHistoricalPeResult = {
+                    indexId: def.id,
+                    yahooSymbol: def.yahooSymbol,
+                    proxyLabel: meta?.proxyLabel || 'TradingView Constituents',
+                    sourceUrl: meta?.url || null,
+                    currentPe,
+                    avgPe,
+                    points
+                };
+
+                if (points.length > 0 || (!meta?.url && currentPe != null)) {
+                    indexPeCache.set(def.id, { ts: Date.now(), data: result });
+                    persistIndexPeDiskCache();
+                }
+
+                return result;
+            })();
+
+            indexPeInFlight.set(def.id, task);
+            try {
+                return await task;
+            } finally {
+                indexPeInFlight.delete(def.id);
+            }
+        }
+    );
+
+
 }

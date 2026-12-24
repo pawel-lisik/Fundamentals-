@@ -611,6 +611,28 @@ async function getTaValuationPayload(ticker: string) {
 
     if (taValuationCache.has(tk)) return taValuationCache.get(tk);
 
+        // --- NOWE: P/E dla indeksów w Technical Chart (panel Valuation) ---
+    if (detectAssetClass(tk) === 'index') {
+        const api = (window as any).electronAPI;
+        const idxPe =
+            rawIndexPeData && rawIndexPeData.yahooSymbol?.toUpperCase() === tk
+                ? rawIndexPeData
+                : (api?.getIndexHistoricalPe
+                    ? await api.getIndexHistoricalPe({ symbol: tk }).catch(() => null)
+                    : null);
+
+        const pe = Array.isArray(idxPe?.points)
+            ? idxPe.points
+                .map((p: any) => ({ time: new Date(p.date).getTime(), pe: Number(p.pe) }))
+                .filter((p: any) => Number.isFinite(p.time) && Number.isFinite(p.pe) && p.pe > 0)
+                .sort((a: any, b: any) => a.time - b.time)
+            : [];
+
+        const res = { pe, norm_pe: [], ps: [], ev_ebitda: [] };
+        if (pe.length > 0) taValuationCache.set(tk, res);
+        return res;
+    }
+
     // Jeśli spółka jest już załadowana w głównej aplikacji, liczymy od ręki bez zapytań sieciowych
     if (lastSecLoadedTicker === tk && rawSecData) {
         const res = buildTaValuationSeries();
@@ -844,13 +866,18 @@ async function getTaEventsPayload(ticker: string) {
     }
 
     const api = (window as any).electronAPI;
+    const isEquity = detectAssetClass(tk) === 'equity';
     const [divsRes, splitsRes, earnRes, quoteRes, secRes] = await Promise.all([
         api.getDividends ? api.getDividends(tk).catch(() => []) : Promise.resolve([]),
         api.getSplits ? api.getSplits(tk).catch(() => []) : Promise.resolve([]),
         api.getEarningsData ? api.getEarningsData(tk).catch(() => null) : Promise.resolve(null),
         api.getYahooQuote ? api.getYahooQuote(tk).catch(() => null) : Promise.resolve(null),
-        api.fetchSecData ? api.fetchSecData(tk).catch(() => null) : Promise.resolve(null),
+        isEquity && api.fetchSecData ? api.fetchSecData(tk).catch(() => null) : Promise.resolve(null),
     ]);
+
+
+
+    
 
     const res = buildTaEventsData(divsRes, splitsRes, earnRes, quoteRes, secRes);
     taEventsCache.set(tk, res);
@@ -1974,6 +2001,16 @@ let currentQuoteInfo: any = null;
 
 let rawSplitsData: any[] | null = null; // <-- NOWE: Przechowuje dokładne splity
 
+let rawIndexPeData: {
+    indexId: string;
+    yahooSymbol?: string;
+    proxyLabel: string | null;
+    currentPe: number | null;
+    avgPe: number | null;
+    points: { date: string; pe: number }[];
+} | null = null;
+
+
 async function loadSecData(rawTicker: string) {
     if (!rawTicker) return;
 
@@ -2041,6 +2078,7 @@ async function loadSecData(rawTicker: string) {
 
     try {
         // SZYBKA ŚCIEŻKA: Indeksy, Commodities, Currencies (bez SEC i Finviz)
+        // SZYBKA ŚCIEŻKA: Indeksy, Commodities, Currencies (bez SEC i Finviz)
         if (prelimClass !== 'equity') {
             const [priceRes, quoteRes, newsRes] = await Promise.all([
                 (window as any).electronAPI.getHistoricalPrices(ticker).catch(() => []),
@@ -2049,6 +2087,7 @@ async function loadSecData(rawTicker: string) {
             ]);
 
             rawSecData = null;
+            rawIndexPeData = null;
             rawPriceData = priceRes || [];
             currentQuoteInfo = quoteRes;
             currentNews = newsRes || [];
@@ -2063,7 +2102,7 @@ async function loadSecData(rawTicker: string) {
 
             currentAssetClass = detectAssetClass(ticker, quoteRes);
             lastLoadedByClass[currentAssetClass] = ticker;
-
+            
             if (currentAssetClass === 'index') {
                 const matchedId = Object.entries(WEI_INDEX_YAHOO_MAP).find(([, sym]) => sym === ticker)?.[0];
                 if (matchedId) weiState.imapIndexId = matchedId;
@@ -2072,8 +2111,24 @@ async function loadSecData(rawTicker: string) {
             syncMainTabLayout(currentMainTab);
             renderActiveTab();
             updateWatchlistButtonState();
+
+            // P/E indeksu w tle — nie blokuje DES
+            if (currentAssetClass === 'index' && (window as any).electronAPI.getIndexHistoricalPe) {
+                (window as any).electronAPI.getIndexHistoricalPe({ symbol: ticker }).then((indexPeRes: any) => {
+                    if (currentLoadedTicker === ticker) {
+                        rawIndexPeData = indexPeRes;
+                        if (currentMainTab === 'overview') {
+                            renderNonEquityDes();
+                            renderChart([], []);
+                        }
+                    }
+                }).catch((err: any) => {
+                    console.warn('Błąd pobierania P/E indeksu w tle:', err);
+                });
+            }
             return;
         }
+
 
         // ŚCIEŻKA SPÓŁKOWA (Equity) — jak dotychczas, z bezpiecznym catch na fetchSecData
         const finvizWrapper = document.getElementById('finviz-row-wrapper');
@@ -2102,6 +2157,7 @@ async function loadSecData(rawTicker: string) {
 
         rawSecData = secRes;
         rawPriceData = priceRes;
+        rawIndexPeData = null;
         currentQuoteInfo = quoteRes;
         currentNews = newsRes;
         similarCompaniesData = similarRes;
@@ -3205,7 +3261,12 @@ function renderNonEquityDes() {
             ? { label: 'Bid / Ask', value: q.bid != null && q.ask != null ? `${fmtPx(q.bid)} / ${fmtPx(q.ask)}` : '—' }
             : currentAssetClass === 'commodity'
             ? { label: 'Volume / Open Interest', value: `${formatCompactQty(q.volume)} / ${formatCompactQty(q.openInterest)}` }
-            : { label: 'Volume', value: formatCompactQty(q.volume) }
+            : {
+                  label: rawIndexPeData?.proxyLabel ? `P/E · ${rawIndexPeData.proxyLabel}` : 'P/E Ratio',
+                  value: rawIndexPeData?.currentPe != null
+                      ? `${rawIndexPeData.currentPe.toFixed(2)}${rawIndexPeData.avgPe != null ? ` (Avg: ${rawIndexPeData.avgPe.toFixed(2)})` : ''}`
+                      : '—'
+              }
     ];
 
     const returnsDef: { label: string; span: number | 'ytd' }[] = [
@@ -4329,7 +4390,13 @@ function renderChart(tableData: any[], columns: string[]) {
     // 1. OVERVIEW
     // ============================================================
     if (currentMainTab === 'overview') {
-        const showPe = currentAssetClass === 'equity' && Boolean(rawSecData);
+        const showEquityPe = currentAssetClass === 'equity' && Boolean(rawSecData);
+        const showIndexPe =
+            currentAssetClass === 'index' &&
+            Array.isArray(rawIndexPeData?.points) &&
+            rawIndexPeData!.points.length > 0;
+        const showPe = showEquityPe || showIndexPe;
+
         const isFx = currentAssetClass === 'currency';
         const priceDecimals = isFx ? 4 : 2;
         const priceUnit = currentQuoteInfo?.currency || (currentAssetClass === 'equity' ? 'USD' : '');
@@ -4340,7 +4407,7 @@ function renderChart(tableData: any[], columns: string[]) {
         const labels: string[] = [];
 
         const quarterlyEpsDict: { time: number; ttmEps: number }[] = [];
-        if (showPe) {
+        if (showEquityPe) {
             const qCols = getQuarterlyColumns();
             const qIncomeData = processSecData(METRICS_MAP.income, qCols);
             const qDilutedRow = qIncomeData.find(r => r.label === 'Diluted') ?? qIncomeData.find(r => r.label === 'Basic');
@@ -4374,6 +4441,18 @@ function renderChart(tableData: any[], columns: string[]) {
             }
         }
 
+        const indexPeDict: { time: number; pe: number }[] = showIndexPe
+            ? rawIndexPeData!.points
+                .map(p => ({ time: new Date(p.date).getTime(), pe: Number(p.pe) }))
+                .filter(p => Number.isFinite(p.time) && Number.isFinite(p.pe))
+                .sort((a, b) => a.time - b.time)
+            : [];
+
+        let currentIndexPe: number | null = null;
+        let indexPeIdx = 0;
+
+
+
         let currentTtmEps: number | null = null;
         let epsIdx = 0;
 
@@ -4391,7 +4470,7 @@ function renderChart(tableData: any[], columns: string[]) {
                 prices.push(Number(price));
                 volumes.push(Number(volume) || 0);
 
-                if (showPe) {
+                if (showEquityPe) {
                     while (epsIdx < quarterlyEpsDict.length && quarterlyEpsDict[epsIdx].time <= quoteTime) {
                         currentTtmEps = quarterlyEpsDict[epsIdx].ttmEps;
                         epsIdx++;
@@ -4402,6 +4481,12 @@ function renderChart(tableData: any[], columns: string[]) {
                     } else {
                         pes.push(null);
                     }
+                } else if (showIndexPe) {
+                    while (indexPeIdx < indexPeDict.length && indexPeDict[indexPeIdx].time <= quoteTime) {
+                        currentIndexPe = indexPeDict[indexPeIdx].pe;
+                        indexPeIdx++;
+                    }
+                    pes.push(currentIndexPe);
                 }
             }
         }
@@ -4467,6 +4552,22 @@ function renderChart(tableData: any[], columns: string[]) {
                 borderJoinStyle: 'round'
             });
         }
+
+        if (showIndexPe && rawIndexPeData?.avgPe != null) {
+            datasets.push({
+                type: 'line',
+                label: `Hist Avg P/E (${rawIndexPeData.avgPe.toFixed(1)})`,
+                data: labels.map(() => rawIndexPeData!.avgPe),
+                borderColor: 'rgba(255, 179, 0, 0.75)',
+                borderDash: [5, 5],
+                borderWidth: 1.3,
+                pointRadius: 0,
+                fill: false,
+                yAxisID: 'yPE',
+                order: 4
+            });
+        }
+
 
         const scales: any = {
             x: { ticks: { maxTicksLimit: 10 } },

@@ -1140,7 +1140,8 @@ function computeValuationSeries(indKey, bars) {
 
     let val = null;
     if (indKey === 'pe' || indKey === 'norm_pe') {
-      if (cur.eps > 0) val = b.close / cur.eps;
+      if (cur.pe != null && isFinite(cur.pe)) val = Number(cur.pe);
+      else if (cur.eps > 0) val = b.close / cur.eps;
     } else if (indKey === 'ps') {
       if (cur.salesPerShare > 0) val = b.close / cur.salesPerShare;
     } else if (indKey === 'ev_ebitda') {

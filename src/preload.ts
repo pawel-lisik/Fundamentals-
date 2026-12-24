@@ -101,6 +101,10 @@ contextBridge.exposeInMainWorld('electronAPI', {
         ipcRenderer.invoke('get-segments-data', params),
     getCompData: (params: any) => ipcRenderer.invoke('get-comp-data', params),
 
+    getIndexHistoricalPe: (params: any) => ipcRenderer.invoke('get-index-historical-pe', params),
+
+
+
 
 });
 
